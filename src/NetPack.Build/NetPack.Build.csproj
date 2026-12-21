@@ -40,7 +40,7 @@
          Runtime keeps them out of the bundled tasks/ folder). 17.8.43 is the
          patched 17.8.x servicing release for CVE-2025-55247 (GHSA-w3q9-fxm7-j8fq);
          staying on the 17.8 line keeps compatibility with older MSBuild hosts. -->
-    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="17.8.43" PrivateAssets="all" ExcludeAssets="Runtime" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="18.13.1" PrivateAssets="all" ExcludeAssets="Runtime" />
 
     <!-- Pure-managed, cross-platform image processing (Apache-2.0). The 2.1.x line
          predates ImageSharp's move to the source-available Six Labors Split
