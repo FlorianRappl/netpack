@@ -16,6 +16,9 @@
          wall time on larger projects); the server GC collects rarely and in parallel,
          while its dynamic adaptation keeps small builds at a small heap. -->
     <ServerGarbageCollection>true</ServerGarbageCollection>
+    <!-- Collecting in the background keeps pauses short, which nobody notices in a build,
+         but costs a barrier on each write of a reference and further threads. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <Nullable>enable</Nullable>
     <!-- Distributed as a native binary via npm, never as a NuGet package. -->
     <IsPackable>false</IsPackable>
