@@ -11,7 +11,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
+
+## [0.9.0] — 2026-12-23
+
+### What's Changed
+
+#### Added
 
 - `browser` package.json field object-map on the web platform: remap a bare
   specifier or a relative file to a browser build, or stub it with `false`.
@@ -36,7 +41,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Test harnesses: a real-npm bundling corpus (`corpus.sh`), Node execution tests,
   and jsdom browser-execution tests.
 
-### Changed
+#### Changed
 
 - Much faster builds of medium to large projects: module resolution no longer lists
   whole directories per import (quadratic for large folders) and shares its lookups,
@@ -54,7 +59,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it is imported within a package.
 - Library: `CssFragment.Replacements` is keyed by the URL (**breaking**).
 
-### Fixed
+#### Fixed
 
 - `--clean` deleted the project if `--outdir` contained it; now this is refused.
 - Options given more than once (`--define A=1 --define B=2`) were rejected, and so were
@@ -80,6 +85,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tree shaking: an unused re-export from a side-effect-free barrel file (e.g.
   `lucide-react`) no longer drags the whole package into the bundle — unused
   `export … from` edges are pruned and the modules behind them dropped.
+
+**Full Changelog**: https://github.com/FlorianRappl/netpack/compare/v0.8.2...v0.9.0
 
 ## [0.8.2] — 2026-08-19
 
@@ -264,7 +271,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Optimization: tree shaking and minification.
 - Extensive HMR support.
 
-[Unreleased]: https://github.com/FlorianRappl/netpack/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/FlorianRappl/netpack/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/FlorianRappl/netpack/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/FlorianRappl/netpack/compare/v0.8.1...v0.8.2
 [0.8.0]: https://github.com/FlorianRappl/netpack/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/FlorianRappl/netpack/compare/v0.6.0...v0.7.0
