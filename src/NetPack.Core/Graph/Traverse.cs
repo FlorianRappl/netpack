@@ -35,6 +35,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private readonly PackageEntries _packageEntries = new();
     private readonly NodeJs _njs = new(root);
     private bool _devServer;
+    private bool _isWatching;
     private bool _quiet;
     private int _nextPostOrderIndex;
 
@@ -96,12 +97,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false)
+    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false)
     {
         var root = Path.GetDirectoryName(path)!;
         var packageRoot = FindRoot(root);
         var features = await FindFeatures(packageRoot);
-        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _quiet = quiet };
+        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _isWatching = devServer || isWatching, _quiet = quiet };
         traverse.Context.CodegenCache = codegenCache;
         traverse.Context.RenderCache = renderCache;
         traverse.Context.PassContext = passContext;
@@ -240,7 +241,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Compiler + compilation lifecycle hooks fire before any module is built.
         FireSync(_context.Hooks?.Compiler.Initialize);
         await FireAsync(_context.Hooks?.Compiler.BeforeRun);
-        await FireAsync(_devServer ? _context.Hooks?.Compiler.WatchRun : _context.Hooks?.Compiler.Run);
+        await FireAsync(_isWatching ? _context.Hooks?.Compiler.WatchRun : _context.Hooks?.Compiler.Run);
         await FireAsync(_context.Hooks?.Compiler.BeforeCompile);
         FireSync(_context.Hooks?.Compiler.Compile);
         FireSync(_context.Hooks?.Compiler.ThisCompilation);
@@ -700,6 +701,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 bundle = default;
                 return false;
         }
+    }
+
+    /// <summary>The directory of the project that an entry point belongs to.</summary>
+    internal static string GetRoot(string file)
+    {
+        var directory = Path.GetDirectoryName(file)!;
+        return FindRoot(directory) ?? directory;
     }
 
     private static string? FindRoot(string root)

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using NetPack.Graph;
 using NetPack.Graph.Writers;
+using NetPack.Plugins;
 using NetPack.Server;
 
 [Verb("serve", HelpText = "Serves the bundled code starting at the given entry point.")]
@@ -88,7 +89,7 @@ public class ServeCommand : ICommand
     [Option("split-chunks", HelpText = "splitChunks configuration as JSON.")]
     public string? SplitChunksJson { get; set; }
 
-    private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories, HashSet<string> Scripts)> Compile()
+    private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories, HashSet<string> Scripts)> Compile(RunHooks hooks)
     {
         var file = Path.Combine(Environment.CurrentDirectory, FilePath);
         var defines = BundleCommand.ParseKeyValues(Define, "define");
@@ -101,6 +102,7 @@ public class ServeCommand : ICommand
         if (compilation.HasFailed)
         {
             _errors = graph.Context.Messages;
+            await hooks.Fail(new BuildFailedException(_errors));
             return (compilation, [], []);
         }
 
@@ -204,7 +206,9 @@ public class ServeCommand : ICommand
             throw new InvalidOperationException("You must specify an entry point.");
         }
 
-        var initial = await Compile();
+        await using var hooks = RunHooks.For(Path.Combine(Environment.CurrentDirectory, FilePath), PresetArgs.Hooks, isDevelopment: true, isWatching: true);
+        using var interruption = new Interruption();
+        var initial = await hooks.Track(() => Compile(hooks));
         _factories = initial.Factories;
 
         if (initial.Writer.HasFailed)
@@ -262,7 +266,8 @@ public class ServeCommand : ICommand
                 Console.Clear();
             }
 
-            var result = await Compile();
+            await hooks.Invalidate();
+            var result = await hooks.Track(() => Compile(hooks));
 
             if (result.Writer.HasFailed)
             {
@@ -298,7 +303,8 @@ public class ServeCommand : ICommand
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
         });
 
-        await Task.Run(() => app.RunAsync());
+        await app.StartAsync();
+        await interruption.Requested;
     }
 
     /// <summary>The page to show if there has not been a build without errors yet. It is

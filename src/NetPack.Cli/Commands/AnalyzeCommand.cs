@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using NetPack.Graph;
+using NetPack.Plugins;
 using NetPack.Graph.Writers;
 using NetPack.Json;
 using NetPack.Server;
@@ -52,7 +53,7 @@ public class AnalyzeCommand : ICommand
     [Option("no-audit", HelpText = "Do not look up known vulnerabilities.")]
     public bool NoAudit { get; set; } = false;
 
-    private async Task<Metadata> Compile()
+    private async Task<Metadata> Compile(RunHooks hooks)
     {
         var file = Path.Combine(Environment.CurrentDirectory, FilePath!);
         var options = new OutputOptions
@@ -63,7 +64,13 @@ public class AnalyzeCommand : ICommand
             Licenses = BundleCommand.ParseLicenses(Licenses),
             InlineLimit = InlineLimit,
         };
-        using var graph = await Traverse.From(file, Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css));
+        using var graph = await Traverse.From(file, Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive);
+
+        if (graph.Context.HasErrors)
+        {
+            await hooks.Fail(new BuildFailedException(graph.Context.Messages));
+        }
+
         var compilation = new MemoryResultWriter(graph.Context);
         await compilation.WriteOut(options);
 
@@ -157,10 +164,12 @@ public class AnalyzeCommand : ICommand
         }
 
         Console.WriteLine("[netpack] Gathering bundle information ...");
-        var results = await Compile();
+        await using var hooks = RunHooks.For(Path.Combine(Environment.CurrentDirectory, FilePath), PresetArgs.Hooks, isWatching: IsInteractive);
+        using var interruption = IsInteractive ? new Interruption() : null;
+        var results = await hooks.Track(() => Compile(hooks));
         Console.WriteLine("[netpack] Everything done!");
 
-        if (IsInteractive)
+        if (interruption is not null)
         {
             using var watcher = new FileWatcher<Metadata>(results);
 
@@ -171,10 +180,15 @@ public class AnalyzeCommand : ICommand
             app.MapGet("/meta", () => Results.Content(watcher.Result.Stringify(), "application/json"));
             app.MapGet("/{name}", (string name) => GetFile(name));
             
-            watcher.Install(Compile);
+            watcher.Install(async () =>
+            {
+                await hooks.Invalidate();
+                return await hooks.Track(() => Compile(hooks));
+            });
             
             Console.WriteLine("[netpack] Analyzer server running at {0}", address);
-            await Task.Run(() => app.RunAsync());
+            await app.StartAsync();
+            await interruption.Requested;
         }
         else if (string.IsNullOrEmpty(OutFile))
         {
