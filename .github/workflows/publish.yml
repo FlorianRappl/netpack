@@ -2,8 +2,8 @@ name: Publish
 
 # Release pipeline, five jobs:
 #   1. build   — compile the native AOT binary once per platform (Linux x64,
-#                Linux arm64, macOS arm64, Windows x64, Windows arm64) and
-#                upload each as an artifact.
+#                Linux arm64, macOS arm64, macOS x64, Windows x64, Windows
+#                arm64) and upload each as an artifact.
 #   2. publish — assemble the per-platform npm packages from those artifacts and
 #                publish them together with the central wrapper package.
 #   3. nuget   — pack the embeddable core library (src/NetPack.Core) and the MSBuild
@@ -23,8 +23,10 @@ name: Publish
 # token / secret is needed.
 #   - npm: configure trusted publishing on npmjs.com for each of `netpack`,
 #     `@netpack/linux-x64`, `@netpack/linux-arm64`, `@netpack/osx-arm64`,
-#     `@netpack/win-x64`, and `@netpack/win-arm64`, pointing at this repository
-#     and this workflow file (.github/workflows/publish.yml).
+#     `@netpack/osx-x64`, `@netpack/win-x64`, and `@netpack/win-arm64`, pointing at this repository
+#     and this workflow file (.github/workflows/publish.yml). This is only possible
+#     for a package that exists, so the first version of one for a new platform has to be
+#     published by hand before a release includes it.
 #   - NuGet: on nuget.org create a Trusted Publishing policy covering the
 #     `NetPack.Core` and `NetPack.Build` packages (Repository Owner +
 #     Repository + Workflow File "publish.yml"), and set the `NUGET_USER` repo
@@ -62,6 +64,8 @@ jobs:
             os: ubuntu-24.04-arm
           - rid: osx-arm64
             os: macos-15 # Apple Silicon runner
+          - rid: osx-x64
+            os: macos-15-intel # The last one with an Intel CPU, available until fall 2027
           - rid: win-x64
             os: windows-latest
           - rid: win-arm64
@@ -115,13 +119,13 @@ jobs:
       - name: Assemble native packages
         run: |
           set -euo pipefail
-          for rid in linux-x64 linux-arm64 osx-arm64 win-x64 win-arm64; do
+          for rid in linux-x64 linux-arm64 osx-arm64 osx-x64 win-x64 win-arm64; do
             dest="src/npm/@netpack/$rid/bin"
             rm -rf "$dest"
             mkdir -p "$dest"
             cp -r "artifacts/binary-$rid/." "$dest/"
           done
-          chmod +x src/npm/@netpack/linux-x64/bin/netpack src/npm/@netpack/linux-arm64/bin/netpack src/npm/@netpack/osx-arm64/bin/netpack
+          chmod +x src/npm/@netpack/linux-x64/bin/netpack src/npm/@netpack/linux-arm64/bin/netpack src/npm/@netpack/osx-arm64/bin/netpack src/npm/@netpack/osx-x64/bin/netpack
 
       - name: Build wrapper and sync versions
         working-directory: src/npm/dev
@@ -133,7 +137,7 @@ jobs:
       - name: Publish native packages
         run: |
           set -euo pipefail
-          for rid in linux-x64 linux-arm64 osx-arm64 win-x64 win-arm64; do
+          for rid in linux-x64 linux-arm64 osx-arm64 osx-x64 win-x64 win-arm64; do
             ( cd "src/npm/@netpack/$rid" && npm publish --provenance --access public )
           done
 

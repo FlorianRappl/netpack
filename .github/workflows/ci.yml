@@ -39,6 +39,8 @@ jobs:
             os: ubuntu-24.04-arm
           - rid: osx-arm64
             os: macos-15
+          - rid: osx-x64
+            os: macos-15-intel
           - rid: win-x64
             os: windows-latest
           - rid: win-arm64
@@ -59,3 +61,7 @@ jobs:
           dotnet publish src/NetPack.Cli/NetPack.Cli.csproj
           -r ${{ matrix.rid }} -c Release
           -p:DebugType=None -p:DebugSymbols=false
+
+      - name: Run it
+        shell: bash
+        run: src/NetPack.Cli/bin/Release/net10.0/${{ matrix.rid }}/publish/netpack --version

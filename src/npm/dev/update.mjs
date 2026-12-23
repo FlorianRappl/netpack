@@ -7,6 +7,7 @@ const natives = [
   "@netpack/linux-x64",
   "@netpack/linux-arm64",
   "@netpack/osx-arm64",
+  "@netpack/osx-x64",
   "@netpack/win-x64",
   "@netpack/win-arm64",
 ];

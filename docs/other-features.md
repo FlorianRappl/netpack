@@ -355,7 +355,7 @@ Covered in full in [Module Federation](./module-federation.md).
 ## Native, npm-installable binary
 
 netpack ships as a single Ahead-of-Time-compiled binary per platform
-(`@netpack/linux-x64`, `@netpack/osx-arm64`, `@netpack/win-x64`), installed
+(Linux, macOS and Windows, each for x64 and ARM64, e.g. `@netpack/osx-arm64`), installed
 through the `netpack` npm wrapper like any other JS build tool — no JIT
 warmup, no separate runtime to install. This is also why the Node
 dependency called out above (Sass/LESS/PostCSS/codegen) is opt-in rather

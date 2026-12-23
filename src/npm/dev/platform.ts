@@ -23,7 +23,7 @@ export const knownUnixlikePackages: Record<string, string> = {
   // "aix ppc64 BE": "@netpack/aix-ppc64",
   // "android arm64 LE": "@netpack/android-arm64",
   "darwin arm64 LE": "@netpack/osx-arm64",
-  // "darwin x64 LE": "@netpack/osx-x64",
+  "darwin x64 LE": "@netpack/osx-x64",
   // "freebsd arm64 LE": "@netpack/freebsd-arm64",
   // "freebsd x64 LE": "@netpack/freebsd-x64",
   // "linux arm LE": "@netpack/linux-arm",
