@@ -52,11 +52,12 @@ because the runtime supplies it:</p>
 recognised. A bare core name is emitted under the canonical <code>node:</code> scheme
 (<code>path</code> → <code>node:path</code>); an already-prefixed specifier is left as-is (never
 <code>node:node:</code>).</p>
-<p>A bare name is resolved <strong>locally first</strong>, so a local module or an installed
-package that shares a core module’s name wins — <code>import 'test'</code> picks up your
-<code>node_modules/test</code> if it exists, and only falls back to <code>node:test</code> when nothing
-resolves. (This differs slightly from Node, where the core module always wins; it
-lets you deliberately shadow a built-in.)</p>
+<p>A bare name is resolved <strong>locally first</strong>, so an installed package that shares a
+core module’s name wins — <code>import 'test'</code> picks up your <code>node_modules/test</code> if it
+exists, and only falls back to <code>node:test</code> when nothing resolves. (This differs
+slightly from Node, where the core module always wins; it lets you deliberately
+shadow a built-in.) A file next to the importing one needs a <code>./</code> as everywhere
+else: <code>import 'stream'</code> never refers to a neighboring <code>stream.js</code>.</p>
 <p>Under <code>--platform deno</code>, Deno’s URL-like schemes (<code>node:</code>, <code>npm:</code>, <code>jsr:</code>) are kept
 external for the Deno runtime to resolve.</p>
 <p>Under <code>--platform web</code> (the default) nothing is treated as a built-in: everything
@@ -78,10 +79,10 @@ target from the active conditions, which vary by platform:</p>
 <li><strong><code>node</code></strong> — <code>import</code>, <code>module</code>, <code>node</code>, <code>default</code>.</li>
 <li><strong><code>deno</code></strong> — <code>import</code>, <code>module</code>, <code>deno</code>, <code>node</code>, <code>default</code>.</li>
 </ul>
-<p>netpack is ESM-first, so <code>import</code> / <code>module</code> lead and <code>require</code> is deliberately
-omitted: a dual package resolves to its ESM entry (better tree-shaking), while a
-CJS-only package still resolves through the always-matched <code>default</code> condition or
-the legacy fallback below.</p>
+<p>netpack is ESM-first, so <code>import</code> / <code>module</code> lead: a dual package resolves to its
+ESM entry (better tree-shaking). Only a <code>require('pkg')</code> uses the <code>require</code>
+condition in place of <code>import</code>, as in Node. The caller counts on what the CommonJS
+file exports, e.g. a function, where the ESM one has a <code>default</code>.</p>
 <p>Packages <strong>without</strong> an <code>exports</code> field fall back to top-level field selection,
 which the platform also governs:</p>
 <ul>
@@ -90,6 +91,65 @@ ships a browser-specific build is used on the web.</li>
 <li><strong><code>node</code> / <code>deno</code></strong> ignore <code>browser</code> and prefer <code>module</code>, then <code>main</code> — so the
 same package resolves to its Node/universal build instead.</li>
 </ul>
+<p>Here, too, a <code>require('pkg')</code> gets <code>main</code> instead of <code>module</code>. If the package is
+imported elsewhere in the project, all of them use <code>main</code>, so that there is only one
+instance of it.</p>
+<h2 id="files-and-folders">Files and folders</h2>
+<p>A path refers to the first match of</p>
+<ol>
+<li>the file itself,</li>
+<li>the file with one of the known extensions (<code>.js</code>, <code>.ts</code>, <code>.tsx</code>, …, <code>.json</code>),</li>
+<li>the <code>package.json</code> in the folder with that name, and</li>
+<li>the <code>index</code> file in that folder.</li>
+</ol>
+<p>A path that ends with <code>/</code>, <code>.</code> or <code>..</code> always is a folder. In TypeScript projects
+the name of the output works as well: <code>./util.js</code> finds <code>util.ts</code> if there is no
+such <code>util.js</code> (likewise <code>.jsx</code> → <code>.tsx</code>, <code>.mjs</code> → <code>.mts</code>, <code>.cjs</code> → <code>.cts</code>).</p>
+<p>A package can refer to its own files via its name (if it has <code>exports</code>) or via the
+<code>#names</code> in the <a href="https://nodejs.org/api/packages.html#subpath-imports"><code>imports</code> field</a>
+of its <code>package.json</code>.</p>
+<h2 id="the-browser-object-map-web">The <code>browser</code> object-map (web)</h2>
+<p>Besides the string form above (a whole-package browser entry), the <code>browser</code> field
+can be an <strong>object</strong> that swaps individual modules out for browser-friendly ones,
+or disables them entirely. On <code>--platform web</code> netpack applies it to the bare
+specifiers imported from within the declaring package:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="json"><code><span class="line"><span style="color:#666666">{</span></span>
+<span class="line"><span style="color:#B8A96577">  "</span><span style="color:#B8A965">browser</span><span style="color:#B8A96577">"</span><span style="color:#666666">:</span><span style="color:#666666"> {</span></span>
+<span class="line"><span style="color:#B8A96577">    "</span><span style="color:#B8A965">node-only-dep</span><span style="color:#B8A96577">"</span><span style="color:#666666">:</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">./browser-shim.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">,</span></span>
+<span class="line"><span style="color:#B8A96577">    "</span><span style="color:#B8A965">fs</span><span style="color:#B8A96577">"</span><span style="color:#666666">:</span><span style="color:#4D9375"> false</span></span>
+<span class="line"><span style="color:#666666">  }</span></span>
+<span class="line"><span style="color:#666666">}</span></span>
+<span class="line"></span></code></pre>
+<p>A string value <strong>remaps</strong> the specifier (a <code>./…</code> value resolves against the
+package that declares the map); <code>false</code> <strong>stubs</strong> it with an empty module — a
+default import then resolves to an empty object and named imports are <code>undefined</code>.
+Both <strong>bare-specifier</strong> keys (<code>"fs"</code>, <code>"some-dep"</code>) and <strong>relative-file</strong> keys
+(<code>"./node.js": "./browser.js"</code>, matched extension-insensitively) are supported. On
+<code>node</code> / <code>deno</code> the map is ignored, so the same package keeps its Node
+implementation.</p>
+<h2 id="node-built-ins-in-the-browser-polyfills">Node built-ins in the browser (polyfills)</h2>
+<p>netpack does <strong>not</strong> auto-polyfill Node built-ins for the browser: on <code>web</code>,
+importing <code>fs</code>, <code>crypto</code>, <code>stream</code>, and friends is a resolution error by design,
+so you don’t ship a surprise shim. When you do want a browser implementation,
+point the specifier at one yourself with <a href="/docs/importmaps-and-externals"><code>--alias</code></a>:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> bundle</span><span style="color:#C98A7D"> src/main.js</span><span style="color:#C99076"> --alias</span><span style="color:#C98A7D"> buffer=buffer/</span><span style="color:#C99076"> --alias</span><span style="color:#C98A7D"> process=process/browser</span></span>
+<span class="line"></span></code></pre>
+<p>A dependency can do the same automatically for its own imports through the
+<code>browser</code> object-map above (e.g. <code>"crypto": "crypto-browserify"</code>).</p>
+<h3 id="bundled-shims">Bundled shims</h3>
+<p>netpack ships small, dependency-free shims for the most common pure built-ins —
+<code>path</code>, <code>process</code>, <code>events</code>, and <code>querystring</code> — and a preset that wires them up:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> bundle</span><span style="color:#C98A7D"> src/main.js</span><span style="color:#C99076"> --preset</span><span style="color:#C98A7D"> netpack/node-polyfills</span></span>
+<span class="line"></span></code></pre>
+<p>That aliases each of those builtins (and their <code>node:</code> forms) to the shim. You can
+also alias one directly, e.g. <code>--alias path=netpack/browser/path.mjs</code>. For built-ins
+netpack doesn’t shim (<code>fs</code>, <code>crypto</code>, <code>stream</code>, <code>buffer</code>, …), alias to an npm
+polyfill as above.</p>
+<p><code>__dirname</code> and <code>__filename</code> — the CommonJS path globals a browser doesn’t have —
+are defined per module on <code>web</code> when a module references them, using the module’s
+path under a root-relative virtual scheme (<code>/src/util.js</code>, dir <code>/src</code>). This keeps
+a package that reads them from throwing a <code>ReferenceError</code>; the paths are virtual,
+not real filesystem locations. On <code>node</code> / <code>deno</code> they’re left to the runtime.</p>
 <h2 id="not-covered-yet">Not covered yet</h2>
 <ul>
 <li><strong><code>development</code> / <code>production</code> conditions.</strong> The active condition set is
@@ -99,4 +159,4 @@ platform-derived; netpack does not yet toggle <code>development</code> / <code>p
 runtime globals (for example service-worker or <code>Deno.*</code> APIs) beyond the
 built-in resolution described here; netpack does not type-check, so these are
 left to the runtime.</li>
-</ul>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#built-ins-stay-external" data-astro-cid-xvrfupwn>Built-ins stay external</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#entry-point-selection" data-astro-cid-xvrfupwn>Entry-point selection</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#not-covered-yet" data-astro-cid-xvrfupwn>Not covered yet</a></li></ul></nav> </div>  </main> </div>   </body></html> 
+</ul>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#built-ins-stay-external" data-astro-cid-xvrfupwn>Built-ins stay external</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#entry-point-selection" data-astro-cid-xvrfupwn>Entry-point selection</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#files-and-folders" data-astro-cid-xvrfupwn>Files and folders</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#the-browser-object-map-web" data-astro-cid-xvrfupwn>The browser object-map (web)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#node-built-ins-in-the-browser-polyfills" data-astro-cid-xvrfupwn>Node built-ins in the browser (polyfills)</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#bundled-shims" data-astro-cid-xvrfupwn>Bundled shims</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#not-covered-yet" data-astro-cid-xvrfupwn>Not covered yet</a></li></ul></nav> </div>  </main> </div>   </body></html> 

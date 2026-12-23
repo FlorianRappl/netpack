@@ -44,11 +44,11 @@ runtime execution across builds.</p>
 </g>
 </svg>
 <h3 id="how-it-works">How it works</h3>
-<p>During graph traversal each module receives a <strong>post-order index</strong> after its
-children resolve, and imports are processed <strong>sequentially</strong> in declaration
-order (not in parallel) so indices reflect source position exactly. When a
-JS module imports multiple CSS files the CSS nodes inherit the relative
-order of their importers through these indices.</p>
+<p>Once the graph is complete each module receives a <strong>post-order index</strong>: starting
+at the entry points, imports are followed in the order they are written, and a
+module gets its index after everything it imports. That is the order in which
+modules are evaluated. Files are found and processed in parallel, but this has
+no influence on the indices.</p>
 <p>This means:</p>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#4D9375">import</span><span style="color:#C98A7D77"> '</span><span style="color:#C98A7D">./b.css</span><span style="color:#C98A7D77">'</span><span style="color:#666666">;</span><span style="color:#758575DD">   // b.css appears first in output</span></span>
 <span class="line"><span style="color:#4D9375">import</span><span style="color:#C98A7D77"> '</span><span style="color:#C98A7D">./c.css</span><span style="color:#C98A7D77">'</span><span style="color:#666666">;</span><span style="color:#758575DD">   // c.css appears second</span></span>
@@ -58,9 +58,14 @@ injects styles in the same order the JS evaluated them, preserving the
 intended cascade.</p>
 <h3 id="shared-css-chunks">Shared CSS chunks</h3>
 <p>When the same CSS file is imported by multiple entry bundles it is extracted
-into a shared chunk (<code>common.NNNNN.css</code>). The order of shared chunks in
+into a shared chunk (<code>common.NNNN.css</code>). The order of shared chunks in
 the HTML <code>&#x3C;link></code> tags follows the post-order of the first importing bundle,
-producing a stable cross-entry cascade.</p>
+producing a stable cross-entry cascade. A page only links the chunks that its
+own scripts need.</p>
+<p>This requires a page to link them. For a JS/TS entry point styles are always set
+up by the modules that import them.</p>
+<p>A stylesheet that the page links itself (<code>&#x3C;link rel="stylesheet"></code>) and that a
+script imports, too, is not injected a second time.</p>
 <h3 id="css-modules">CSS Modules</h3>
 <p>CSS module imports follow the same ordering as regular CSS imports —
 the class-name maps are exported and injected in evaluation order.</p>
@@ -84,6 +89,24 @@ evaluation order:</p>
 <span class="line"><span>  2: a.css</span></span>
 <span class="line"><span>  3: b.css</span></span>
 <span class="line"><span></span></span></code></pre>
+<h2 id="import-and-url"><code>@import</code> and <code>url()</code></h2>
+<p>An <code>@import</code> is replaced by the content of the stylesheet. Its conditions are
+kept by wrapping the content accordingly:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="css"><code><span class="line"><span style="color:#666666">@</span><span style="color:#4D9375">import</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">./theme.css</span><span style="color:#C98A7D77">"</span><span style="color:#DBD7CAEE"> layer</span><span style="color:#666666">(</span><span style="color:#DBD7CAEE">base</span><span style="color:#666666">)</span><span style="color:#C99076"> screen</span><span style="color:#666666">;</span></span>
+<span class="line"><span style="color:#758575DD">/* becomes */</span></span>
+<span class="line"><span style="color:#666666">@</span><span style="color:#4D9375">layer</span><span style="color:#DBD7CAEE"> base </span><span style="color:#666666">{</span><span style="color:#666666"> @</span><span style="color:#4D9375">media</span><span style="color:#C99076"> screen</span><span style="color:#666666"> {</span><span style="color:#758575DD"> /* … */</span><span style="color:#666666"> }</span><span style="color:#666666"> }</span></span>
+<span class="line"></span></code></pre>
+<ul>
+<li>A name without <code>./</code> is relative to the stylesheet, too. Only if there is no such
+file it refers to a package (<code>~package</code> always does), whose <code>style</code> field or
+export condition tells what to use.</li>
+<li>A stylesheet that is imported repeatedly is part of the output once, at the
+position of its last import. This is what the browser would do, too.</li>
+<li><code>@import</code> of another host (<code>https://…</code>) stays and moves to the top.</li>
+</ul>
+<p>Every <code>url()</code> to a local file (also in <code>image-set()</code>, <code>@font-face</code> and custom
+properties) leads to the emitted asset. Fragments (<code>#id</code>), <code>data:</code> URLs, and
+files of the <a href="/docs/images-and-assets"><code>public/</code> folder</a> are left alone.</p>
 <h2 id="css-modules-1">CSS Modules</h2>
 <p>Whether a CSS import is treated as a <strong>CSS module</strong> depends on how you
 import it, not the file name:</p>
@@ -98,6 +121,53 @@ so:</p>
 <span class="line"><span style="color:#758575DD">// styles.button -> "button_a1b2c3"</span></span>
 <span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">button</span><span style="color:#BD976A"> className</span><span style="color:#666666">={</span><span style="color:#BD976A">styles</span><span style="color:#666666">.</span><span style="color:#BD976A">button</span><span style="color:#666666">}></span><span style="color:#DBD7CAEE">Go</span><span style="color:#666666">&#x3C;/</span><span style="color:#4D9375">button</span><span style="color:#666666">></span></span>
 <span class="line"></span></code></pre>
+<h2 id="css-output---css">CSS output (<code>--css</code>)</h2>
+<p><code>--css &#x3C;mode></code> selects how the stylesheets a build pulls in are referenced in the
+output. It applies to <code>bundle</code>, <code>serve</code>, and <code>analyze</code> (and the <code>css</code> preset /
+programmatic key), defaulting to <code>auto</code>:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Mode</th><th>HTML entry</th><th>JS/TS entry</th></tr></thead><tbody><tr><td><code>auto</code> (default)</td><td><code>link</code></td><td><code>none</code></td></tr><tr><td><code>link</code></td><td><code>&#x3C;link rel="stylesheet"></code> in <code>&#x3C;head></code></td><td><code>document.head.appendChild(link)</code> at load</td></tr><tr><td><code>style</code></td><td>inline <code>&#x3C;style></code> in <code>&#x3C;head></code></td><td><code>document.head.appendChild(style)</code> at load</td></tr><tr><td><code>none</code></td><td>emit the <code>.css</code> file, no reference</td><td>emit the <code>.css</code> file, no reference</td></tr><tr><td><code>export</code></td><td>export <code>styles</code> from the entry’s script bundle</td><td><code>export const styles</code> from the root bundle</td></tr></tbody></table>
+<p><code>auto</code> picks <code>link</code> for an HTML entry point and <code>none</code> for a JS/TS entry point (a
+library emits its CSS as a file for the consumer to include). The mode is resolved
+once per build from the entry kind.</p>
+<blockquote>
+<p>The <code>--css</code> option and its resolution are in place; the per-mode emission
+behavior is being enabled incrementally.</p>
+</blockquote>
 <h2 id="sass--less--postcss-incl-tailwind">Sass / LESS / PostCSS (incl. Tailwind)</h2>
 <p>Import a <code>.scss</code>/<code>.sass</code> or <code>.less</code> file the same way as <code>.css</code> — netpack
 detects the preprocessor from the extension and compiles it before the
@@ -119,4 +189,4 @@ bypass the bundler entirely.</p>
 <h2 id="json">JSON</h2>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> config</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> '</span><span style="color:#C98A7D">./config.json</span><span style="color:#C98A7D77">'</span><span style="color:#666666">;</span></span>
 <span class="line"></span></code></pre>
-<p>Imported directly as a parsed module — no plugin required.</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#css-ordering" data-astro-cid-xvrfupwn>CSS Ordering</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#how-it-works" data-astro-cid-xvrfupwn>How it works</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#shared-css-chunks" data-astro-cid-xvrfupwn>Shared CSS chunks</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#css-modules" data-astro-cid-xvrfupwn>CSS Modules</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#conflict-detection" data-astro-cid-xvrfupwn>Conflict detection</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#debug-output" data-astro-cid-xvrfupwn>Debug output</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#css-modules-1" data-astro-cid-xvrfupwn>CSS Modules</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#sass--less--postcss-incl-tailwind" data-astro-cid-xvrfupwn>Sass / LESS / PostCSS (incl. Tailwind)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#images-other-assets-and-public" data-astro-cid-xvrfupwn>Images, other assets and public/</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#json" data-astro-cid-xvrfupwn>JSON</a></li></ul></nav> </div>  </main> </div>   </body></html> 
+<p>Imported directly as a parsed module — no plugin required.</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#css-ordering" data-astro-cid-xvrfupwn>CSS Ordering</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#how-it-works" data-astro-cid-xvrfupwn>How it works</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#shared-css-chunks" data-astro-cid-xvrfupwn>Shared CSS chunks</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#css-modules" data-astro-cid-xvrfupwn>CSS Modules</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#conflict-detection" data-astro-cid-xvrfupwn>Conflict detection</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#debug-output" data-astro-cid-xvrfupwn>Debug output</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#import-and-url" data-astro-cid-xvrfupwn>@import and url()</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#css-modules-1" data-astro-cid-xvrfupwn>CSS Modules</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#css-output---css" data-astro-cid-xvrfupwn>CSS output (--css)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#sass--less--postcss-incl-tailwind" data-astro-cid-xvrfupwn>Sass / LESS / PostCSS (incl. Tailwind)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#images-other-assets-and-public" data-astro-cid-xvrfupwn>Images, other assets and public/</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#json" data-astro-cid-xvrfupwn>JSON</a></li></ul></nav> </div>  </main> </div>   </body></html> 

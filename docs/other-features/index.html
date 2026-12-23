@@ -12,6 +12,48 @@ is the best choice.</p>
 <p>netpack computes which exports of each module are actually used across the
 whole graph (once per build, cached) and drops the rest — an <code>export</code> no
 importer ever references doesn’t make it into the output bundle.</p>
+<p>A module nothing is used of is dropped as well if it has no side effects, i.e. if
+netpack can tell so from its code or if the package says so via
+<a href="https://webpack.js.org/guides/tree-shaking/"><code>sideEffects</code></a> in its <code>package.json</code>:
+<code>false</code>, or the files (also patterns such as <code>"*.css"</code> or <code>"./src/**/*.js"</code>) that do
+have some.</p>
+<h2 id="dynamic-require--import">Dynamic <code>require()</code> / <code>import()</code></h2>
+<p>A <code>require()</code> or <code>import()</code> whose argument is a <strong>constant string</strong> is bundled
+like a static import — and that includes the accidentally-dynamic forms whose
+value is still knowable at build time:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#80A665">require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./a</span><span style="color:#C98A7D77">"</span><span style="color:#666666">)</span><span style="color:#758575DD">                 // plain string</span></span>
+<span class="line"><span style="color:#80A665">require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">`</span><span style="color:#C98A7D">./a</span><span style="color:#C98A7D77">`</span><span style="color:#666666">)</span><span style="color:#758575DD">                 // template literal, no substitutions</span></span>
+<span class="line"><span style="color:#80A665">require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./</span><span style="color:#C98A7D77">"</span><span style="color:#CB7676"> +</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">a</span><span style="color:#C98A7D77">"</span><span style="color:#666666">)</span><span style="color:#758575DD">            // concatenation of string literals</span></span>
+<span class="line"><span style="color:#CB7676">import</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./chunks/</span><span style="color:#C98A7D77">"</span><span style="color:#CB7676"> +</span><span style="color:#BD976A"> name</span><span style="color:#666666">)</span><span style="color:#758575DD">     // NOT folded — `name` is dynamic</span></span>
+<span class="line"></span></code></pre>
+<p>The first three resolve to a single module and are bundled (a dynamic <code>import()</code>
+still becomes its own chunk). A genuinely dynamic argument — a variable, a call, a
+template with substitutions — is <strong>left untouched</strong> as a real runtime
+<code>require</code>/<code>import</code>.</p>
+<p>On <code>--platform node</code> / <code>deno</code> a left-in dynamic <code>require(expr)</code> still works: the
+bundle runtime falls back to the real module system for a specifier it didn’t
+bundle — the ambient <code>require</code> for CommonJS output, or a <code>createRequire(import.meta.url)</code>
+synthesized from <code>node:module</code> for ESM output. That shim is only emitted when a
+bundle actually contains a dynamic require. On the web there is no runtime
+<code>require</code>, so a dynamic one is left as-is (it will throw if reached) — point it at a
+real module with <a href="/docs/importmaps-and-externals"><code>--alias</code></a> or make the specifier
+constant instead.</p>
+<h3 id="context-imports">Context imports</h3>
+<p>An interpolated dynamic import with a static prefix and suffix around the dynamic
+part is a <strong>context import</strong> — it’s expanded into a lazy chunk for every file that
+matches:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#758575DD">// loads one of ./locales/en.js, ./locales/fr.js, … on demand</span></span>
+<span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> messages</span><span style="color:#666666"> =</span><span style="color:#4D9375"> await</span><span style="color:#CB7676"> import</span><span style="color:#666666">(</span><span style="color:#C98A7D77">`</span><span style="color:#C98A7D">./locales/</span><span style="color:#4D9375">${</span><span style="color:#C98A7D">lang</span><span style="color:#4D9375">}</span><span style="color:#C98A7D">.js</span><span style="color:#C98A7D77">`</span><span style="color:#666666">);</span></span>
+<span class="line"></span></code></pre>
+<p>netpack globs the prefix’s directory (recursively) for files matching the static
+prefix and suffix, makes each its own lazy chunk, and rewrites the call to pick the
+right one by the runtime value. A nested match keeps its subpath in the key (e.g.
+<code>en/base</code>). The prefix must be relative (<code>./</code> or <code>../</code>) and the suffix non-empty; a
+template with no matches is left as an ordinary runtime import.</p>
+<p>Context <code>require(</code>…<code>)</code> works the same way but, being synchronous, inlines each
+match into the current bundle instead of code-splitting it:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> handler</span><span style="color:#666666"> =</span><span style="color:#80A665"> require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">`</span><span style="color:#C98A7D">./commands/</span><span style="color:#4D9375">${</span><span style="color:#C98A7D">name</span><span style="color:#4D9375">}</span><span style="color:#C98A7D">.js</span><span style="color:#C98A7D77">`</span><span style="color:#666666">);</span><span style="color:#758575DD">   // all ./commands/*.js inlined, one chosen</span></span>
+<span class="line"></span></code></pre>
 <h2 id="source-maps">Source maps</h2>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> bundle</span><span style="color:#C98A7D"> src/index.html</span><span style="color:#C99076"> --sourcemap</span></span>
 <span class="line"></span></code></pre>
@@ -33,14 +75,27 @@ it — <code>warning</code> shows warnings and errors but not the normal build c
 <code>silent</code> shows nothing, and <code>debug</code>/<code>verbose</code> add extra diagnostic detail on top
 of the usual output.</p>
 <h2 id="compile-time-constants---define">Compile-time constants (<code>--define</code>)</h2>
-<p>Replaces a global identifier or member expression with a constant expression
-before parsing — the value is inlined, so dead branches tree-shake away.</p>
+<p>Replaces a global identifier or member expression with a constant expression — the
+value is inlined, and what it decides (<code>if</code>, <code>?:</code>, <code>&#x26;&#x26;</code>, <code>||</code>, <code>!</code>, comparisons) is
+evaluated. Dead branches go away along with the modules they would have loaded.</p>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> bundle</span><span style="color:#C98A7D"> src/index.html</span><span style="color:#C99076"> --define</span><span style="color:#C98A7D"> __VERSION__=</span><span style="color:#C99076">\"</span><span style="color:#C98A7D">1.4.0</span><span style="color:#C99076">\"</span><span style="color:#C99076"> --define</span><span style="color:#C98A7D"> DEBUG=</span><span style="color:#4D9375">false</span></span>
 <span class="line"></span></code></pre>
 <p>The replacement text must be valid JavaScript, so a string constant keeps its
 quotes (<code>--define API=\"/v2\"</code>). <code>process.env.NODE_ENV</code> is defined for you
 (<code>development</code> under <code>serve</code>, <code>production</code> for an optimized build); a <code>--define</code>
 of your own overrides it. Both <code>bundle</code> and <code>serve</code> accept the flag, repeatably.</p>
+<p>Only uses of the global are replaced: neither a text that contains the name nor a
+variable or parameter of the same name, and no assignment (<code>process.env.NODE_ENV = …</code>)
+either. A name or value that is not JavaScript on its own (such as <code>@VERSION@</code>) is
+replaced in the text of the file instead, wherever it occurs.</p>
+<h3 id="env-files"><code>.env</code> files</h3>
+<p>The variables of <code>.env</code> and <code>.env.local</code> (which has precedence) in the current
+directory are available as strings, if their name starts with <code>VITE_</code>:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#758575DD"># .env</span></span>
+<span class="line"><span style="color:#BD976A">VITE_API_URL</span><span style="color:#666666">=</span><span style="color:#C98A7D">https://api.example.com</span></span>
+<span class="line"></span></code></pre>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#80A665">fetch</span><span style="color:#666666">(</span><span style="color:#C98A7D77">`</span><span style="color:#4D9375">${</span><span style="color:#4D9375">import</span><span style="color:#666666">.</span><span style="color:#B8A965">meta</span><span style="color:#666666">.</span><span style="color:#C98A7D">env</span><span style="color:#666666">.</span><span style="color:#C98A7D">VITE_API_URL</span><span style="color:#4D9375">}</span><span style="color:#C98A7D">/users</span><span style="color:#C98A7D77">`</span><span style="color:#666666">);</span></span>
+<span class="line"></span></code></pre>
 <h2 id="import-aliases---alias">Import aliases (<code>--alias</code>)</h2>
 <p>Rewrites an import specifier to another package or a local file.</p>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> bundle</span><span style="color:#C98A7D"> src/index.html</span><span style="color:#C99076"> --alias</span><span style="color:#C98A7D"> react=preact/compat</span><span style="color:#C99076"> --alias</span><span style="color:#C98A7D"> @=./src</span></span>
@@ -92,7 +147,8 @@ output can be served from a CDN or a sub-path instead of next to the document.</
 <span class="line"></span></code></pre>
 <p>With no public path (the default) references stay document-relative
 (<code>./app.js</code>); with one they become <code>https://cdn.example.com/app/app.js</code>. It
-applies across every output format.</p>
+applies across every output format. Only chunks that are loaded with <code>require</code> (in
+CommonJS, and UMD in Node) are still looked up next to the bundle.</p>
 <h2 id="banner---banner">Banner (<code>--banner</code>)</h2>
 <p>Places arbitrary text on the very first line of the entry JS bundle, followed by
 a newline — typically a license/copyright header or a runtime pragma.</p>
@@ -192,4 +248,4 @@ through the <code>netpack</code> npm wrapper like any other JS build tool — no
 warmup, no separate runtime to install. This is also why the Node
 dependency called out above (Sass/LESS/PostCSS/codegen) is opt-in rather
 than a baseline requirement: it only spins up when you actually import
-something that needs it.</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#output-formats" data-astro-cid-xvrfupwn>Output formats</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#tree-shaking" data-astro-cid-xvrfupwn>Tree shaking</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#source-maps" data-astro-cid-xvrfupwn>Source maps</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#minification" data-astro-cid-xvrfupwn>Minification</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#log-level---log-level" data-astro-cid-xvrfupwn>Log level (--log-level)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#compile-time-constants---define" data-astro-cid-xvrfupwn>Compile-time constants (--define)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#import-aliases---alias" data-astro-cid-xvrfupwn>Import aliases (--alias)</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#typescript-paths" data-astro-cid-xvrfupwn>TypeScript paths</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#loaders---loader" data-astro-cid-xvrfupwn>Loaders (--loader)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#cache-busting-file-names---entry-names" data-astro-cid-xvrfupwn>Cache-busting file names (--entry-names)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#public-path---public-path" data-astro-cid-xvrfupwn>Public path (--public-path)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#banner---banner" data-astro-cid-xvrfupwn>Banner (--banner)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#licenses---licenses" data-astro-cid-xvrfupwn>Licenses (--licenses)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#exports-conditions---conditions" data-astro-cid-xvrfupwn>Exports conditions (--conditions)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#externalizing-packages---packages" data-astro-cid-xvrfupwn>Externalizing packages (--packages)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#watch-mode--hmr" data-astro-cid-xvrfupwn>Watch mode &amp; HMR</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#bundle-analyzer" data-astro-cid-xvrfupwn>Bundle analyzer</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#build-time-code-generation" data-astro-cid-xvrfupwn>Build-time code generation</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#import-maps-externals--shared-dependencies" data-astro-cid-xvrfupwn>Import maps, externals &amp; shared dependencies</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#module-federation" data-astro-cid-xvrfupwn>Module Federation</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#native-npm-installable-binary" data-astro-cid-xvrfupwn>Native, npm-installable binary</a></li></ul></nav> </div>  </main> </div>   </body></html> 
+something that needs it.</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#output-formats" data-astro-cid-xvrfupwn>Output formats</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#tree-shaking" data-astro-cid-xvrfupwn>Tree shaking</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#dynamic-require--import" data-astro-cid-xvrfupwn>Dynamic require() / import()</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#context-imports" data-astro-cid-xvrfupwn>Context imports</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#source-maps" data-astro-cid-xvrfupwn>Source maps</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#minification" data-astro-cid-xvrfupwn>Minification</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#log-level---log-level" data-astro-cid-xvrfupwn>Log level (--log-level)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#compile-time-constants---define" data-astro-cid-xvrfupwn>Compile-time constants (--define)</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#env-files" data-astro-cid-xvrfupwn>.env files</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#import-aliases---alias" data-astro-cid-xvrfupwn>Import aliases (--alias)</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#typescript-paths" data-astro-cid-xvrfupwn>TypeScript paths</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#loaders---loader" data-astro-cid-xvrfupwn>Loaders (--loader)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#cache-busting-file-names---entry-names" data-astro-cid-xvrfupwn>Cache-busting file names (--entry-names)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#public-path---public-path" data-astro-cid-xvrfupwn>Public path (--public-path)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#banner---banner" data-astro-cid-xvrfupwn>Banner (--banner)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#licenses---licenses" data-astro-cid-xvrfupwn>Licenses (--licenses)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#exports-conditions---conditions" data-astro-cid-xvrfupwn>Exports conditions (--conditions)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#externalizing-packages---packages" data-astro-cid-xvrfupwn>Externalizing packages (--packages)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#watch-mode--hmr" data-astro-cid-xvrfupwn>Watch mode &amp; HMR</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#bundle-analyzer" data-astro-cid-xvrfupwn>Bundle analyzer</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#build-time-code-generation" data-astro-cid-xvrfupwn>Build-time code generation</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#import-maps-externals--shared-dependencies" data-astro-cid-xvrfupwn>Import maps, externals &amp; shared dependencies</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#module-federation" data-astro-cid-xvrfupwn>Module Federation</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#native-npm-installable-binary" data-astro-cid-xvrfupwn>Native, npm-installable binary</a></li></ul></nav> </div>  </main> </div>   </body></html> 

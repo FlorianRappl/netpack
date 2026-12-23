@@ -47,21 +47,36 @@ identical regardless of format.</p>
 <p>Everything below assumes a shared mental model: each module becomes a factory
 <code>(module, exports, require) => { … }</code> in a registry <code>__m</code>, and a tiny <code>__r</code>
 runtime instantiates them lazily. Only the code <em>around</em> that registry differs.</p>
+<p>Within the registry the semantics are those of ES modules, whatever the format:</p>
+<ul>
+<li><strong>Order</strong> — modules run once, in the order in which they are imported.</li>
+<li><strong>Live bindings</strong> — an export that is reassigned later on (<code>export let count</code>)
+is read at the time of use, so importers always see the current value. An
+export that never changes is a plain property.</li>
+<li><strong>Cycles</strong> — exports of a module that is still being evaluated are available
+as soon as they are initialized; functions are from the beginning.</li>
+<li><strong>One instance</strong> — a chunk shares the modules it has in common with the bundle
+that loads it, and so do several scripts on one page.</li>
+<li><strong>CommonJS interop</strong> — the default import of a CommonJS module is its
+<code>module.exports</code>, unless that is a transpiled ES module (<code>__esModule</code>) with a
+<code>default</code> of its own.</li>
+</ul>
 <h2 id="esm----format-esm-default-recommended">ESM — <code>--format esm</code> (default, recommended)</h2>
 <p>The native ECMAScript module format, and what netpack is built around.</p>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> __s0</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">./common.4f2a.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span><span style="color:#758575DD">       // shared sibling bundle</span></span>
-<span class="line"><span style="color:#4D9375">import</span><span style="color:#666666"> {</span><span style="color:#BD976A"> render</span><span style="color:#666666"> }</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">react-dom</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span><span style="color:#758575DD">         // external, left bare</span></span>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> __s0</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">./common.0001.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span><span style="color:#758575DD">       // shared sibling bundle</span></span>
+<span class="line"><span style="color:#4D9375">import</span><span style="color:#4D9375"> *</span><span style="color:#4D9375"> as</span><span style="color:#BD976A"> _1b2c3d</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">react-dom</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span><span style="color:#758575DD">       // external, left bare</span></span>
 <span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> __m</span><span style="color:#666666"> =</span><span style="color:#666666"> {</span><span style="color:#758575DD"> /* … module factories … */</span><span style="color:#666666"> };</span></span>
 <span class="line"><span style="color:#BD976A">Object</span><span style="color:#666666">.</span><span style="color:#80A665">assign</span><span style="color:#666666">(</span><span style="color:#BD976A">__m</span><span style="color:#666666">,</span><span style="color:#BD976A"> __s0</span><span style="color:#666666">);</span></span>
 <span class="line"><span style="color:#758575DD">// … __r runtime …</span></span>
-<span class="line"><span style="color:#4D9375">export</span><span style="color:#4D9375"> default</span><span style="color:#80A665"> __r</span><span style="color:#666666">(</span><span style="color:#4C9A91">0</span><span style="color:#666666">);</span></span>
-<span class="line"><span style="color:#4D9375">export</span><span style="color:#666666"> {</span><span style="color:#BD976A"> value</span><span style="color:#666666"> };</span></span>
+<span class="line"><span style="color:#CB7676">const</span><span style="color:#666666"> {</span><span style="color:#BD976A"> value</span><span style="color:#666666">:</span><span style="color:#BD976A"> __e0</span><span style="color:#666666">,</span><span style="color:#BD976A"> default</span><span style="color:#666666">:</span><span style="color:#BD976A"> __e1</span><span style="color:#666666"> }</span><span style="color:#666666"> =</span><span style="color:#80A665"> __r</span><span style="color:#666666">(</span><span style="color:#4C9A91">0</span><span style="color:#666666">);</span></span>
+<span class="line"><span style="color:#4D9375">export</span><span style="color:#666666"> {</span><span style="color:#BD976A"> __e0</span><span style="color:#4D9375"> as</span><span style="color:#BD976A"> value</span><span style="color:#666666">,</span><span style="color:#BD976A"> __e1</span><span style="color:#4D9375"> as</span><span style="color:#4D9375"> default</span><span style="color:#666666"> };</span></span>
 <span class="line"></span></code></pre>
 <ul>
 <li><strong>Imports</strong> — externals and shared chunks are real <code>import</code> statements the
 platform resolves (a browser, an import map, or Node).</li>
 <li><strong>Exports</strong> — the entry’s exports are real <code>export</code> / <code>export default</code>, so
-consumers get live, statically-analysable named bindings.</li>
+consumers get statically-analysable named bindings. They have the values from
+when the entry module was done.</li>
 <li><strong>Dynamic imports</strong> — <code>import(new URL("./chunk.js", import.meta.url).href)</code>:
 the spec-standard dynamic import, resolved relative to the module via
 <code>import.meta.url</code>. The same expression gives asset URLs.</li>
@@ -86,33 +101,34 @@ interop helpers — just the modules.</li>
 <p>Reach for another format only when a specific consumer <em>cannot</em> load ESM.</p>
 <h2 id="commonjs----format-cjs">CommonJS — <code>--format cjs</code></h2>
 <p>For Node consumers that use <code>require()</code>.</p>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#CB7676">function</span><span style="color:#80A665"> __cjsInterop</span><span style="color:#666666">(</span><span style="color:#BD976A">m</span><span style="color:#666666">)</span><span style="color:#666666"> {</span><span style="color:#4D9375"> return</span><span style="color:#BD976A"> m</span><span style="color:#CB7676"> &#x26;&#x26;</span><span style="color:#BD976A"> m</span><span style="color:#666666">.</span><span style="color:#BD976A">__esModule</span><span style="color:#CB7676"> ?</span><span style="color:#BD976A"> m</span><span style="color:#CB7676"> :</span><span style="color:#BD976A"> Object</span><span style="color:#666666">.</span><span style="color:#80A665">assign</span><span style="color:#666666">({</span><span style="color:#B8A965"> default</span><span style="color:#666666">:</span><span style="color:#BD976A"> m</span><span style="color:#666666"> },</span><span style="color:#BD976A"> m</span><span style="color:#666666">);</span><span style="color:#666666"> }</span></span>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#CB7676">const</span><span style="color:#80A665"> __load</span><span style="color:#666666"> =</span><span style="color:#666666"> (</span><span style="color:#BD976A">file</span><span style="color:#666666">)</span><span style="color:#666666"> =></span><span style="color:#B8A965"> Promise</span><span style="color:#666666">.</span><span style="color:#80A665">resolve</span><span style="color:#666666">().</span><span style="color:#80A665">then</span><span style="color:#666666">(()</span><span style="color:#666666"> =></span><span style="color:#80A665"> require</span><span style="color:#666666">(</span><span style="color:#BD976A">file</span><span style="color:#666666">));</span></span>
 <span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> __nurl</span><span style="color:#666666"> =</span><span style="color:#80A665"> require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">url</span><span style="color:#C98A7D77">"</span><span style="color:#666666">).</span><span style="color:#80A665">pathToFileURL</span><span style="color:#666666">(</span><span style="color:#BD976A">__filename</span><span style="color:#666666">).</span><span style="color:#BD976A">href</span><span style="color:#666666">;</span></span>
-<span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> __s0</span><span style="color:#666666"> =</span><span style="color:#80A665"> require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./common.4f2a.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">);</span></span>
-<span class="line"><span style="color:#CB7676">const</span><span style="color:#666666"> {</span><span style="color:#BD976A"> default</span><span style="color:#666666">:</span><span style="color:#BD976A"> React</span><span style="color:#666666"> }</span><span style="color:#666666"> =</span><span style="color:#80A665"> __cjsInterop</span><span style="color:#666666">(</span><span style="color:#80A665">require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">react</span><span style="color:#C98A7D77">"</span><span style="color:#666666">));</span></span>
+<span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> __s0</span><span style="color:#666666"> =</span><span style="color:#80A665"> require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./common.0001.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">);</span></span>
+<span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> _1b2c3d</span><span style="color:#666666"> =</span><span style="color:#80A665"> require</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">react</span><span style="color:#C98A7D77">"</span><span style="color:#666666">);</span></span>
 <span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> __m</span><span style="color:#666666"> =</span><span style="color:#666666"> {</span><span style="color:#758575DD"> /* … */</span><span style="color:#666666"> };</span></span>
+<span class="line"><span style="color:#BD976A">Object</span><span style="color:#666666">.</span><span style="color:#80A665">assign</span><span style="color:#666666">(</span><span style="color:#BD976A">__m</span><span style="color:#666666">,</span><span style="color:#BD976A"> __s0</span><span style="color:#666666">);</span></span>
 <span class="line"><span style="color:#758575DD">// … __r runtime …</span></span>
 <span class="line"><span style="color:#B8A965">module</span><span style="color:#666666">.</span><span style="color:#B8A965">exports</span><span style="color:#666666"> =</span><span style="color:#80A665"> __r</span><span style="color:#666666">(</span><span style="color:#4C9A91">0</span><span style="color:#666666">);</span></span>
 <span class="line"></span></code></pre>
 <ul>
-<li><strong>Imports</strong> — <code>require(…)</code>. Externals are wrapped in <code>__cjsInterop</code> so a
-default import (<code>import React from "react"</code>) still works against a CommonJS
-package that has no <code>.default</code>.</li>
+<li><strong>Imports</strong> — <code>require(…)</code>. A default import (<code>import React from "react"</code>) of an
+external works against a CommonJS package that has no <code>.default</code>, too.</li>
 <li><strong>Exports</strong> — <code>module.exports = &#x3C;entry></code>. All named exports and <code>default</code>
 become properties of <code>module.exports</code>.</li>
-<li><strong>Dynamic imports</strong> — native <code>import()</code> (supported in Node CommonJS), targeting
-a <code>file:</code> URL built from <code>__filename</code>.</li>
+<li><strong>Dynamic imports</strong> — <code>require(…)</code> within a promise for the chunks of the build,
+which are CommonJS as well, and native <code>import()</code> for everything else. Chunks are
+always looked up next to the bundle, also with a <code>--public-path</code>.</li>
 <li><strong>Asset URLs</strong> — resolved against <code>__filename</code> (a <code>file:</code> URL).</li>
 </ul>
 <p><strong>Limitations.</strong></p>
 <ul>
 <li><strong>Node-only.</strong> It relies on <code>require</code>, <code>module</code>, <code>__filename</code> and
 <code>require("url")</code>; it does not run in a browser as-is.</li>
-<li><strong>Interop is heuristic.</strong> <code>__cjsInterop</code> reconstructs a default export by
-convention (<code>__esModule</code> or “the module <em>is</em> the default”). This matches how
-bundlers generally interop, but pathological packages can still surprise it.</li>
-<li><strong>No live bindings.</strong> Exports are a plain snapshot object, not ESM live
-bindings.</li>
+<li><strong>Interop is heuristic.</strong> A default export is reconstructed by convention
+(<code>__esModule</code> or “the module <em>is</em> the default”). This matches how bundlers
+generally interop, but pathological packages can still surprise it.</li>
+<li><strong>No top-level <code>await</code>.</strong> <code>require</code> is synchronous. If a module awaits something,
+<code>module.exports</code> is a promise for the exports.</li>
 </ul>
 <h2 id="umd----format-umd">UMD — <code>--format umd</code></h2>
 <p>One file that loads as CommonJS, AMD, or a browser global — handy for shipping a
@@ -122,8 +138,6 @@ library consumed by unknown/legacy toolchains.</p>
 <span class="line"><span style="color:#4D9375">  else</span><span style="color:#4D9375"> if</span><span style="color:#666666"> (</span><span style="color:#CB7676">typeof</span><span style="color:#BD976A"> define</span><span style="color:#CB7676"> ===</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">function</span><span style="color:#C98A7D77">"</span><span style="color:#CB7676"> &#x26;&#x26;</span><span style="color:#BD976A"> define</span><span style="color:#666666">.</span><span style="color:#BD976A">amd</span><span style="color:#666666">)</span><span style="color:#80A665"> define</span><span style="color:#666666">([</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">react</span><span style="color:#C98A7D77">"</span><span style="color:#666666">],</span><span style="color:#BD976A"> factory</span><span style="color:#666666">);</span></span>
 <span class="line"><span style="color:#4D9375">  else</span><span style="color:#BD976A"> root</span><span style="color:#666666">[</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">main</span><span style="color:#C98A7D77">"</span><span style="color:#666666">]</span><span style="color:#666666"> =</span><span style="color:#80A665"> factory</span><span style="color:#666666">(</span><span style="color:#BD976A">root</span><span style="color:#666666">[</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">react</span><span style="color:#C98A7D77">"</span><span style="color:#666666">]);</span></span>
 <span class="line"><span style="color:#666666">})(</span><span style="color:#CB7676">typeof</span><span style="color:#BD976A"> self</span><span style="color:#CB7676"> !==</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">undefined</span><span style="color:#C98A7D77">"</span><span style="color:#CB7676"> ?</span><span style="color:#BD976A"> self</span><span style="color:#CB7676"> :</span><span style="color:#C99076"> this</span><span style="color:#666666">,</span><span style="color:#CB7676"> function</span><span style="color:#666666"> (</span><span style="color:#BD976A">__dep_0</span><span style="color:#666666">)</span><span style="color:#666666"> {</span></span>
-<span class="line"><span style="color:#CB7676">  function</span><span style="color:#80A665"> __umdInterop</span><span style="color:#666666">(</span><span style="color:#BD976A">m</span><span style="color:#666666">)</span><span style="color:#666666"> {</span><span style="color:#4D9375"> return</span><span style="color:#BD976A"> m</span><span style="color:#CB7676"> &#x26;&#x26;</span><span style="color:#BD976A"> m</span><span style="color:#666666">.</span><span style="color:#BD976A">__esModule</span><span style="color:#CB7676"> ?</span><span style="color:#BD976A"> m</span><span style="color:#CB7676"> :</span><span style="color:#BD976A"> Object</span><span style="color:#666666">.</span><span style="color:#80A665">assign</span><span style="color:#666666">({</span><span style="color:#B8A965"> default</span><span style="color:#666666">:</span><span style="color:#BD976A"> m</span><span style="color:#666666"> },</span><span style="color:#BD976A"> m</span><span style="color:#666666">);</span><span style="color:#666666"> }</span></span>
-<span class="line"><span style="color:#CB7676">  const</span><span style="color:#666666"> {</span><span style="color:#BD976A"> default</span><span style="color:#666666">:</span><span style="color:#BD976A"> React</span><span style="color:#666666"> }</span><span style="color:#666666"> =</span><span style="color:#80A665"> __umdInterop</span><span style="color:#666666">(</span><span style="color:#BD976A">__dep_0</span><span style="color:#666666">);</span></span>
 <span class="line"><span style="color:#CB7676">  const</span><span style="color:#BD976A"> __m</span><span style="color:#666666"> =</span><span style="color:#666666"> {</span><span style="color:#758575DD"> /* … */</span><span style="color:#666666"> };</span></span>
 <span class="line"><span style="color:#758575DD">  // … __r runtime …</span></span>
 <span class="line"><span style="color:#4D9375">  return</span><span style="color:#80A665"> __r</span><span style="color:#666666">(</span><span style="color:#4C9A91">0</span><span style="color:#666666">);</span></span>
@@ -133,12 +147,14 @@ library consumed by unknown/legacy toolchains.</p>
 <li><strong>Imports</strong> — externals and shared chunks become <strong>factory parameters</strong>,
 resolved three ways: <code>require(spec)</code> (CommonJS), a <code>define([spec], …)</code>
 dependency (AMD), or <code>root[spec]</code> (browser global). Default interop is applied,
-as in CommonJS.</li>
+as in CommonJS. A shared chunk is a UMD bundle itself, so as a browser global it
+has the name of its file, and needs a <code>&#x3C;script></code> before the ones that use it.</li>
 <li><strong>Exports</strong> — the factory <code>return</code>s the entry; the header assigns it to
 <code>module.exports</code>, the AMD module, or <code>root[&#x3C;global>]</code>.</li>
 <li><strong>Global name</strong> — derived from the entry file name (e.g. <code>main.js</code> → <code>main</code>).</li>
 <li><strong>Dynamic imports / assets</strong> — best-effort base URL: the running script’s URL
-(<code>document.currentScript.src</code>) in the browser, else <code>__filename</code>.</li>
+(<code>document.currentScript.src</code>) in the browser, else <code>__filename</code>. A chunk is
+loaded by means of the module system that the bundle itself was loaded with.</li>
 </ul>
 <p><strong>Limitations.</strong></p>
 <ul>
@@ -150,13 +166,12 @@ name.</li>
 <li><strong>Base-URL resolution is best-effort.</strong> Dynamic imports and asset URLs assume a
 browser <code>document.currentScript</code> or a Node <code>__filename</code>; other loaders (bare
 AMD) may not resolve them.</li>
-<li><strong>Largest envelope.</strong> The three-way adapter and interop helper add overhead
-ESM/CJS don’t have.</li>
+<li><strong>Largest envelope.</strong> The three-way adapter adds overhead ESM/CJS don’t have.</li>
 </ul>
 <h2 id="systemjs----format-systemjs">SystemJS — <code>--format systemjs</code></h2>
 <p>For apps loaded through the <a href="https://github.com/systemjs/systemjs">SystemJS</a>
 loader, which polyfills modules (and import maps) on older browsers.</p>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#BD976A">System</span><span style="color:#666666">.</span><span style="color:#80A665">register</span><span style="color:#666666">([</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./common.4f2a.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">,</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">react</span><span style="color:#C98A7D77">"</span><span style="color:#666666">],</span><span style="color:#CB7676"> function</span><span style="color:#666666"> (</span><span style="color:#BD976A">_export</span><span style="color:#666666">,</span><span style="color:#BD976A"> _context</span><span style="color:#666666">)</span><span style="color:#666666"> {</span></span>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#BD976A">System</span><span style="color:#666666">.</span><span style="color:#80A665">register</span><span style="color:#666666">([</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">./common.0001.js</span><span style="color:#C98A7D77">"</span><span style="color:#666666">,</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">react</span><span style="color:#C98A7D77">"</span><span style="color:#666666">],</span><span style="color:#CB7676"> function</span><span style="color:#666666"> (</span><span style="color:#BD976A">_export</span><span style="color:#666666">,</span><span style="color:#BD976A"> _context</span><span style="color:#666666">)</span><span style="color:#666666"> {</span></span>
 <span class="line"><span style="color:#CB7676">  var</span><span style="color:#BD976A"> __dep_0</span><span style="color:#666666">,</span><span style="color:#BD976A"> __dep_1</span><span style="color:#666666">;</span></span>
 <span class="line"><span style="color:#4D9375">  return</span><span style="color:#666666"> {</span></span>
 <span class="line"><span style="color:#B8A965">    setters</span><span style="color:#666666">:</span><span style="color:#666666"> [</span></span>
@@ -165,7 +180,7 @@ loader, which polyfills modules (and import maps) on older browsers.</p>
 <span class="line"><span style="color:#666666">    ],</span></span>
 <span class="line"><span style="color:#80A665">    execute</span><span style="color:#666666">:</span><span style="color:#CB7676"> function</span><span style="color:#666666"> ()</span><span style="color:#666666"> {</span></span>
 <span class="line"><span style="color:#CB7676">      const</span><span style="color:#BD976A"> __s0</span><span style="color:#666666"> =</span><span style="color:#BD976A"> __dep_0</span><span style="color:#666666">.</span><span style="color:#BD976A">default</span><span style="color:#666666">;</span><span style="color:#758575DD">          // shared registry (default export)</span></span>
-<span class="line"><span style="color:#CB7676">      const</span><span style="color:#666666"> {</span><span style="color:#BD976A"> default</span><span style="color:#666666">:</span><span style="color:#BD976A"> React</span><span style="color:#666666"> }</span><span style="color:#666666"> =</span><span style="color:#BD976A"> __dep_1</span><span style="color:#666666">;</span><span style="color:#758575DD">    // external</span></span>
+<span class="line"><span style="color:#CB7676">      const</span><span style="color:#BD976A"> _1b2c3d</span><span style="color:#666666"> =</span><span style="color:#BD976A"> __dep_1</span><span style="color:#666666">;</span><span style="color:#758575DD">               // external</span></span>
 <span class="line"><span style="color:#CB7676">      const</span><span style="color:#BD976A"> __m</span><span style="color:#666666"> =</span><span style="color:#666666"> {</span><span style="color:#758575DD"> /* … */</span><span style="color:#666666"> };</span></span>
 <span class="line"><span style="color:#758575DD">      // … __r runtime …</span></span>
 <span class="line"><span style="color:#80A665">      _export</span><span style="color:#666666">(</span><span style="color:#80A665">__r</span><span style="color:#666666">(</span><span style="color:#4C9A91">0</span><span style="color:#666666">));</span></span>

@@ -14,7 +14,7 @@ lowers to <code>React.createElement</code> (fragments: <code>React.Fragment</cod
 <li>if <code>preact</code> is present and <code>react</code> is not, JSX lowers to <code>Preact.h</code>
 (fragments: <code>Preact.Fragment</code>).</li>
 </ul>
-<p>In the Preact case, netpack also auto-injects <code>import Preact from "preact"</code>
+<p>In the Preact case, netpack also auto-injects <code>import * as Preact from "preact"</code>
 for modules that contain JSX and don’t already define a top-level <code>Preact</code>
 binding.</p>
 <blockquote>
@@ -34,7 +34,7 @@ factory/pragma options on this page don’t apply there.</p>
 <span class="line"><span style="color:#4D9375">export</span><span style="color:#CB7676"> const</span><span style="color:#BD976A"> a</span><span style="color:#666666"> =</span><span style="color:#666666"> &#x3C;</span><span style="color:#4D9375">div</span><span style="color:#666666"> />;</span></span>
 <span class="line"></span>
 <span class="line"><span style="color:#758575DD">// out:</span></span>
-<span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> Preact</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">preact</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span></span>
+<span class="line"><span style="color:#4D9375">import</span><span style="color:#4D9375"> *</span><span style="color:#4D9375"> as</span><span style="color:#BD976A"> Preact</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">preact</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span></span>
 <span class="line"><span style="color:#4D9375">export</span><span style="color:#CB7676"> const</span><span style="color:#BD976A"> a</span><span style="color:#666666"> =</span><span style="color:#BD976A"> Preact</span><span style="color:#666666">.</span><span style="color:#80A665">h</span><span style="color:#666666">(</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">div</span><span style="color:#C98A7D77">"</span><span style="color:#666666">);</span></span>
 <span class="line"></span></code></pre>
 <p>Static children are passed as separate trailing arguments, not as an array —
@@ -87,6 +87,11 @@ character.</li>
 <p><strong>Precedence, most specific wins:</strong> a file-local <code>@jsx</code> pragma overrides
 <code>tsconfig.json</code>’s <code>jsxFactory</code>, which overrides the <code>React.createElement</code>
 or auto-detected dependency default.</p>
+<h2 id="imports-in-typescript">Imports in TypeScript</h2>
+<p>In a <code>.ts</code>/<code>.tsx</code> file, an import that is not used, or only used as a type, is removed —
+<code>import { Props } from './props'</code> does not need the <code>type</code> keyword. As in TypeScript,
+<code>"verbatimModuleSyntax": true</code> in the <code>tsconfig.json</code> keeps everything that isn’t
+marked with <code>type</code>.</p>
 <h2 id="react-fast-refresh-in-the-dev-server">React Fast Refresh in the dev server</h2>
 <p>Running <code>netpack serve</code> with <code>react-refresh</code> installed and resolvable from
 your project automatically upgrades component hot-reloading from a plain
@@ -96,7 +101,10 @@ to configure beyond having the package available:</p>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npm</span><span style="color:#C98A7D"> i</span><span style="color:#C99076"> -D</span><span style="color:#C98A7D"> react-refresh</span></span>
 <span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> serve</span><span style="color:#C98A7D"> src/index.html</span></span>
 <span class="line"></span></code></pre>
+<p>State is preserved as long as a component keeps its hooks: once you add, remove
+or reorder them (or change the initial value of a <code>useState</code>), the component is
+mounted anew. The same goes for the components that use a custom hook you edit.</p>
 <p>If <code>react-refresh</code> isn’t resolvable, <code>serve</code> still hot-updates modules —
 component instances just remount instead of preserving state, and it falls
 back to a full page reload whenever a change can’t be applied granularly
-(a module was added/removed, or something non-JS changed).</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#the-default-react-or-preact-auto-detected" data-astro-cid-xvrfupwn>The default: React or Preact (auto-detected)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#custom-jsx-factory--project-wide" data-astro-cid-xvrfupwn>Custom JSX factory — project-wide</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#custom-jsx-factory--per-file" data-astro-cid-xvrfupwn>Custom JSX factory — per file</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#react-fast-refresh-in-the-dev-server" data-astro-cid-xvrfupwn>React Fast Refresh in the dev server</a></li></ul></nav> </div>  </main> </div>   </body></html> 
+(a module was added/removed, or something non-JS changed).</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#the-default-react-or-preact-auto-detected" data-astro-cid-xvrfupwn>The default: React or Preact (auto-detected)</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#custom-jsx-factory--project-wide" data-astro-cid-xvrfupwn>Custom JSX factory — project-wide</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#custom-jsx-factory--per-file" data-astro-cid-xvrfupwn>Custom JSX factory — per file</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#imports-in-typescript" data-astro-cid-xvrfupwn>Imports in TypeScript</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#react-fast-refresh-in-the-dev-server" data-astro-cid-xvrfupwn>React Fast Refresh in the dev server</a></li></ul></nav> </div>  </main> </div>   </body></html> 
