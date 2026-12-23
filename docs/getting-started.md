@@ -156,9 +156,7 @@ JS/CSS bundles) how many modules went into it.
 
 ### Mistakes in the source
 
-A syntax error is reported with its position and the line in question. Everything
-netpack could make sense of is still emitted, so that one file does not break a whole
-dev session:
+A syntax error is reported with its position and the line in question:
 
 ```
 [netpack] error: Unexpected token ';'.
@@ -167,6 +165,25 @@ dev session:
   >    2 | const b = ;
          |           ^
 ```
+
+Such an error, as well as a module or file that cannot be found and a failure of one of
+the compilers (Sass, PostCSS, Svelte, …), makes the build fail. In this case
+
+- `bundle` exits with the code `1` and writes nothing. The output of an earlier build
+  stays as it is, even with `--clean`.
+- `bundle --watch` and `serve` report the problem and continue with the last good result
+  until it is corrected.
+
+A **warning** has no influence on the exit code. That is all you get if
+
+- a `require()` or `import()` within a `try` block that has a `catch`, or an `import()`
+  that is directly followed by `.catch()`, leads nowhere. Packages look for optional
+  dependencies this way.
+- a link (`<a href>`) or an absolute URL (`/config.js`) in a page or stylesheet does not
+  match a file, as it may be known to the server.
+
+If a module is really meant to be provided by someone else, declare it as
+[`--external`](./importmaps-and-externals.md).
 
 ## Metafile JSON
 

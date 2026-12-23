@@ -49,6 +49,7 @@ public sealed partial class Parser
         if (Check(TokenKind.RegExpLiteral))
         {
             // The slash of `<Generic<T> />` comes after a `>`, which usually is an operator.
+            _tokenizer.DiscardErrors(_current.Start); // `<Generic<T>/>` is an unterminated one
             _tokenizer.RepositionAfter(_current);
             _current = new Token(TokenKind.Slash, _current.Start, _current.Start + 1, _current.Line, _current.Column, TokenFlags.None, null);
         }

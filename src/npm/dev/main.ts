@@ -260,7 +260,7 @@ function buildArgs(options: Record<string, unknown>): string[] {
 
 const MARK_START = /\[netpack\] (?:Starting build|Bundling '|File change detected)/;
 const MARK_DONE = /\[netpack\] (?:Everything bundled!|Rebuild complete\.|Emitted \d|Nothing was emitted\.)/;
-const MARK_FAIL = /\[netpack\] Rebuild failed:?\s*(.*)$/;
+const MARK_FAIL = /\[netpack\] (?:Build|Rebuild) failed:?\s*(.*)$/;
 const MARK_DURATION = /\bin (\d+) ms\b/;
 
 function hasEvents(e?: BuildEvents): boolean {
