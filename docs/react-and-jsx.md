@@ -1,9 +1,9 @@
 # React & JSX
 
 netpack lowers JSX at compile time — `<div className="x">{child}</div>`
-becomes a plain factory call — the same transform Babel/TypeScript/esbuild
-do. What's configurable is *which* factory it calls, at three levels of
-precedence.
+becomes a plain function call — the same transform Babel/TypeScript/esbuild
+do. What's configurable is *which* function it calls: a factory that is in scope
+(the default), or the one of the [automatic runtime](#the-automatic-runtime).
 
 ## The default: React or Preact (auto-detected)
 
@@ -48,6 +48,33 @@ Static children are passed as separate trailing arguments, not as an array —
 `React.createElement("ul", null, [child1, child2])` — so React doesn't emit
 spurious "each child needs a key" warnings for markup that was never a real
 list.
+
+## The automatic runtime
+
+With `"jsx": "react-jsx"` in the `tsconfig.json` there is no need to have `React` in
+scope. Every file imports what it needs from `react/jsx-runtime`:
+
+```json
+{ "compilerOptions": { "jsx": "react-jsx" } }
+```
+
+```jsx
+// in:
+export const a = <div className="x">{b}</div>;
+
+// out:
+import { jsx as _jsx } from "react/jsx-runtime";
+export const a = _jsx("div", { className: "x", children: b });
+```
+
+- `"jsxImportSource": "preact"` takes the runtime from another package. It implies the
+  automatic runtime. If only `preact` is among your dependencies, it is the default.
+- `"jsx": "react-jsxdev"` uses `jsx-dev-runtime` under `serve`, which knows the position
+  of each element. A build for production always uses `jsx-runtime`.
+- Both options apply to all files, including `.jsx`. They are also found by `extends` and,
+  as in the templates of Vite, by `references`.
+- A file can decide on its own with `/** @jsxRuntime automatic */` (or `classic`) and
+  `/** @jsxImportSource preact */`. A `@jsx` pragma stands for the classic one.
 
 ## Custom JSX factory — project-wide
 
@@ -103,6 +130,21 @@ export const a = <>{child}</>;
 **Precedence, most specific wins:** a file-local `@jsx` pragma overrides
 `tsconfig.json`'s `jsxFactory`, which overrides the `React.createElement`
 or auto-detected dependency default.
+
+## Decorators
+
+Decorators are turned into plain JavaScript in every file, along with `accessor` fields.
+By default these are the ones of the
+[standard](https://github.com/tc39/proposal-decorators).
+
+TypeScript had a different kind before, which many libraries still require. As in
+TypeScript, `.ts` and `.tsx` files use it with these options in the `tsconfig.json`:
+
+| Option | Effect |
+| --- | --- |
+| `experimentalDecorators` | The decorators of TypeScript, also for parameters. |
+| `emitDecoratorMetadata` | Provides the types by `Reflect.metadata` (requires a polyfill such as `reflect-metadata`). |
+| `useDefineForClassFields` | `false` assigns the fields in the constructor, so they don't hide what a decorator adds to the prototype. This is the default together with `experimentalDecorators`, unless `target` is `ES2022` or later. |
 
 ## Imports in TypeScript
 

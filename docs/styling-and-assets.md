@@ -166,18 +166,30 @@ programmatic key), defaulting to `auto`:
 
 | Mode | HTML entry | JS/TS entry |
 | --- | --- | --- |
-| `auto` (default) | `link` | `none` |
+| `auto` (default) | see below | see below |
 | `link` | `<link rel="stylesheet">` in `<head>` | `document.head.appendChild(link)` at load |
 | `style` | inline `<style>` in `<head>` | `document.head.appendChild(style)` at load |
 | `none` | emit the `.css` file, no reference | emit the `.css` file, no reference |
 | `export` | export `styles` from the entry's script bundle | `export const styles` from the root bundle |
 
-`auto` picks `link` for an HTML entry point and `none` for a JS/TS entry point (a
-library emits its CSS as a file for the consumer to include). The mode is resolved
-once per build from the entry kind.
+With `auto` each module applies the styles it imports with a `<style>` element, i.e. they
+work without anybody's help. Only those that several scripts of a page need are written as
+[shared chunks](#shared-css-chunks), which the page links.
 
-> The `--css` option and its resolution are in place; the per-mode emission
-> behavior is being enabled incrementally.
+In all other modes the styles that a script imports are combined to a single stylesheet
+with the name of the script (`main.js` → `main.css`):
+
+- What is loaded on demand has a stylesheet of its own, without the styles that are there
+  already. As no page can know about it, the script takes care of it at load (with `none`
+  nobody does).
+- `style` also inlines the stylesheets that the page links by itself. In the other modes
+  such a `<link>` stays, as it is part of the page.
+- `export` includes the styles of everything that is loaded on demand:
+
+  ```js
+  import { styles } from './dist/element.js';
+  shadowRoot.innerHTML = `<style>${styles}</style>`;
+  ```
 
 ## Sass / LESS / PostCSS (incl. Tailwind)
 

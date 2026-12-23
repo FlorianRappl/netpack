@@ -125,6 +125,16 @@ variable or parameter of the same name, and no assignment (`process.env.NODE_ENV
 either. A name or value that is not JavaScript on its own (such as `@VERSION@`) is
 replaced in the text of the file instead, wherever it occurs.
 
+`import.meta.env.MODE` (`"development"` under `serve`, `"production"` otherwise),
+`import.meta.env.DEV`, and `import.meta.env.PROD` (both of them boolean) are defined, too,
+so code that is only meant for the development does not end up in the build:
+
+```js
+if (import.meta.env.DEV) {
+  import('./debug.js');
+}
+```
+
 ### `.env` files
 
 The variables of `.env` and `.env.local` (which has precedence) in the current
@@ -182,9 +192,27 @@ npx netpack bundle src/index.html --loader .svg=text --loader .frag=text
 
 Available loaders: `js`, `jsx`, `ts`, `tsx`, `json`, `css`, `text` (import the
 file's contents as a string), `base64`, `dataurl` (inline as a `data:` URI),
+`bytes` (a `Uint8Array`),
 `file`/`copy` (emit the file and import its URL), and `empty`. The
-inline loaders (`text`/`base64`/`dataurl`/`empty`) produce a JS module, so they
+inline loaders (`text`/`base64`/`dataurl`/`bytes`/`empty`) produce a JS module, so they
 apply to files imported from JavaScript.
+
+### Import attributes
+
+The type of a single import can be given in the code. It wins against the extension and
+`--loader`:
+
+```js
+import config from './config.txt' with { type: 'json' };
+import shader from './shader.js' with { type: 'text' };
+import font from './font.ttf' with { type: 'bytes' };    // Uint8Array
+import sheet from './element.css' with { type: 'css' };  // CSSStyleSheet, not applied
+
+const { default: data } = await import('./data.json', { with: { type: 'json' } });
+```
+
+The former syntax (`assert { type: 'json' }`) is supported as well. The attributes of an
+[external](#import-maps-externals--shared-dependencies) are kept if the output is an ES module.
 
 ## Cache-busting file names (`--entry-names`)
 

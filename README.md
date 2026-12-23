@@ -275,7 +275,10 @@ The following items are features or topics that are relevant for bundlers - netp
 ### General Features
 
 - [x] Handle JavaScript
-- [x] Handle JSX (configurable factory via `tsconfig.json` `jsxFactory` or a `@jsx` pragma; defaults to `React.createElement`)
+- [x] Handle JSX (automatic runtime with `"jsx": "react-jsx"`, or a configurable factory via `tsconfig.json` `jsxFactory` or a `@jsx` pragma; defaults to `React.createElement`)
+- [x] Lower decorators (standard and `experimentalDecorators`)
+- [x] Bundle workers and files referred to by `new URL('./file', import.meta.url)`
+- [x] Import attributes (`with { type: 'json' }`)
 - [x] Handle TypeScript
 - [x] Handle images (optimizes them using SkiaSharp)
 - [x] Handle any asset

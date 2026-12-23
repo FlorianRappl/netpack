@@ -153,6 +153,11 @@ import config from './config.json';
 
 Imported directly as a parsed module — no plugin required.
 
+## By location
+
+`new URL('./file.ext', import.meta.url)` works for any kind of file, see
+[Workers & `new URL()`](./workers.md).
+
 ## Static files: `public/`
 
 For an HTML entry point, a `public/` folder next to it is copied verbatim
