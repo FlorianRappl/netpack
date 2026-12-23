@@ -129,6 +129,12 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
 export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions {
   /** Port for the dev server (default 1234). */
   port?: number;
+  /** The host to bind to (default "localhost"). Use "0.0.0.0" for access from the network. */
+  host?: string;
+  /** The certificate (PEM) to serve via HTTPS. */
+  certfile?: string;
+  /** The private key (PEM) of the certificate, if it is not part of that file. */
+  keyfile?: string;
   minify?: boolean;
   external?: string[];
   shared?: string[];

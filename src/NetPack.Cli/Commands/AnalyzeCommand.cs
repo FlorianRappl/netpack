@@ -164,7 +164,7 @@ public class AnalyzeCommand : ICommand
         {
             using var watcher = new FileWatcher<Metadata>(results);
 
-            var address = $"http://localhost:{Port}";
+            var address = new ServerAddress("localhost", Port);
             var app = LiveServer.Create(address, watcher);
 
             app.MapGet("/", () => GetFile("index.html"));
@@ -173,7 +173,7 @@ public class AnalyzeCommand : ICommand
             
             watcher.Install(Compile);
             
-            Console.WriteLine("[netpack] Analyzer server running at {0}", address);
+            Console.WriteLine("[netpack] Analyzer server running at {0}", address.Url);
             await Task.Run(() => app.RunAsync());
         }
         else if (string.IsNullOrEmpty(OutFile))

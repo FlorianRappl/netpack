@@ -61,6 +61,12 @@ public class BasePresetConfig
 
     [JsonPropertyName("port")] public int? Port { get; set; }
 
+    [JsonPropertyName("host")] public string? Host { get; set; }
+
+    [JsonPropertyName("certfile")] public string? CertFile { get; set; }
+
+    [JsonPropertyName("keyfile")] public string? KeyFile { get; set; }
+
     [JsonPropertyName("splitChunks")] public SplitChunksConfig? SplitChunks { get; set; }
 }
 

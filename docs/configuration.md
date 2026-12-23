@@ -91,7 +91,8 @@ reference **cycles are safe** — an already-seen preset is skipped.
 The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 `outdir`, `minify`, `sourcemap`, `clean`, `external`, `shared`, `format`,
 `platform`, `define`, `alias`, `loader`, `entryNames`, `publicPath`,
-`conditions`, `packages`, `banner`, `licenses`, and `port`.
+`conditions`, `packages`, `banner`, `licenses`, `port`,
+`host`, `certfile`, and `keyfile`.
 `external`/`shared`/`conditions` are arrays; `define`/`alias`/`loader` are objects.
 See
 [Getting started](./getting-started.md) and [Other features](./other-features.md)

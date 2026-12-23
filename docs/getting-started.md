@@ -98,12 +98,29 @@ browser over a small SSE-based client:
 - if a module was added/removed, or something non-JS changed, it falls back
   to a full page reload.
 
-Accepts `--port` (default `1234`), plus `--minify`, `--external`, `--shared`
+Accepts `--port` (default `1234`) and `--host` (default `localhost`), plus `--minify`, `--external`, `--shared`
 and `--banner` from `bundle`. Source maps are always on in dev.
 
 When the `react-refresh` package is resolvable from your project, the dev
 server automatically enables React Fast Refresh instead of plain HMR for
 component modules — see [React & JSX](./react-and-jsx.md).
+
+#### Other devices and HTTPS
+
+The server is only available on your own computer, unless you use `--host 0.0.0.0`.
+netpack then also prints the address for other devices in the network, such as a phone.
+
+Some features of the browser need HTTPS if the page is not on `localhost`. Provide a
+certificate, e.g. from [mkcert](https://github.com/FiloSottile/mkcert), to use it:
+
+```sh
+mkcert -install
+mkcert -cert-file cert.pem -key-file key.pem localhost 192.168.1.5
+npx netpack serve src/index.html --host 0.0.0.0 --certfile cert.pem --keyfile key.pem
+```
+
+Without `--keyfile` the key has to be in the same file as the certificate. All three
+options also exist for `preview`.
 
 ### `analyze` — inspect the bundle graph
 
