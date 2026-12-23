@@ -26,6 +26,8 @@ internal sealed class SourcePathIndex
         }
     }
 
+    public IEnumerable<string> Directories => _directories;
+
     public bool ContainsFile(string fullPath) => _files.Contains(fullPath);
 
     public bool ContainsDirectory(string fullPath) => _directories.Contains(fullPath);
