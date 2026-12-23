@@ -1,10 +1,12 @@
 namespace NetPack.Graph.Writers;
 
+using System.Collections.Concurrent;
 using NetPack.Server;
 
 sealed class MemoryResultWriter(BundlerContext context) : ResultWriter(context), IFileLocator
 {
-    private readonly Dictionary<string, byte[]> _fs = [];
+    // Filled by the parallel emit loops of the base class.
+    private readonly ConcurrentDictionary<string, byte[]> _fs = new();
     private readonly SourcePathIndex _watchIndex = new(context);
 
     public byte[]? GetFile(string name)

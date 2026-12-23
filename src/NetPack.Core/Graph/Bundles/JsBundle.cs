@@ -64,14 +64,10 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
         return true;
     }
 
-    public override async Task<Stream> CreateStream(OutputOptions options)
+    public override Task<Stream> CreateStream(OutputOptions options)
     {
         var content = Stringify(options);
-        var raw = Encoding.UTF8.GetBytes(content);
-        var src = new MemoryStream();
-        await src.WriteAsync(raw);
-        src.Position = 0;
-        return src;
+        return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(content)));
     }
 
     public string Stringify(OutputOptions options)
@@ -282,6 +278,15 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
                 if (!fragments.TryGetValue(node, out var fragment))
                 {
                     continue;
+                }
+
+                if (fragment is JsExternalFragment)
+                {
+                    // An external is part of every bundle that imports it (it is never
+                    // moved to a shared chunk), but lowering and mangling work in place.
+                    // Give each bundle its own copy; otherwise the names picked for one
+                    // bundle leak into the next.
+                    fragment = JsExternalFragment.CreateFrom(node);
                 }
 
                 _current = fragment;

@@ -74,7 +74,39 @@ abstract class ResultWriter(BundlerContext context)
 
         var emitted = new ConcurrentBag<EmittedFile>();
 
-        await Parallel.ForEachAsync(_context.Assets.Values, async (asset, ct) =>
+        // Re-encoding an image can take as long as rendering a large bundle and neither
+        // needs the other, so they are emitted side by side. The exception are assets
+        // (e.g. from `public/`) named like a bundle: these go first, so that the bundle
+        // is what ends up in the output.
+        var bundleNames = _context.Bundles.Values
+            .Select(bundle => bundle.GetFileName())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var assets = _context.Assets.Values.ToLookup(asset => IsBundleOutput(asset.GetFileName()));
+
+        await EmitAssets(assets[true], emitted, options);
+        await Task.WhenAll(
+            EmitAssets(assets[false], emitted, options),
+            EmitBundles(emitted, options));
+
+        _context.PassContext?.Store(IncrementalPass.ChunkAsset, "completed", emitted.Count);
+
+        await RunAssetHooks(emitted, options);
+
+        WriteLicenseManifest(emitted, options);
+
+        await Fire(hooks?.Compilation.AfterSeal, options);
+        await Fire(hooks?.Compiler.AfterCompile, options);
+        await Fire(hooks?.Compiler.Done, options);
+
+        Finished?.Invoke(this, EventArgs.Empty);
+        return emitted.OrderBy(f => f.Name, StringComparer.Ordinal).ToArray();
+
+        bool IsBundleOutput(string name) => bundleNames.Contains(name)
+            || (name.EndsWith(".map", StringComparison.OrdinalIgnoreCase) && bundleNames.Contains(name[..^4]));
+    }
+
+    private Task EmitAssets(IEnumerable<Asset> assets, ConcurrentBag<EmittedFile> emitted, OutputOptions options)
+        => Parallel.ForEachAsync(assets, async (asset, ct) =>
         {
             // Assets that are inlined (via global threshold or per-import ?inline=
             // override) are embedded as data URIs — no separate file to emit.
@@ -92,7 +124,8 @@ abstract class ResultWriter(BundlerContext context)
             emitted.Add(new EmittedFile(fn, size, Modules: 0, IsBundle: false));
         });
 
-        await Parallel.ForEachAsync(_context.Bundles.Values, async (bundle, ct) =>
+    private Task EmitBundles(ConcurrentBag<EmittedFile> emitted, OutputOptions options)
+        => Parallel.ForEachAsync(_context.Bundles.Values, async (bundle, ct) =>
         {
             var fn = bundle.GetFileName();
             long size;
@@ -117,20 +150,6 @@ abstract class ResultWriter(BundlerContext context)
                 emitted.Add(new EmittedFile(mapName, map.Length, Modules: 0, IsBundle: false));
             }
         });
-
-        _context.PassContext?.Store(IncrementalPass.ChunkAsset, "completed", emitted.Count);
-
-        await RunAssetHooks(emitted, options);
-
-        WriteLicenseManifest(emitted, options);
-
-        await Fire(hooks?.Compilation.AfterSeal, options);
-        await Fire(hooks?.Compiler.AfterCompile, options);
-        await Fire(hooks?.Compiler.Done, options);
-
-        Finished?.Invoke(this, EventArgs.Empty);
-        return emitted.OrderBy(f => f.Name, StringComparer.Ordinal).ToArray();
-    }
 
     /// <summary>
     /// Writes the license manifest (<c>licenses.json</c> / <c>licenses.spdx</c>)

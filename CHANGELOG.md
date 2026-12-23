@@ -31,8 +31,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Test harnesses: a real-npm bundling corpus (`corpus.sh`), Node execution tests,
   and jsdom browser-execution tests.
 
+### Changed
+
+- Much faster builds of medium to large projects: module resolution no longer lists
+  whole directories per import (quadratic for large folders) and shares its lookups,
+  the imports of a module are resolved and loaded in parallel, tree shaking runs in
+  parallel, images are re-encoded while the bundles render, and the CLI uses the
+  server garbage collector.
+
 ### Fixed
 
+- Minified builds with several bundles importing the same external (`--external`, an
+  import map) could emit a wrapper referring to an undefined variable.
 - Tree shaking: an unused re-export from a side-effect-free barrel file (e.g.
   `lucide-react`) no longer drags the whole package into the bundle — unused
   `export … from` edges are pruned and the modules behind them dropped.

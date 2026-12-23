@@ -26,7 +26,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     // importers of the same module always share one node (a precondition for
     // shared-chunk detection).
     private readonly ConcurrentDictionary<string, Lazy<Task<Node>>> _reserved = [];
-    private readonly DirectoryListingCache? _directoryFiles = directoryFiles;
+    private readonly DirectoryListingCache _directoryFiles = directoryFiles ?? new();
     private readonly BuildCache? _buildCache = buildCache;
     private readonly NodeJs _njs = new(root);
     private bool _devServer;
@@ -449,22 +449,42 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private static string? FindRoot(string root)
     {
-        var files = Directory.GetFiles(root);
-        var packageJsonPath = Path.Combine(root, "package.json");
+        // Probe for the one file of interest rather than listing the directory: the
+        // walk passes through every ancestor, and those can hold thousands of entries.
+        for (var current = root; current is not null; current = Directory.GetParent(current)?.FullName)
+        {
+            if (File.Exists(Path.Combine(current, "package.json")))
+            {
+                return current;
+            }
+        }
 
-        if (files.Contains(packageJsonPath))
+        return null;
+    }
+
+    // Directory -> the closest ancestor (or itself) owning a package.json. Asked for
+    // every import, while a project only has a handful of distinct answers. Lives as
+    // long as this traversal, so a rebuild sees added or removed manifests.
+    private readonly ConcurrentDictionary<string, string?> _packageRoots = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The memoized form of <see cref="FindRoot"/> for use while the graph is built.
+    /// Each directory defers to its parent's memoized answer, so siblings share the
+    /// walk and only their own directory needs to be probed.
+    /// </summary>
+    private string? FindPackageRoot(string directory)
+    {
+        if (_packageRoots.TryGetValue(directory, out var root))
         {
             return root;
         }
 
-        var parent = Directory.GetParent(root)?.FullName;
+        root = File.Exists(Path.Combine(directory, "package.json"))
+            ? directory
+            : Directory.GetParent(directory)?.FullName is { } parent ? FindPackageRoot(parent) : null;
 
-        if (parent is not null && parent != root)
-        {
-            return FindRoot(parent);
-        }
-
-        return null;
+        _packageRoots[directory] = root;
+        return root;
     }
 
     private static async Task<FeatureFlags> FindFeatures(string? root)
@@ -753,7 +773,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private string? ResolveFromFileSystem(string fn)
     {
-        if (Directory.Exists(fn))
+        var isDirectory = Directory.Exists(fn);
+
+        if (isDirectory)
         {
             fn = CombinePath(fn, "index");
         }
@@ -762,17 +784,26 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         // The directory may not exist (e.g. a tsconfig "paths" candidate that
         // points nowhere); treat that as "not found" rather than throwing.
-        if (!Directory.Exists(directory))
+        if (!isDirectory && !Directory.Exists(directory))
         {
             return null;
         }
 
-        var files = _directoryFiles is not null
-            ? _directoryFiles.GetFiles(directory)
-            : Directory.GetFiles(directory);
+        var match = Probe(_directoryFiles.GetLookup(directory, out var cached), fn);
 
-        if (!files.Contains(fn))
+        // A module may have been generated (by codegen or a hook) after its directory
+        // was first listed, so only a fresh listing can prove that it is missing.
+        return match is null && cached
+            ? Probe(_directoryFiles.Refresh(directory), fn)
+            : match;
+
+        static string? Probe(IReadOnlySet<string> files, string fn)
         {
+            if (files.Contains(fn))
+            {
+                return fn;
+            }
+
             foreach (var extension in ExtensionMap.Keys)
             {
                 var trial = $"{fn}{extension}";
@@ -785,8 +816,6 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             return null;
         }
-
-        return fn;
     }
 
     /// <summary>
@@ -850,7 +879,60 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         return matches;
     }
 
+    // Directory -> the closest ancestor (or itself) containing a node_modules folder.
+    private readonly ConcurrentDictionary<string, string?> _nodeModulesOwners = new(StringComparer.Ordinal);
+
+    // (node_modules owner, specifier) -> resolved file. Holds successes only.
+    private readonly ConcurrentDictionary<(string Owner, string Specifier), string> _resolvedPackages = new();
+
+    /// <summary>
+    /// Finds where the <c>node_modules</c> lookup for <paramref name="directory"/>
+    /// actually starts. The folders in between cannot contribute anything, and
+    /// skipping them lets all modules below one owner share its resolution results.
+    /// </summary>
+    private string? FindNodeModulesOwner(string? directory)
+    {
+        if (directory is null)
+        {
+            return null;
+        }
+
+        if (_nodeModulesOwners.TryGetValue(directory, out var owner))
+        {
+            return owner;
+        }
+
+        owner = Directory.Exists(Path.Combine(directory, "node_modules"))
+            ? directory
+            : FindNodeModulesOwner(Directory.GetParent(directory)?.FullName);
+
+        _nodeModulesOwners[directory] = owner;
+        return owner;
+    }
+
     private async Task<string?> ResolveFromNodeModules(string? currentDir, string packageName)
+    {
+        if (FindNodeModulesOwner(currentDir) is not { } owner)
+        {
+            return null;
+        }
+
+        if (_resolvedPackages.TryGetValue((owner, packageName), out var known))
+        {
+            return known;
+        }
+
+        var result = await LookupInNodeModules(owner, packageName);
+
+        if (result is not null)
+        {
+            _resolvedPackages[(owner, packageName)] = result;
+        }
+
+        return result;
+    }
+
+    private async Task<string?> LookupInNodeModules(string? currentDir, string packageName)
     {
         var (package, subpath) = SplitPackageSpecifier(packageName);
 
@@ -942,7 +1024,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 }
             }
 
-            currentDir = Directory.GetParent(currentDir)?.FullName;
+            currentDir = FindNodeModulesOwner(Directory.GetParent(currentDir)?.FullName);
         }
 
         return null;
@@ -965,6 +1047,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     private readonly ConcurrentDictionary<string, Dependency> _dependencyCache = new();
+    private readonly ConcurrentDictionary<string, bool> _registeredDependencies = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Loads (and caches) the <see cref="Dependency"/> for a package.json. When
@@ -981,11 +1064,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             using var packageJson = File.OpenRead(packageJsonPath);
             // Not disposed: the parsed element is retained by the Dependency.
             var jsonDoc = await JsonDocument.ParseAsync(packageJson);
-            dependency = new Dependency(packageJsonPath, jsonDoc.RootElement, _context.Platform.UseBrowserField);
-            _dependencyCache[packageJsonPath] = dependency;
+            // Concurrent importers may race to load the same manifest; all of them
+            // continue with whichever instance got stored first.
+            dependency = _dependencyCache.GetOrAdd(packageJsonPath, new Dependency(packageJsonPath, jsonDoc.RootElement, _context.Platform.UseBrowserField));
         }
 
-        if (register && !_context.Dependencies.Any(m => m.Location == packageJsonPath))
+        if (register && _registeredDependencies.TryAdd(packageJsonPath, true))
         {
             _context.Dependencies.Add(dependency);
         }
@@ -1001,18 +1085,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private async Task<Dependency.BrowserOverride> ResolveBrowserOverride(Node parent, string specifier)
     {
-        var owner = FindRoot(parent.ParentDir);
+        var owner = FindPackageRoot(parent.ParentDir);
         if (owner is null)
         {
             return Dependency.BrowserOverride.None;
         }
 
         var packageJsonPath = Path.Combine(owner, "package.json");
-        if (!File.Exists(packageJsonPath))
-        {
-            return Dependency.BrowserOverride.None;
-        }
-
         var dependency = await LoadDependency(packageJsonPath, register: false);
         return dependency.ResolveBrowser(specifier);
     }
@@ -1025,18 +1104,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private async Task<Dependency.BrowserOverride> ResolveBrowserFileOverride(string file)
     {
-        var owner = FindRoot(Path.GetDirectoryName(file)!);
+        var owner = FindPackageRoot(Path.GetDirectoryName(file)!);
         if (owner is null)
         {
             return Dependency.BrowserOverride.None;
         }
 
         var packageJsonPath = Path.Combine(owner, "package.json");
-        if (!File.Exists(packageJsonPath))
-        {
-            return Dependency.BrowserOverride.None;
-        }
-
         var dependency = await LoadDependency(packageJsonPath, register: false);
         return dependency.ResolveBrowserFile(file);
     }
@@ -1061,6 +1135,15 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         parent.Children.Add(node);
         return node;
     }
+
+    /// <summary>
+    /// Handles a reference found by one of the visitors. A visitor reports all of a
+    /// module's references in one go, so each is moved to the thread pool right away;
+    /// otherwise a barrel file would resolve and open its (possibly thousands of)
+    /// imports one after the other before any of them is parsed.
+    /// </summary>
+    private Task<Node?> ProcessReference(Bundle? bundle, Node parent, string name, (int? Width, int? Height, string? Format) variant)
+        => Task.Run(() => InnerProcess(bundle, parent, name, variant));
 
     private async Task<Node?> InnerProcess(Bundle? bundle, Node parent, string name, (int? Width, int? Height, string? Format) variant)
     {
@@ -1105,7 +1188,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return AddExternalReference(parent, name);
         }
 
-        if (name.StartsWith("//") || name.StartsWith("file:") || name.StartsWith("http:") || name.StartsWith("https:"))
+        if (name.StartsWith("//", StringComparison.Ordinal) || name.StartsWith("file:", StringComparison.Ordinal) || name.StartsWith("http:", StringComparison.Ordinal) || name.StartsWith("https:", StringComparison.Ordinal))
         {
             // ignore URLs
             return null;
@@ -1313,12 +1396,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     {
         if (bundle is JsBundle)
         {
-            using var stream = new MemoryStream(bytes);
-            using var reader = new StreamReader(stream);
-            var content = await reader.ReadToEndAsync();
+            var content = DecodeText(bytes);
             var newContent = $"export default ({content})";
             var ast = Parser.ParseModule(newContent, current.FileName, ParserOptions.ForFile(current.FileName));
-            var visitor = new JsVisitor(bundle, current, InnerProcess, GlobContext);
+            var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext);
             var fragment = await visitor.FindChildren(ast);
             _context.JsFragments.TryAdd(current, fragment);
         }
@@ -1371,7 +1452,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         };
         var parser = new CssParser(options, _browser);
         var sheet = await parser.ParseStyleSheetAsync(stream);
-        var visitor = new CssVisitor(bundle, current, InnerProcess);
+        var visitor = new CssVisitor(bundle, current, ProcessReference);
         var fragment = await visitor.FindChildren(sheet);
 
         // Compute content hash for CSS fragments so render cache can detect changes.
@@ -1616,7 +1697,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         return CssModules.ApplyScope(sheet, scopeAttribute);
     }
 
-    private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content)
+    private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null)
     {
         var options = ParserOptions.ForFile(current.FileName);
         var ast = Parser.ParseModule(content, current.FileName, options);
@@ -1624,7 +1705,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Store parsed AST in cache for next rebuild.
         if (_buildCache is not null)
         {
-            var contentHash = await ComputeContentHash(current.FileName, content, _context);
+            contentHash ??= ComputeContentHash(current.FileName, content);
             _buildCache.Put(current.FileName, contentHash, ast);
         }
 
@@ -1635,7 +1716,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private async Task<JsFragment> ParseJsModuleFromAst(Bundle bundle, Node current, Syntax.Ast.SourceFile ast)
     {
-        var visitor = new JsVisitor(bundle, current, InnerProcess, GlobContext);
+        var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext);
         var fragment = await visitor.FindChildren(ast);
         RegisterCssImports(bundle, fragment);
         return fragment;
@@ -1842,9 +1923,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private async Task ProcessJavaScriptCore(Node current, byte[] bytes, Bundle bundle)
     {
-        using var stream = new MemoryStream(bytes);
-        using var reader = new StreamReader(stream);
-        var content = await reader.ReadToEndAsync();
+        var content = DecodeText(bytes);
 
         // TypeScript is stripped natively by the parser (see ParserOptions.ForFile),
         // so .ts/.tsx no longer need an external `tsc` pass. The remaining source
@@ -1879,7 +1958,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Solid-compiled files bypass both (their output is opaque).
         var wantHash = (_buildCache is not null || _context.CodegenCache is not null) && !_context.UseSolid;
         var contentHash = wantHash
-            ? await ComputeContentHash(current.FileName, newContent, _context)
+            ? ComputeContentHash(current.FileName, newContent)
             : null;
 
         JsFragment? cachedFragment = null;
@@ -1897,7 +1976,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             }
         }
 
-        var fragment = cachedFragment ?? await ParseJsModule(bundle, current, newContent);
+        var fragment = cachedFragment ?? await ParseJsModule(bundle, current, newContent, contentHash);
         fragment.ContentHash = contentHash;
         current.ContentHash = contentHash;
         _context.JsFragments.TryAdd(current, fragment);
@@ -1912,14 +1991,30 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
     }
 
-    private static async Task<string> ComputeContentHash(string filePath, string content, BundlerContext context)
+    // The content already includes define/env substitutions, which are the only
+    // build options that affect parsing. Platform, format, loaders, and conditions
+    // affect graph resolution, not the AST — so they are not part of the key.
+    private static string ComputeContentHash(string filePath, string content)
+        => Hash.OfContent(filePath, content);
+
+    /// <summary>
+    /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless
+    /// a byte order mark says otherwise — but in one go for the ubiquitous UTF-8 case.
+    /// </summary>
+    private static string DecodeText(byte[] bytes)
     {
-        // The content already includes define/env substitutions, which are the only
-        // build options that affect parsing. Platform, format, loaders, and conditions
-        // affect graph resolution, not the AST — so they are not part of the key.
-        var key = $"{filePath}:{content}";
-        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(key));
-        return await Hash.ComputeHash(stream);
+        ReadOnlySpan<byte> span = bytes;
+
+        // UTF-16 (LE/BE) or UTF-32 (LE/BE) mark: leave these to the reader.
+        if (span.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])
+            || span.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])
+            || span.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]))
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes));
+            return reader.ReadToEnd();
+        }
+
+        return Encoding.UTF8.GetString(span.StartsWith(Encoding.UTF8.Preamble) ? span[3..] : span);
     }
 
     /// <summary>True for a JSX-bearing source file (<c>.jsx</c>/<c>.tsx</c>).</summary>
@@ -2003,7 +2098,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         var newContent = $"export default ({expression})";
         var ast = Parser.ParseModule(newContent, current.FileName, ParserOptions.ForFile(current.FileName));
-        var visitor = new JsVisitor(bundle, current, InnerProcess, GlobContext);
+        var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext);
         var fragment = await visitor.FindChildren(ast);
         _context.JsFragments.TryAdd(current, fragment);
     }
@@ -2019,7 +2114,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var document = await _browser.OpenAsync(res => res.Content(stream));
         var elements = new List<AngleSharp.Dom.IElement>();
         await AddStaticAssets(current, Path.Combine(current.ParentDir, "public"));
-        var visitor = new HtmlVisitor(bundle, current, InnerProcess, AddExternal);
+        var visitor = new HtmlVisitor(bundle, current, ProcessReference, AddExternal);
         var fragment = await visitor.FindChildren(document);
         _context.HtmlFragments.TryAdd(current, fragment);
     }
@@ -2146,10 +2241,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private Node AddExternalReference(Node parent, string name)
     {
-        if (!_context.Modules.TryGetValue(name, out var node))
+        // GetOrAdd, so that concurrent importers agree on a single node.
+        var node = _context.Modules.GetOrAdd(name, static key => new Node(key, 0));
+
+        if (!_context.JsFragments.ContainsKey(node))
         {
-            node = new Node(name, 0);
-            _context.Modules.TryAdd(name, node);
             _context.JsFragments.TryAdd(node, JsExternalFragment.CreateFrom(node));
         }
 
@@ -2180,11 +2276,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             // GetOrAdd may build the Lazy wrapper more than once, but only one is
             // stored and only its .Value ever runs — so AddNewNodeToBundle executes
             // exactly once for this key, and every concurrent importer awaits the
-            // same task and receives the same node.
-            var reserved = _reserved.GetOrAdd(key, _ => new Lazy<Task<Node>>(
-                () => AddNewNodeToBundle(bundle, fileName, variantWidth, variantHeight, variantFormat, inlineLimitOverride)));
+            // same task and receives the same node. The work itself runs on the pool:
+            // the Lazy holds a lock while its factory runs, so that must be brief.
+            // Entries stay for the lifetime of the traversal; removing them would let
+            // an importer that missed the module above build it a second time.
+            var reserved = _reserved.GetOrAdd(key, _ => new Lazy<Task<Node>>(() => Task.Run(
+                () => AddNewNodeToBundle(bundle, fileName, variantWidth, variantHeight, variantFormat, inlineLimitOverride))));
             node = await reserved.Value;
-            _reserved.TryRemove(key, out _);
         }
 
         return node;
@@ -2192,7 +2290,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private async Task<Node> AddNewNodeToBundle(Bundle? bundle, string fileName, int? variantWidth = null, int? variantHeight = null, string? variantFormat = null, int? inlineLimitOverride = null)
     {
-        var bytes = await File.ReadAllBytesAsync(fileName);
+        // Synchronous on purpose: this already runs on the pool, where the async variant
+        // would only queue the same blocking read as yet another work item.
+        var bytes = File.ReadAllBytes(fileName);
         var node = new Node(fileName, bytes.Length, variantWidth, variantHeight, variantFormat, inlineLimitOverride);
         _context.Modules.TryAdd(GetModuleKey(fileName, variantWidth, variantHeight, variantFormat, inlineLimitOverride), node);
 

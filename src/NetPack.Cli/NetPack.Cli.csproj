@@ -11,6 +11,11 @@
     <RootNamespace>NetPack</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <PublishAot>true</PublishAot>
+    <!-- A build allocates one ever-growing, long-lived AST heap. The workstation GC's
+         small gen0 budget copies those survivors over and over (about half of the
+         wall time on larger projects); the server GC collects rarely and in parallel,
+         while its dynamic adaptation keeps small builds at a small heap. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
     <Nullable>enable</Nullable>
     <!-- Distributed as a native binary via npm, never as a NuGet package. -->
     <IsPackable>false</IsPackable>

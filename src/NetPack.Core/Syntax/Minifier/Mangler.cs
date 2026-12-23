@@ -1,7 +1,6 @@
 namespace NetPack.Syntax.Minifier;
 
 using System.Collections.Generic;
-using System.Text;
 using NetPack.Syntax.Ast;
 
 /// <summary>
@@ -38,11 +37,13 @@ public sealed class Mangler
         public Scope? Parent;
         public bool IsFunction;
         public bool IsModule;
-        public readonly Dictionary<string, Binding> Decls = new(System.StringComparer.Ordinal);
+
+        // Created on first use: most scopes (plain blocks) declare nothing.
+        public Dictionary<string, Binding>? Decls;
     }
 
     private readonly record struct Reference(Identifier Node, Scope Scope);
-    private readonly record struct Shorthand(Property Property, Identifier Value);
+    private readonly record struct Shorthand(Property Property, Identifier Value, string Original);
 
     private readonly List<Reference> _references = new();
     private readonly List<Binding> _bindings = new();
@@ -79,10 +80,14 @@ public sealed class Mangler
             return null;
         }
 
-        if (!target.Decls.TryGetValue(name, out var binding))
+        // Every module factory declares at least module/exports/require, so start with
+        // room for a few more names rather than growing right away.
+        var decls = target.Decls ??= new(6, System.StringComparer.Ordinal);
+
+        if (!decls.TryGetValue(name, out var binding))
         {
             binding = new Binding { Original = name, CanRename = canRename };
-            target.Decls[name] = binding;
+            decls[name] = binding;
             _bindings.Add(binding);
         }
         else if (!canRename)
@@ -181,7 +186,7 @@ public sealed class Mangler
                             var binding = Declare(isVar ? _fnScope : _scope, shorthandId.Name, shorthandId);
                             if (binding is not null)
                             {
-                                _shorthands.Add(new Shorthand(property, shorthandId));
+                                _shorthands.Add(new Shorthand(property, shorthandId, shorthandId.Name));
                             }
                         }
                         else if (property.Shorthand && property.Key is Identifier keyId)
@@ -569,7 +574,7 @@ public sealed class Mangler
             else if (IsSimpleShorthand(property, out var shorthandId))
             {
                 Use(shorthandId);
-                _shorthands.Add(new Shorthand(property, shorthandId));
+                _shorthands.Add(new Shorthand(property, shorthandId, shorthandId.Name));
             }
             else if (property.Value is Expression value)
             {
@@ -613,7 +618,7 @@ public sealed class Mangler
             var scope = reference.Scope;
             while (scope is not null)
             {
-                if (scope.Decls.TryGetValue(reference.Node.Name, out var binding))
+                if (scope.Decls is { } decls && decls.TryGetValue(reference.Node.Name, out var binding))
                 {
                     binding.Nodes.Add(reference.Node);
                     break;
@@ -638,8 +643,6 @@ public sealed class Mangler
 
     private void Apply()
     {
-        // Which identifier nodes are being renamed, and to what.
-        var renames = new Dictionary<Identifier, string>(ReferenceEqualityComparer.Instance);
         foreach (var binding in _bindings)
         {
             if (binding.NewName is null)
@@ -648,39 +651,28 @@ public sealed class Mangler
             }
             foreach (var node in binding.Nodes)
             {
-                renames[node] = binding.NewName;
+                node.Name = binding.NewName;
             }
         }
 
-        // Expand `{ x }` to `{ x: <new> }` before renaming, so the key keeps the
-        // original name while the value picks up the mangled one.
+        // Expand `{ x }` to `{ x: <new> }`, so the key keeps the original name while
+        // the value has picked up the mangled one. Generated names never equal an
+        // existing one, so a changed name is what tells that the value was renamed.
         foreach (var shorthand in _shorthands)
         {
-            if (renames.ContainsKey(shorthand.Value))
+            if (shorthand.Value.Name != shorthand.Original)
             {
                 shorthand.Property.Shorthand = false;
-                shorthand.Property.Key = new Identifier(shorthand.Value.Name)
+                shorthand.Property.Key = new Identifier(shorthand.Original)
                 {
                     Start = shorthand.Value.Start,
                     End = shorthand.Value.End,
                 };
             }
         }
-
-        foreach (var pair in renames)
-        {
-            pair.Key.Name = pair.Value;
-        }
     }
 
     // -- helpers -----------------------------------------------------------
-
-    private sealed class ReferenceEqualityComparer : IEqualityComparer<Identifier>
-    {
-        public static readonly ReferenceEqualityComparer Instance = new();
-        public bool Equals(Identifier? x, Identifier? y) => ReferenceEquals(x, y);
-        public int GetHashCode(Identifier obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
-    }
 
     private sealed class NameGenerator
     {
@@ -715,16 +707,18 @@ public sealed class Mangler
 
         private static string Encode(int n)
         {
-            var sb = new StringBuilder(4);
-            sb.Append(First[n % 26]);
+            // 26 * 36^6 exceeds int.MaxValue, so eight characters always suffice.
+            System.Span<char> name = stackalloc char[8];
+            var length = 0;
+            name[length++] = First[n % 26];
             n /= 26;
             while (n > 0)
             {
                 n--;
-                sb.Append(Rest[n % 36]);
+                name[length++] = Rest[n % 36];
                 n /= 36;
             }
-            return sb.ToString();
+            return new string(name[..length]);
         }
     }
 }

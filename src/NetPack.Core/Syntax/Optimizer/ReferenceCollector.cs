@@ -14,7 +14,9 @@ internal sealed class ReferenceCollector
 {
     private readonly HashSet<string> _top;
     private readonly HashSet<string> _uses = new(System.StringComparer.Ordinal);
-    private readonly List<HashSet<string>> _scopes = new();
+    // One entry per open scope; the set is only created once the scope declares a
+    // name that matters, which most scopes never do.
+    private readonly List<HashSet<string>?> _scopes = new();
 
     private ReferenceCollector(HashSet<string> top) => _top = top;
 
@@ -36,16 +38,17 @@ internal sealed class ReferenceCollector
     {
         for (var i = 0; i < _scopes.Count; i++)
         {
-            if (_scopes[i].Contains(name)) return true;
+            if (_scopes[i]?.Contains(name) == true) return true;
         }
         return false;
     }
 
     private void Declare(string name)
     {
-        if (_scopes.Count > 0)
+        // Only top-level names are ever looked up, so nothing else can shadow.
+        if (_scopes.Count > 0 && _top.Contains(name))
         {
-            _scopes[^1].Add(name);
+            (_scopes[^1] ??= new HashSet<string>(System.StringComparer.Ordinal)).Add(name);
         }
     }
 
@@ -57,7 +60,7 @@ internal sealed class ReferenceCollector
         }
     }
 
-    private void PushScope() => _scopes.Add(new HashSet<string>(System.StringComparer.Ordinal));
+    private void PushScope() => _scopes.Add(null);
 
     private void PopScope() => _scopes.RemoveAt(_scopes.Count - 1);
 
