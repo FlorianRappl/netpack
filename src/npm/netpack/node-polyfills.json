@@ -1,12 +1,21 @@
 {
   "alias": {
-    "path": "netpack/browser/path.mjs",
-    "node:path": "netpack/browser/path.mjs",
-    "process": "netpack/browser/process.mjs",
-    "node:process": "netpack/browser/process.mjs",
-    "events": "netpack/browser/events.mjs",
-    "node:events": "netpack/browser/events.mjs",
-    "querystring": "netpack/browser/querystring.mjs",
-    "node:querystring": "netpack/browser/querystring.mjs"
+    "path": "netpack/browser/path.cjs",
+    "node:path": "netpack/browser/path.cjs",
+    "process": "netpack/browser/process.cjs",
+    "node:process": "netpack/browser/process.cjs",
+    "events": "netpack/browser/events.cjs",
+    "node:events": "netpack/browser/events.cjs",
+    "querystring": "netpack/browser/querystring.cjs",
+    "node:querystring": "netpack/browser/querystring.cjs",
+    "buffer": "netpack/browser/buffer.cjs",
+    "node:buffer": "netpack/browser/buffer.cjs",
+    "util": "netpack/browser/util.cjs",
+    "node:util": "netpack/browser/util.cjs"
+  },
+  "provide": {
+    "Buffer": "buffer#Buffer",
+    "process": "process",
+    "global": "netpack/browser/global.mjs#default"
   }
 }

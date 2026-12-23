@@ -52,6 +52,9 @@ public class BundleCommand : ICommand
     [Option("alias", HelpText = "Rewrite an import specifier, e.g. --alias react=preact/compat or --alias @=./src.")]
     public IEnumerable<string> Alias { get; set; } = [];
 
+    [Option("provide", HelpText = "Take a global variable from a module where it is used, e.g. --provide Buffer=buffer#Buffer.")]
+    public IEnumerable<string> Provide { get; set; } = [];
+
     [Option("loader", HelpText = "Override how a file extension is handled, e.g. --loader .svg=text (js, jsx, ts, tsx, json, css, text, base64, dataurl, file, copy, empty).")]
     public IEnumerable<string> Loader { get; set; } = [];
 
@@ -251,7 +254,7 @@ public class BundleCommand : ICommand
             // Filling these is only worth it if there is going to be another build.
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
-            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css));
+            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), provide: ParseKeyValues(Provide, "provide"));
         var result = new DiskResultWriter(graph.Context, outdir);
         var emitted = await result.WriteOut(options);
         watch.Stop();

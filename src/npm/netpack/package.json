@@ -10,6 +10,7 @@
     "postinstall": "node dist/install.js"
   },
   "main": "dist/main.js",
+  "sideEffects": false,
   "types": "main.d.ts",
   "files": [
     "dist",

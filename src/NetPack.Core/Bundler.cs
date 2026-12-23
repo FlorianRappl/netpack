@@ -55,6 +55,10 @@ public sealed record BundleOptions
     /// <summary>Import-specifier rewrites (<c>--alias</c>).</summary>
     public IReadOnlyDictionary<string, string>? Alias { get; init; }
 
+    /// <summary>Global variables that come from a module (<c>--provide</c>), e.g.
+    /// <c>Buffer</c> from <c>buffer#Buffer</c>.</summary>
+    public IReadOnlyDictionary<string, string>? Provide { get; init; }
+
     /// <summary>Per-extension loader overrides (<c>--loader</c>).</summary>
     public IReadOnlyDictionary<string, string>? Loader { get; init; }
 
@@ -110,7 +114,7 @@ public static class Bundler
         entryPath, options.Externals, options.Shared, platform: options.Platform,
         defines: options.Define, aliases: options.Alias, loaders: options.Loader,
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
-        splitChunks: options.SplitChunks, cssMode: options.Css);
+        splitChunks: options.SplitChunks, cssMode: options.Css, provide: options.Provide);
 
     /// <summary>Bundles the project and returns every emitted file in memory.</summary>
     public static async Task<BundleResult> BundleAsync(string entryPath, BundleOptions? options = null)

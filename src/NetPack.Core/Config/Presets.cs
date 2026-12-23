@@ -97,6 +97,7 @@ public static class Presets
             result.Platform ??= c.Platform;
             result.Define ??= c.Define;
             result.Alias ??= c.Alias;
+            result.Provide ??= c.Provide;
             result.Loader ??= c.Loader;
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
@@ -145,6 +146,7 @@ public static class Presets
             Platform = overrides.Platform ?? base_.Platform,
             Define = overrides.Define ?? base_.Define,
             Alias = overrides.Alias ?? base_.Alias,
+            Provide = overrides.Provide ?? base_.Provide,
             Loader = overrides.Loader ?? base_.Loader,
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,
