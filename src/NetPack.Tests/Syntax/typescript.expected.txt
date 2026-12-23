@@ -72,7 +72,7 @@ type;Foo=1;declare;foo;namespace;Bar;{}
 ({a(x){return x;},async b(){},get d(){return "";},e:(x)=>x,f:function (){}});
 const x={a:1,b:2,c:y,d:z};const fn=(a,b=1,...c)=>{};
 label:for(const a of b){continue label;}const x=a?{b:1}:c;const y=a?[b]:c;
-class A{static{foo();}z=1;constructor(a){}}
+class A{static{foo();}accessor z=1;constructor(a){}}
 class A{"a-b"="x";1=2;[c]="y";[d.e](){}}
 @dec class A{@prop() x="a";@m({a:1}) method(a){}}
 export @dec() class A{}@a.b class C{}

@@ -40,7 +40,7 @@ public sealed record BundleOptions
     public LicenseMode Licenses { get; init; } = LicenseMode.Skip;
 
     /// <summary>How imported CSS is referenced (<c>--css</c>). Defaults to
-    /// <see cref="CssMode.Auto"/> (link for an HTML entry, none for a JS/TS entry).</summary>
+    /// <see cref="CssMode.Auto"/>, where each module applies the styles it imports.</summary>
     public CssMode Css { get; init; } = CssMode.Auto;
 
     /// <summary>Import specifiers to keep external (not bundled).</summary>

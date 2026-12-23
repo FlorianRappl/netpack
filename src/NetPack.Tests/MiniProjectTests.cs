@@ -25,7 +25,8 @@ using Xunit;
 /// === expected
 /// what to print, for the few cases in which the original does not run natively
 /// </code>
-/// where <c>cjs</c> says that its <c>.js</c> files are CommonJS modules.
+/// where <c>cjs</c> says that its <c>.js</c> files are CommonJS modules. A kind also stands
+/// for those derived from it (<c>esm</c> for <c>esm-min</c>) unless it ends with <c>!</c>.
 /// </summary>
 public class MiniProjectTests(MiniProjectFixture fixture) : IClassFixture<MiniProjectFixture>
 {
@@ -97,7 +98,7 @@ internal sealed record MiniProject(string Name, bool IsCommonJs, IReadOnlyList<(
         => head.Where(m => m.StartsWith(prefix, StringComparison.Ordinal)).SelectMany(m => m[prefix.Length..].Split(',')).ToList();
 
     private static bool Matches(List<string> kinds, string kind)
-        => kinds.Any(m => kind == m || kind.StartsWith($"{m}-", StringComparison.Ordinal));
+        => kinds.Any(m => kind == m.TrimEnd('!') || (!m.EndsWith('!') && kind.StartsWith($"{m}-", StringComparison.Ordinal)));
 }
 
 /// <summary>Processes all projects at once, as it is mostly waiting for Node.</summary>

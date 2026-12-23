@@ -37,27 +37,60 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
 
     public override Task<Stream> CreateStream(OutputOptions options)
     {
-        var content = Stringify(options);
-        return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(content)));
+        return Task.FromResult<Stream>(Encode(Render(options)));
     }
 
-    public string Stringify(OutputOptions options)
+    public string Stringify(OutputOptions options) => Render(options).ToString();
+
+    /// <summary>Encodes the text piece by piece, as it is too large to be copied without
+    /// need.</summary>
+    private static MemoryStream Encode(StringBuilder text)
+    {
+        var encoder = Encoding.UTF8.GetEncoder();
+        var content = new MemoryStream(text.Length + 16);
+        var buffer = Array.Empty<byte>();
+
+        foreach (var chunk in text.GetChunks())
+        {
+            // The encoder keeps the first half of a pair of surrogates for the next piece.
+            var size = Encoding.UTF8.GetMaxByteCount(chunk.Length + 1);
+
+            if (buffer.Length < size)
+            {
+                buffer = new byte[size];
+            }
+
+            content.Write(buffer, 0, encoder.GetBytes(chunk.Span, buffer, flush: false));
+        }
+
+        content.Write(buffer, 0, encoder.GetBytes([], buffer, flush: true));
+        content.Position = 0;
+        return content;
+    }
+
+    private StringBuilder Render(OutputOptions options)
     {
         SourceMap = null;
 
-        var format = JsModuleFormats.For(options.Format, options.PublicPath);
+        if (IsStandalone)
+        {
+            // There is no page that could update its modules.
+            options = options with { IsReloading = false };
+        }
+
+        var format = IsStandalone ? GetStandaloneFormat(options) : JsModuleFormats.For(options.Format, options.PublicPath);
         format.BundleName = BaseName;
         var transpiler = new JsxToJavaScriptTranspiler(this, format, options);
 
         // Render cache: skip transpile + print for unchanged chunks.
         var signature = _context.RenderCache is not null ? transpiler.GetRenderSignature() : null;
 
-        if (signature is not null && _context.RenderCache?.Get(Name, signature) is { } cached)
+        if (signature is not null && _context.RenderCache?.Get(Root.Key, signature) is { } cached)
         {
             // The length of the source map (0 for none), the map and finally the code.
             var length = BitConverter.ToInt32(cached, 0);
             SourceMap = length > 0 ? cached[4..(4 + length)] : null;
-            return Encoding.UTF8.GetString(cached.AsSpan(4 + length));
+            return new StringBuilder(Encoding.UTF8.GetString(cached.AsSpan(4 + length)));
         }
 
         var ast = transpiler.Transpile();
@@ -69,19 +102,19 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
 
         var printerOptions = options.IsOptimizing ? PrinterOptions.Compact : PrinterOptions.Pretty;
 
-        string code;
+        StringBuilder code;
 
         if (!options.WithSourceMaps)
         {
-            code = ApplyPreamble(JsPrinter.Print(ast, printerOptions), options);
+            code = ApplyPreamble(JsPrinter.PrintText(ast, printerOptions), options);
         }
         else
         {
             var mapFile = $"{GetFileName()}.map";
             var builder = new SourceMapBuilder(GetFileName(), _context.Root);
-            var printed = ApplyPreamble(JsPrinter.Print(ast, printerOptions, builder), options, builder);
+            code = ApplyPreamble(JsPrinter.PrintText(ast, printerOptions, builder), options, builder);
             SourceMap = Encoding.UTF8.GetBytes(builder.ToJson());
-            code = $"{printed}\n//# sourceMappingURL={mapFile}\n";
+            code.Append("\n//# sourceMappingURL=").Append(mapFile).Append('\n');
         }
 
         VerifyOutput(code);
@@ -89,10 +122,50 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
         if (signature is not null)
         {
             var map = SourceMap ?? [];
-            _context.RenderCache?.Put(Name, signature, [.. BitConverter.GetBytes(map.Length), .. map, .. Encoding.UTF8.GetBytes(code)]);
+            _context.RenderCache?.Put(Root.Key, signature, [.. BitConverter.GetBytes(map.Length), .. map, .. Encode(code).ToArray()]);
         }
 
         return code;
+    }
+
+    /// <summary>
+    /// Picks the format for something that is started by its URL, which has nothing to do
+    /// with how the modules of the page are loaded. For the web that is a plain script if
+    /// possible: it works for everyone who does not ask for <c>type: "module"</c>.
+    /// </summary>
+    private JsModuleFormat GetStandaloneFormat(OutputOptions options)
+    {
+        switch (_context.Platform)
+        {
+            case NodePlatform:
+                return JsModuleFormats.For(options.Format == ModuleFormat.Esm ? ModuleFormat.Esm : ModuleFormat.CommonJs, options.PublicPath);
+            case DenoPlatform:
+                return JsModuleFormats.For(ModuleFormat.Esm, options.PublicPath);
+            default:
+                return Root.IsModuleScript || NeedsModuleSyntax()
+                    ? JsModuleFormats.For(ModuleFormat.Esm, options.PublicPath)
+                    : new ScriptModuleFormat { PublicPath = options.PublicPath };
+        }
+    }
+
+    /// <summary>Tells whether the bundle does something that only an ES module can do.</summary>
+    private bool NeedsModuleSyntax()
+    {
+        var fragments = Items.Select(m => _context.JsFragments.GetValueOrDefault(m)).OfType<JsFragment>().ToList();
+
+        if (fragments.Any(m => m is JsExternalFragment || m.HasTopLevelAwait || m.Ast.Body.Any(statement => IsProvided(m, statement))))
+        {
+            return true;
+        }
+
+        // Without a hint what it is for, someone might `import()` it by its URL.
+        return !Root.IsPlainScript
+            && (_context.Links.Get(Root) is { Exports.Count: > 0 } or { Stars.Count: > 0 }
+                || fragments.Any(m => m.Ast.Source.Contains("import.meta", StringComparison.Ordinal)));
+
+        static bool IsProvided(JsFragment fragment, Ast.Statement statement) => statement
+            is Ast.ImportDeclaration { TypeOnly: false } or Ast.ExportNamedDeclaration { Source: not null, TypeOnly: false } or Ast.ExportAllDeclaration
+            && !fragment.Replacements.ContainsKey(statement);
     }
 
     /// <summary>
@@ -102,7 +175,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
     /// mappings are shifted down by the number of lines the head adds so positions
     /// stay accurate.
     /// </summary>
-    private string ApplyPreamble(string code, OutputOptions options, SourceMapBuilder? builder = null)
+    private StringBuilder ApplyPreamble(StringBuilder code, OutputOptions options, SourceMapBuilder? builder = null)
     {
         var head = new StringBuilder();
 
@@ -140,7 +213,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             builder.PrependGeneratedLines(lines);
         }
 
-        return headText + code;
+        return code.Insert(0, headText);
     }
 
     /// <summary>Collects the deduplicated legal comments from this bundle's own
@@ -181,12 +254,14 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
     /// This turns a silently broken bundle into an actionable message pointing at
     /// the exact construct the printer mis-emitted.
     /// </summary>
-    private void VerifyOutput(string code)
+    private void VerifyOutput(StringBuilder text)
     {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NETPACK_VERIFY")))
         {
             return;
         }
+
+        var code = text.ToString();
 
         var options = new ParserOptions { Tolerant = true, Jsx = false, TypeScript = false };
         var reparsed = Parser.ParseModule(code, GetFileName(), options);
@@ -221,7 +296,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             var context = _bundle._context;
             var fragments = context.JsFragments;
             var imports = _bundleImports;
-            var registrations = new List<Ast.Node>();
+            var modules = new List<(ModuleLink Link, JsFragment Fragment)>(_bundle.Items.Length);
             var trailer = new List<Ast.Statement>();
             var referenced = _bundle.GetSharedBundles();
             var sharedNames = new List<string>();
@@ -244,27 +319,17 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
                 if (_links.Duplicates.Contains(node))
                 {
                     fragment = fragment.Copy();
-                    duplicates.Add(link);
+
+                    if (_links.Shared.Contains(node) && !_bundle.IsStandalone)
+                    {
+                        duplicates.Add(link);
+                    }
                 }
 
-                Begin(link, fragment);
-                var id = GetId(node);
-                var (body, factorySource) = LowerCached(node);
-                var factory = MakeFactoryArrow(body, link.IsAsync);
-
-                // Tag the factory body with the module's source so the printer can
-                // attribute generated positions back to the original file.
-                ((Ast.BlockStatement)factory.Body).Source = fragment.Ast;
-
-                if (_reloading)
-                {
-                    // Capture the pre-mangle factory source so the dev server can
-                    // diff and hot-swap this module later.
-                    context.ModuleFactories[id] = factorySource ?? JsPrinter.Print(factory, PrinterOptions.Pretty);
-                }
-
-                registrations.Add(new Ast.Property(IdLiteral(id), factory, Ast.PropertyKind.Init, computed: false, shorthand: false, method: false));
+                modules.Add((link, fragment));
             }
+
+            var registrations = LowerModules(modules);
 
             // const __m = { 0: (module, exports, require) => { … }, 1: … };
             var registry = new Ast.VariableStatement(Ast.VariableKind.Const, new List<Ast.VariableDeclarator>
@@ -323,6 +388,62 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             return _format.Wrap(module);
         }
 
+        /// <summary>
+        /// Lowers the modules to the members of the registry. They only depend on each other
+        /// by what the link step found out, so this is done in parallel. The exception are
+        /// those that add something to the head of the bundle, where the order counts.
+        /// </summary>
+        private List<Ast.Node> LowerModules(List<(ModuleLink Link, JsFragment Fragment)> modules)
+        {
+            var members = new Ast.Property?[modules.Count];
+
+            for (var i = 0; i < members.Length; i++)
+            {
+                if (NeedsBundleHead(modules[i].Fragment))
+                {
+                    members[i] = LowerModule(modules[i].Link, modules[i].Fragment);
+                }
+            }
+
+            var ranges = WorkRanges.Split(modules, m => m.Fragment.Ast.Source.Length);
+
+            WorkRanges.Run(ranges, range =>
+            {
+                // Each one keeps the state of the module it is working on.
+                var transpiler = ranges.Count > 1 ? new JsxToJavaScriptTranspiler(_bundle, _format, _options) : this;
+
+                for (var i = range.Start.Value; i < range.End.Value; i++)
+                {
+                    members[i] ??= transpiler.LowerModule(modules[i].Link, modules[i].Fragment);
+                }
+
+                return true;
+            });
+
+            return [.. members.OfType<Ast.Property>()];
+        }
+
+        private Ast.Property LowerModule(ModuleLink link, JsFragment fragment)
+        {
+            Begin(link, fragment);
+            var id = GetId(link.Node);
+            var (body, factorySource) = LowerCached(link.Node);
+            var factory = MakeFactoryArrow(body, link.IsAsync);
+
+            // Tag the factory body with the module's source so the printer can
+            // attribute generated positions back to the original file.
+            ((Ast.BlockStatement)factory.Body).Source = fragment.Ast;
+
+            if (_reloading)
+            {
+                // Capture the pre-mangle factory source so the dev server can
+                // diff and hot-swap this module later.
+                _bundle._context.ModuleFactories[id] = factorySource ?? JsPrinter.Print(factory, PrinterOptions.Pretty);
+            }
+
+            return new Ast.Property(IdLiteral(id), factory, Ast.PropertyKind.Init, computed: false, shorthand: false, method: false);
+        }
+
         private int GetId(GraphNode node) => _bundle._context.GetModuleId(node);
 
         /// <summary>Collects what the modules this bundle can run ask from the runtime.
@@ -344,7 +465,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
                 }
             }
 
-            if (_links.Get(_bundle.Root) is { IsAsync: true })
+            if (_links.Get(_bundle.Root) is { IsAsync: true } || (_bundle.IsStandalone && _bundle.Items.Any(m => _links.Get(m) is { IsAsync: true })))
             {
                 helpers |= RuntimeHelpers.Async;
             }
@@ -363,14 +484,14 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
                 return (Lower(node), null);
             }
 
-            if (cache.Get(node.FileName, signature) is { } entry)
+            if (cache.Get(node.Key, signature) is { } entry)
             {
                 return (entry.Body, entry.FactorySource);
             }
 
             var body = Lower(node);
             var source = _reloading ? JsPrinter.Print(MakeFactoryArrow(body, _link.IsAsync), PrinterOptions.Pretty) : null;
-            cache.Put(node.FileName, signature, body, source);
+            cache.Put(node.Key, signature, body, source);
             return (body, source);
         }
 
@@ -424,8 +545,8 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
         /// </summary>
         private List<Ast.Statement> LowerExternal(GraphNode node)
         {
-            var local = new Ast.Identifier($"_{Hash.Short(node.FileName)}");
-            _bundleImports.Add(_format.ImportExternal(local, node.FileName));
+            var local = new Ast.Identifier($"_{Hash.Short(node.Key)}");
+            _bundleImports.Add(_format.ImportExternal(local, node.FileName, node.Attributes));
             var exports = new Ast.MemberExpression(new Ast.Identifier("module"), new Ast.Identifier("exports"), false, false);
             var value = _format.HasRawExternals ? new Ast.Identifier(local.Name) : (Ast.Expression)RuntimeCall("x", new Ast.Identifier(local.Name));
             return [new Ast.ExpressionStatement(new Ast.AssignmentExpression(TokenKind.Equals, exports, value))];
@@ -633,8 +754,15 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
         protected override Ast.Node VisitImportExpression(Ast.ImportExpression node)
         {
             return _current.Replacements.TryGetValue(node, out var target)
-                ? LowerDynamicImport(target)
+                ? LowerDynamicImport(target, node.Options)
                 : base.VisitImportExpression(node);
+        }
+
+        protected override Ast.Node VisitNewExpression(Ast.NewExpression node)
+        {
+            return _current.Replacements.TryGetValue(node, out var target)
+                ? LowerUrl(target, node.Arguments[0])
+                : base.VisitNewExpression(node);
         }
 
         protected override Ast.Node VisitMemberExpression(Ast.MemberExpression node)
@@ -739,7 +867,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
 
         protected override Ast.Node VisitJsxElement(Ast.JsxElement node)
         {
-            var elementNameArg = GetName(node.OpeningElement.Name);
+            var elementNameArg = JsxNames.GetExpression(node.OpeningElement.Name);
 
             Ast.Expression attributesArg;
             if (node.OpeningElement.Attributes.Count > 0)
@@ -780,7 +908,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
 
         private Ast.Node ConvertAttribute(Ast.JsxAttribute node)
         {
-            var attributeName = MakeString(GetQualifiedName(node.Name));
+            var attributeName = MakeString(JsxNames.GetText(node.Name));
             Ast.Expression attributeValue = node.Value is null ? new Ast.BooleanLiteral(true) : ConvertJsxAttributeValue(node.Value);
             return new Ast.Property(attributeName, attributeValue, Ast.PropertyKind.Init, false, false, false);
         }
@@ -848,41 +976,5 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
 
             return expression;
         }
-
-        private static Ast.Expression GetName(Ast.JsxName name)
-        {
-            if (name is Ast.JsxMemberExpression member)
-            {
-                return GetReference(member);
-            }
-            // Only a lower case name (or that of a custom element) stands for itself.
-            if (name is Ast.JsxIdentifier { Name.Length: > 0 } ident && !char.IsAsciiLetterLower(ident.Name[0]) && !ident.Name.Contains('-'))
-            {
-                return GetReference(name);
-            }
-            return MakeString(GetQualifiedName(name));
-        }
-
-        private static Ast.Expression GetReference(Ast.JsxName name)
-        {
-            if (name is Ast.JsxMemberExpression member)
-            {
-                var obj = GetReference(member.Object);
-                return new Ast.MemberExpression(obj, new Ast.Identifier(member.Property.Name), false, false);
-            }
-            if (name is Ast.JsxIdentifier ident)
-            {
-                return new Ast.Identifier(ident.Name);
-            }
-            return new Ast.Identifier(GetQualifiedName(name));
-        }
-
-        private static string GetQualifiedName(Ast.JsxName name) => name switch
-        {
-            Ast.JsxIdentifier id => id.Name,
-            Ast.JsxMemberExpression m => $"{GetQualifiedName(m.Object)}.{m.Property.Name}",
-            Ast.JsxNamespacedName ns => $"{ns.Namespace.Name}:{ns.Name.Name}",
-            _ => string.Empty,
-        };
     }
 }

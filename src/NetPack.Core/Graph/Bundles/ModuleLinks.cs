@@ -103,6 +103,10 @@ internal sealed class ModuleLinks
     /// </summary>
     public required IReadOnlySet<Node> Duplicates { get; init; }
 
+    /// <summary>Those among them that are found more than once on a page, i.e. not only in
+    /// a worker.</summary>
+    public required IReadOnlySet<Node> Shared { get; init; }
+
     public static ModuleLinks Compute(BundlerContext context)
     {
         var links = new Dictionary<Node, ModuleLink>(context.JsFragments.Count);
@@ -116,7 +120,12 @@ internal sealed class ModuleLinks
         MarkCycles(links);
         MarkAsync(links);
         MarkRequired(links);
-        var result = new ModuleLinks(links) { Duplicates = FindDuplicates(context) };
+        var duplicates = FindDuplicates(context.Bundles.Values, context);
+        var result = new ModuleLinks(links)
+        {
+            Duplicates = duplicates,
+            Shared = duplicates.Count == 0 ? duplicates : FindDuplicates(context.Bundles.Values.Where(m => !m.IsStandalone), context),
+        };
 
         System.Threading.Tasks.Parallel.ForEach(links.Values, link => link.Helpers = result.FindHelpers(link));
         return result;
@@ -657,12 +666,12 @@ internal sealed class ModuleLinks
         }
     }
 
-    private static HashSet<Node> FindDuplicates(BundlerContext context)
+    private static HashSet<Node> FindDuplicates(IEnumerable<Bundle> bundles, BundlerContext context)
     {
         var seen = new HashSet<Node>();
         var duplicates = new HashSet<Node>();
 
-        foreach (var bundle in context.Bundles.Values)
+        foreach (var bundle in bundles)
         {
             if (bundle is JsBundle)
             {
@@ -684,7 +693,7 @@ internal sealed class ModuleLinks
     {
         foreach (var (reference, target) in link.Fragment.Replacements)
         {
-            if (reference is not Ast.ImportExpression)
+            if (reference is not (Ast.ImportExpression or Ast.NewExpression))
             {
                 yield return target;
             }

@@ -119,13 +119,19 @@ public static class TreeShakePass
         var remainingDependencies = new Dictionary<Node, int>();
         var dependents = new Dictionary<Node, List<Node>>();
         var findPackage = CreatePackageLookup(context);
+        var modules = fragments.ToArray();
+        var isPure = new bool[modules.Length];
 
-        foreach (var entry in fragments)
+        // The one thing here that has to look at the code.
+        Parallel.For(0, modules.Length, i => isPure[i] = modules[i].Value.IsJson || !TreeShaker.HasTopLevelSideEffects(modules[i].Value.Ast));
+
+        for (var i = 0; i < modules.Length; i++)
         {
+            var entry = modules[i];
             var node = entry.Key;
             var package = findPackage(node.FileName);
             var packageFree = package is not null && !package.HasSideEffects(node.FileName);
-            heuristicPure[node] = entry.Value.IsJson || !TreeShaker.HasTopLevelSideEffects(entry.Value.Ast);
+            heuristicPure[node] = isPure[i];
 
             if (packageFree)
             {
@@ -152,7 +158,7 @@ public static class TreeShakePass
 
         var queue = new Queue<Node>();
 
-        foreach (var entry in fragments)
+        foreach (var entry in modules)
         {
             var node = entry.Key;
             if (!heuristicPure[node])

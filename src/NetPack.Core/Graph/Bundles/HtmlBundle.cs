@@ -39,6 +39,20 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             {
                 var element = replacement.Key;
                 var node = replacement.Value;
+
+                if (_context is { HasDefaultCss: false, CssMode: CssMode.Style } && IsStyleSheet(element) && _context.CssFragments.ContainsKey(node))
+                {
+                    var style = CreateStyle(document, node, options);
+
+                    if (element.GetAttribute("media") is { } media)
+                    {
+                        style.SetAttribute("media", media);
+                    }
+
+                    element.Replace(style);
+                    continue;
+                }
+
                 var url = TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node));
 
                 switch (element.LocalName)
@@ -103,6 +117,21 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
                 link.SetAttribute("rel", "stylesheet");
                 link.SetAttribute("href", Helpers.PublicUrl(options.PublicPath, cssBundle.GetFileName()));
                 document.Head!.AppendChild(link);
+            }
+
+            foreach (var css in _context.PageStyles.GetValueOrDefault(Root) ?? [])
+            {
+                if (_context.CssMode == CssMode.Style)
+                {
+                    document.Head!.AppendChild(CreateStyle(document, css, options));
+                }
+                else
+                {
+                    var link = document.CreateElement("link");
+                    link.SetAttribute("rel", "stylesheet");
+                    link.SetAttribute("href", Helpers.PublicUrl(options.PublicPath, GetReference(css)));
+                    document.Head!.AppendChild(link);
+                }
             }
 
             // Add module preload directives for shared JS bundles that entry scripts import.
@@ -172,6 +201,19 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             using var writer = new StreamWriter(ms, Encoding.UTF8, -1, true);
             document.ToHtml(writer, formatter);
         }
+    }
+
+    internal static bool IsStyleSheet(IElement element)
+        => element.LocalName == "link" && element.GetAttribute("rel")?.Split(' ').Contains("stylesheet", StringComparer.OrdinalIgnoreCase) == true;
+
+    private IElement CreateStyle(IDocument document, Graph.Node css, OutputOptions options)
+    {
+        var text = CssWriter.Write(_context, css, options.IsOptimizing,
+            node => TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node)));
+        var style = document.CreateElement("style");
+        // The page must not take a part of the text for the end of the element.
+        style.TextContent = text.Replace("</", "<\\/");
+        return style;
     }
 
     private bool IsNeeded(Bundle css)

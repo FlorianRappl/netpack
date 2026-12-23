@@ -39,7 +39,7 @@ public class CssChunkSplitter
         foreach (var (cssNode, bundles) in _context.CssImportedByBundles
                      .OrderBy(kv => _context.CssImporterOrder.TryGetValue(kv.Key, out var order) ? order : 0))
         {
-            if (bundles.Count > 1 && !_context.Bundles.ContainsKey(cssNode))
+            if (bundles.Count > 1 && cssNode.Loader is null && !_context.Bundles.ContainsKey(cssNode))
             {
                 var chunkName = $"common.{chunkIndex:0000}.css";
                 sharedCss[cssNode] = chunkName;

@@ -81,6 +81,18 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// </summary>
     public string? JsxFragmentFactory { get; set; }
 
+    /// <summary>Which kind of decorators the TypeScript files use.</summary>
+    internal Visitors.DecoratorOptions Decorators { get; set; }
+
+    /// <summary>
+    /// The package whose <c>jsx-runtime</c> creates the elements, if the project uses the
+    /// automatic runtime (<c>"jsx": "react-jsx"</c>) instead of a factory. Null otherwise.
+    /// </summary>
+    internal string? JsxImportSource { get; set; }
+
+    /// <summary>Whether <c>jsx-dev-runtime</c> is used instead (<c>react-jsxdev</c>).</summary>
+    internal bool UsesJsxDevRuntime { get; set; }
+
     /// <summary>
     /// Project-wide default JSX factory selected from dependency heuristics
     /// (e.g. Preact when <c>preact</c> is installed and <c>react</c> is not).
@@ -137,6 +149,16 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// <see cref="Traverse"/>.<c>From</c>), so it is never <see cref="CssMode.Auto"/> here.
     /// </summary>
     public CssMode CssMode { get; set; } = CssMode.None;
+
+    /// <summary>
+    /// True if nobody asked for the <see cref="CssMode"/>. In this case an imported
+    /// stylesheet is applied by the module that imports it, i.e. works without anybody's
+    /// help, and is only written as a file if several scripts of a page need it.
+    /// </summary>
+    internal bool HasDefaultCss { get; set; } = true;
+
+    /// <summary>The stylesheets that a page has to contain because of its scripts.</summary>
+    internal ConcurrentDictionary<Node, List<Node>> PageStyles { get; } = [];
 
     /// <summary>
     /// Compile-time constant substitutions applied to JS/TS source before
@@ -227,7 +249,7 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
 
         while (pending.TryPop(out var node))
         {
-            if (node.Type != ".html" && modules.Add(node))
+            if (node.Type != ".html" && !node.IsStandalone && modules.Add(node))
             {
                 foreach (var next in node.References.Concat(node.Children))
                 {
@@ -329,5 +351,5 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// dev server passes a persistent <see cref="ModuleIdMap"/> — stable across
     /// recompiles so hot updates can address a loaded module by id.
     /// </summary>
-    public int GetModuleId(Node node) => _moduleIds.Get(node.FileName);
+    public int GetModuleId(Node node) => _moduleIds.Get(node.Key);
 }

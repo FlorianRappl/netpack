@@ -189,15 +189,7 @@ public static class CssModules
 
         if (css is not null)
         {
-            var text = JsString(css);
-
-            for (var i = 0; i < references; i++)
-            {
-                var name = CssWriter.GetReferenceName(i);
-                sb.Append("import __u").Append(i).Append(" from ").Append(JsString(name)).Append(";\n");
-                text = text.Replace(name, $"\" + __u{i} + \"");
-            }
-
+            var text = AppendReferences(sb, css, references);
             sb.Append("const __css = ").Append(text).Append(";\n");
             sb.Append("if (typeof document !== \"undefined\") {\n");
             sb.Append("  const __el = document.createElement(\"style\");\n");
@@ -225,6 +217,45 @@ public static class CssModules
         sb.Append(" };\n");
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Generates the module for <c>import sheet from "./a.css" with { type: "css" }</c>,
+    /// which does not apply the styles, but provides them as a <c>CSSStyleSheet</c>.
+    /// </summary>
+    internal static string GenerateStyleSheet(string css, int references)
+    {
+        var sb = new StringBuilder();
+        var text = AppendReferences(sb, css, references);
+        sb.Append("const __sheet = new CSSStyleSheet();\n");
+        sb.Append("__sheet.replaceSync(").Append(text).Append(");\n");
+        sb.Append("export default __sheet;\n");
+        return sb.ToString();
+    }
+
+    /// <summary>Generates a module that only provides the text, see
+    /// <see cref="CssMode.Export"/>.</summary>
+    internal static string GenerateText(string css, int references)
+    {
+        var sb = new StringBuilder();
+        var text = AppendReferences(sb, css, references);
+        sb.Append("export const styles = ").Append(text).Append(";\n");
+        return sb.ToString();
+    }
+
+    // Imports the files that the styles refer to, and returns an expression for the text.
+    private static string AppendReferences(StringBuilder sb, string css, int references)
+    {
+        var text = JsString(css);
+
+        for (var i = 0; i < references; i++)
+        {
+            var name = CssWriter.GetReferenceName(i);
+            sb.Append("import __u").Append(i).Append(" from ").Append(JsString(name)).Append(";\n");
+            text = text.Replace(name, $"\" + __u{i} + \"");
+        }
+
+        return text;
     }
 
     // Encodes a string as a JavaScript/JSON double-quoted literal. Written by

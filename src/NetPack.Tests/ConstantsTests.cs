@@ -201,6 +201,34 @@ public class ConstantsTests
         Assert.DoesNotContain("import.meta", output);
     }
 
+    [Theory]
+    [InlineData(false, null, "production", false)]
+    [InlineData(true, null, "development", true)]
+    [InlineData(false, "development", "development", true)]
+    [InlineData(false, "staging", "staging", false)]
+    [InlineData(true, "staging", "staging", true)]
+    [InlineData(true, "production", "production", false)]
+    public async Task The_mode_is_known(bool devServer, string? mode, string expected, bool isDevelopment)
+    {
+        using var project = new TestProject(("main.js", "console.log(import.meta.env.MODE, import.meta.env.DEV, import.meta.env.PROD);"));
+        using var graph = await Traverse.From(project.PathOf("main.js"), [], [], devServer: devServer, mode: mode, quiet: true);
+        var output = graph.Context.Bundles.Values.OfType<JsBundle>().First(b => b.IsPrimary).Stringify(new OutputOptions { IsOptimizing = false, IsReloading = false });
+
+        Assert.Contains($"console.log(\"{expected}\", {(isDevelopment ? "true, false" : "false, true")})", output);
+    }
+
+    [Fact]
+    public async Task The_mode_decides_about_branches()
+    {
+        using var project = new TestProject(("main.js", "if (import.meta.env.DEV) { import('./dev.js'); } console.log(import.meta.env.PROD ? 'shipped' : 'local');"), ("dev.js", "console.log('tools');"));
+        var files = await project.Bundle("main.js");
+        Assert.Equal(["main.js"], files.Keys);
+        Assert.DoesNotContain("local", files["main.js"]);
+
+        files = await project.Bundle("main.js", new BundleOptions { Define = new Dictionary<string, string> { ["import.meta.env.PROD"] = "false" } });
+        Assert.DoesNotContain("shipped", files["main.js"]);
+    }
+
     [Fact]
     public async Task The_source_map_has_the_code_as_it_is_in_the_file()
     {

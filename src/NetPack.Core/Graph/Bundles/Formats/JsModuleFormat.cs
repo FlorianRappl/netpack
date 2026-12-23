@@ -64,8 +64,9 @@ abstract class JsModuleFormat
     public abstract Ast.Statement ImportSharedBundle(Ast.Identifier local, Bundle bundle);
 
     /// <summary>Loads a dependency that is left out of the bundle, binding it to
-    /// <paramref name="local"/> (see <see cref="HasRawExternals"/>).</summary>
-    public abstract Ast.Statement ImportExternal(Ast.Identifier local, string specifier);
+    /// <paramref name="local"/> (see <see cref="HasRawExternals"/>). The
+    /// <paramref name="attributes"/> only exist for ES modules.</summary>
+    public abstract Ast.Statement ImportExternal(Ast.Identifier local, string specifier, IReadOnlyList<Ast.ImportAttribute> attributes);
 
     /// <summary>Exports the shared registry object <paramref name="registry"/>
     /// (emitted by shared bundles, consumed via <see cref="ImportSharedBundle"/>).</summary>
@@ -79,6 +80,13 @@ abstract class JsModuleFormat
     /// or an emitted asset) resolves to at runtime.</summary>
     public abstract Ast.Expression AutoReference(string fileName);
 
+    /// <summary>The same as an instance of <c>URL</c>.</summary>
+    public Ast.Expression UrlReference(string fileName)
+        => AutoReference(fileName) is Ast.MemberExpression { Object: Ast.NewExpression url } ? url : ToUrl(AutoReference(fileName));
+
+    /// <summary>Creates an instance of <c>URL</c> from a text.</summary>
+    public static Ast.NewExpression ToUrl(Ast.Expression value) => new(new Ast.Identifier("URL"), [value]);
+
     /// <summary>
     /// What takes the place of <c>import.meta.{property}</c> (or of <c>import.meta</c> as
     /// a whole, given null) where only ES modules have it. Null keeps the expression.
@@ -86,7 +94,7 @@ abstract class JsModuleFormat
     public virtual Ast.Expression? ImportMeta(string? property) => null;
 
     /// <summary>Loads a module that is not part of the build on demand.</summary>
-    public virtual Ast.Expression DynamicImport(Ast.Expression target) => new Ast.ImportExpression(target);
+    public virtual Ast.Expression DynamicImport(Ast.Expression target, Ast.Expression? options = null) => new Ast.ImportExpression(target, options);
 
     /// <summary>
     /// Loads a chunk on demand. For the chunk of a CommonJS module,

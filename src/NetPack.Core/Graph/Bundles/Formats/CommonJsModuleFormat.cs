@@ -26,7 +26,7 @@ sealed class CommonJsModuleFormat : JsModuleFormat
     public override Ast.Statement ImportSharedBundle(Ast.Identifier local, Bundle bundle)
         => Bind(local, Require(RequireRef(bundle.GetFileName())));
 
-    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier, IReadOnlyList<Ast.ImportAttribute> attributes)
         => Bind(local, Require(specifier));
 
     public override IReadOnlyList<Ast.Statement> ExportRegistry(Ast.Identifier registry)

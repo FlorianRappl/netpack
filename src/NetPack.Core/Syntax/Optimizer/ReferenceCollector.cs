@@ -13,7 +13,8 @@ using NetPack.Syntax.Ast;
 internal sealed class ReferenceCollector
 {
     private readonly HashSet<string> _top;
-    private readonly HashSet<string> _uses = new(System.StringComparer.Ordinal);
+    // Like the scopes this is only created if there is something to put into it.
+    private HashSet<string>? _uses;
     // One entry per open scope; the set is only created once the scope declares a
     // name that matters, which most scopes never do.
     private readonly List<HashSet<string>?> _scopes = new();
@@ -26,7 +27,7 @@ internal sealed class ReferenceCollector
         _jsxNames = jsxNames;
     }
 
-    public static HashSet<string> Collect(Node root, HashSet<string> topNames, IReadOnlyList<string>? jsxNames = null)
+    public static IReadOnlyCollection<string> Collect(Node root, HashSet<string> topNames, IReadOnlyList<string>? jsxNames = null)
     {
         var collector = new ReferenceCollector(topNames, jsxNames ?? []);
         if (root is Statement statement)
@@ -37,7 +38,7 @@ internal sealed class ReferenceCollector
         {
             collector.Visit(root);
         }
-        return collector._uses;
+        return collector._uses ?? (IReadOnlyCollection<string>)[];
     }
 
     private bool Shadowed(string name)
@@ -62,7 +63,7 @@ internal sealed class ReferenceCollector
     {
         if (_top.Contains(name) && !Shadowed(name))
         {
-            _uses.Add(name);
+            (_uses ??= new HashSet<string>(System.StringComparer.Ordinal)).Add(name);
         }
     }
 
@@ -78,7 +79,7 @@ internal sealed class ReferenceCollector
                 Declare(id.Name);
                 break;
             case ObjectExpression obj:
-                foreach (var member in obj.Properties)
+                foreach (var member in obj.Properties.Each())
                 {
                     if (member is SpreadElement spread) DeclarePattern(spread.Argument);
                     else if (member is Property property)
@@ -95,7 +96,7 @@ internal sealed class ReferenceCollector
                 }
                 break;
             case ArrayExpression arr:
-                foreach (var element in arr.Elements)
+                foreach (var element in arr.Elements.Each())
                 {
                     if (element is SpreadElement spread) DeclarePattern(spread.Argument);
                     else if (element is not null) DeclarePattern(element);
@@ -111,14 +112,14 @@ internal sealed class ReferenceCollector
     private void EnterFunction(IList<Parameter> parameters, Node? body)
     {
         PushScope();
-        foreach (var parameter in parameters)
+        foreach (var parameter in parameters.Each())
         {
             DeclarePattern(parameter.Pattern);
             if (parameter.Initializer is not null) Visit(parameter.Initializer);
         }
         if (body is BlockStatement block)
         {
-            foreach (var statement in block.Body) VisitStatement(statement);
+            foreach (var statement in block.Body.Each()) VisitStatement(statement);
         }
         else if (body is Expression expression)
         {
@@ -146,11 +147,11 @@ internal sealed class ReferenceCollector
                 break;
             case BlockStatement block:
                 PushScope();
-                foreach (var s in block.Body) VisitStatement(s);
+                foreach (var s in block.Body.Each()) VisitStatement(s);
                 PopScope();
                 break;
             case VariableStatement variable:
-                foreach (var declarator in variable.Declarations)
+                foreach (var declarator in variable.Declarations.Each())
                 {
                     DeclarePattern(declarator.Id);
                     if (declarator.Init is not null) Visit(declarator.Init);
@@ -161,7 +162,7 @@ internal sealed class ReferenceCollector
                 EnterFunction(func.Parameters, func.Body);
                 break;
             case ClassDeclaration cls:
-                foreach (var d in cls.Decorators) Visit(d.Expression);
+                foreach (var d in cls.Decorators.Each()) Visit(d.Expression);
                 if (cls.Id is not null) Declare(cls.Id.Name);
                 if (cls.SuperClass is not null) Visit(cls.SuperClass);
                 VisitClassBody(cls.Body);
@@ -217,7 +218,7 @@ internal sealed class ReferenceCollector
                 {
                     PushScope();
                     if (trys.Handler.Param is not null) DeclarePattern(trys.Handler.Param);
-                    foreach (var s in trys.Handler.Body.Body) VisitStatement(s);
+                    foreach (var s in trys.Handler.Body.Body.Each()) VisitStatement(s);
                     PopScope();
                 }
                 if (trys.Finalizer is not null) VisitStatement(trys.Finalizer);
@@ -225,10 +226,10 @@ internal sealed class ReferenceCollector
             case SwitchStatement sw:
                 Visit(sw.Discriminant);
                 PushScope();
-                foreach (var c in sw.Cases)
+                foreach (var c in sw.Cases.Each())
                 {
                     if (c.Test is not null) Visit(c.Test);
-                    foreach (var s in c.Body) VisitStatement(s);
+                    foreach (var s in c.Body.Each()) VisitStatement(s);
                 }
                 PopScope();
                 break;
@@ -241,7 +242,7 @@ internal sealed class ReferenceCollector
                 if (en.Declaration is not null) VisitStatement(en.Declaration);
                 if (en.Source is null)
                 {
-                    foreach (var specifier in en.Specifiers)
+                    foreach (var specifier in en.Specifiers.Each())
                     {
                         if (specifier.Local is Identifier local) Use(local.Name);
                     }
@@ -264,23 +265,23 @@ internal sealed class ReferenceCollector
 
     private void VisitClassBody(ClassBody body)
     {
-        foreach (var member in body.Members)
+        foreach (var member in body.Members.Each())
         {
             switch (member)
             {
                 case MethodDefinition m:
-                    foreach (var d in m.Decorators) Visit(d.Expression);
+                    foreach (var d in m.Decorators.Each()) Visit(d.Expression);
                     if (m.Computed && m.Key is Expression mk) Visit(mk);
                     EnterFunction(m.Value.Parameters, m.Value.Body);
                     break;
                 case PropertyDefinition f:
-                    foreach (var d in f.Decorators) Visit(d.Expression);
+                    foreach (var d in f.Decorators.Each()) Visit(d.Expression);
                     if (f.Computed && f.Key is Expression fk) Visit(fk);
                     if (f.Value is not null) Visit(f.Value);
                     break;
                 case StaticBlock sb:
                     PushScope();
-                    foreach (var s in sb.Body) VisitStatement(s);
+                    foreach (var s in sb.Body.Each()) VisitStatement(s);
                     PopScope();
                     break;
             }
@@ -320,17 +321,17 @@ internal sealed class ReferenceCollector
                 Use(id.Name);
                 break;
             case TemplateLiteral tpl:
-                foreach (var e in tpl.Expressions) Visit(e);
+                foreach (var e in tpl.Expressions.Each()) Visit(e);
                 break;
             case TaggedTemplateExpression tag:
                 Visit(tag.Tag);
-                foreach (var e in tag.Quasi.Expressions) Visit(e);
+                foreach (var e in tag.Quasi.Expressions.Each()) Visit(e);
                 break;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements) if (el is not null) Visit(el);
+                foreach (var el in arr.Elements.Each()) if (el is not null) Visit(el);
                 break;
             case ObjectExpression obj:
-                foreach (var member in obj.Properties)
+                foreach (var member in obj.Properties.Each())
                 {
                     if (member is SpreadElement spread) { Visit(spread.Argument); continue; }
                     if (member is not Property property) continue;
@@ -353,14 +354,15 @@ internal sealed class ReferenceCollector
                 break;
             case CallExpression call:
                 Visit(call.Callee);
-                foreach (var a in call.Arguments) Visit(a);
+                foreach (var a in call.Arguments.Each()) Visit(a);
                 break;
             case NewExpression neww:
                 Visit(neww.Callee);
-                foreach (var a in neww.Arguments) Visit(a);
+                foreach (var a in neww.Arguments.Each()) Visit(a);
                 break;
             case ImportExpression imp:
                 Visit(imp.Source);
+                if (imp.Options is not null) Visit(imp.Options);
                 break;
             case UnaryExpression un:
                 Visit(un.Argument);
@@ -392,7 +394,7 @@ internal sealed class ReferenceCollector
                 Visit(cond.Alternate);
                 break;
             case SequenceExpression seq:
-                foreach (var e in seq.Expressions) Visit(e);
+                foreach (var e in seq.Expressions.Each()) Visit(e);
                 break;
             case FunctionExpression fn:
                 if (fn.Id is not null) { PushScope(); Declare(fn.Id.Name); EnterFunction(fn.Parameters, fn.Body); PopScope(); }
@@ -410,7 +412,7 @@ internal sealed class ReferenceCollector
                 break;
             case JsxFragment frag:
                 foreach (var name in _jsxNames) Use(name);
-                foreach (var c in frag.Children) VisitJsxChild(c);
+                foreach (var c in frag.Children.Each()) VisitJsxChild(c);
                 break;
             default:
                 throw new System.NotSupportedException($"No references known for '{node.Kind}'.");
@@ -425,12 +427,12 @@ internal sealed class ReferenceCollector
         VisitJsxName(jsx.OpeningElement.Name);
         foreach (var name in _jsxNames) Use(name);
 
-        foreach (var attribute in jsx.OpeningElement.Attributes)
+        foreach (var attribute in jsx.OpeningElement.Attributes.Each())
         {
             if (attribute is JsxSpreadAttribute spread) Visit(spread.Argument);
             else if (attribute is JsxAttribute { Value: { } value }) VisitJsxChild(value);
         }
-        foreach (var child in jsx.Children) VisitJsxChild(child);
+        foreach (var child in jsx.Children.Each()) VisitJsxChild(child);
     }
 
     private void VisitJsxName(JsxName name)

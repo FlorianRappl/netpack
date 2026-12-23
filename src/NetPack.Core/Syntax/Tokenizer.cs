@@ -30,6 +30,7 @@ public sealed class Tokenizer
     private readonly TokenizerOptions _options;
     private readonly List<Diagnostic> _diagnostics = new();
     private readonly StringBuilder _builder = new();
+    private readonly NameTable _names = NameTable.Current;
 
     private int _pos;
     private int _line = 1;
@@ -274,7 +275,7 @@ public sealed class Tokenizer
     private Token ScanIdentifierOrKeyword()
     {
         var isMemberName = _previousKind is TokenKind.Dot or TokenKind.QuestionDot;
-        var name = ScanIdentifierName(out var hadEscape);
+        var (name, kind) = ScanName(out var hadEscape);
 
         if (hadEscape)
         {
@@ -283,7 +284,6 @@ public sealed class Tokenizer
             return Make(TokenKind.Identifier, name);
         }
 
-        var kind = Keywords.Classify(name);
         var token = Make(kind, name);
 
         if (isMemberName)
@@ -296,11 +296,12 @@ public sealed class Tokenizer
         return token;
     }
 
-    private string ScanIdentifierName(out bool hadEscape)
+    private string ScanIdentifierName(out bool hadEscape) => ScanName(out hadEscape).Name;
+
+    private NameTable.Entry ScanName(out bool hadEscape)
     {
         hadEscape = false;
         var start = _pos;
-        _builder.Clear();
 
         while (!AtEnd)
         {
@@ -308,6 +309,11 @@ public sealed class Tokenizer
 
             if (c == '\\')
             {
+                if (!hadEscape)
+                {
+                    _builder.Clear();
+                }
+
                 hadEscape = true;
                 // Flush pending literal run.
                 if (_pos > start)
@@ -335,7 +341,7 @@ public sealed class Tokenizer
 
         if (!hadEscape)
         {
-            return _source.Substring(start, _pos - start);
+            return _names.Get(_source.AsSpan(start, _pos - start));
         }
 
         if (_pos > start)
@@ -343,7 +349,7 @@ public sealed class Tokenizer
             _builder.Append(_source, start, _pos - start);
         }
 
-        return _builder.ToString();
+        return new NameTable.Entry(_builder.ToString(), TokenKind.Identifier);
     }
 
     private int ScanUnicodeEscape()
@@ -582,6 +588,14 @@ public sealed class Tokenizer
 
             if (c == quote)
             {
+                if (_builder.Length == 0)
+                {
+                    // Nothing had to be unescaped so far.
+                    var text = _source.Substring(runStart, _pos - runStart);
+                    _pos++; // closing quote
+                    return Make(TokenKind.StringLiteral, text);
+                }
+
                 if (_pos > runStart)
                 {
                     _builder.Append(_source, runStart, _pos - runStart);

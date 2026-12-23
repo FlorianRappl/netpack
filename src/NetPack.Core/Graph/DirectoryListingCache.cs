@@ -17,28 +17,52 @@ public sealed class DirectoryListingCache
     /// asked about once per candidate extension and importer, so scanning the array
     /// each time is quadratic for the large flat folders found in icon/util packages.
     /// </summary>
-    private sealed class Listing(string[] files)
+    internal sealed class Listing(string[] files)
     {
         public readonly string[] Files = files;
         public readonly HashSet<string> Lookup = new(files, System.StringComparer.Ordinal);
+
+        // Hashes only, as the names would take as much memory as the files themselves.
+        private readonly HashSet<int> _stems = GetStems(files);
+
+        /// <summary>Tells whether there might be a file that is called like this apart from
+        /// its extension. If not, there is no need to try them all.</summary>
+        public bool MayComplete(string path) => _stems.Contains(string.GetHashCode(path));
+
+        private static HashSet<int> GetStems(string[] files)
+        {
+            var stems = new HashSet<int>(files.Length);
+
+            foreach (var file in files)
+            {
+                var name = Path.GetFileName(file.AsSpan());
+
+                // The name may contain further dots: `jquery.min` refers to `jquery.min.js`.
+                if (name.LastIndexOf('.') is var dot and >= 0)
+                {
+                    stems.Add(string.GetHashCode(file.AsSpan(0, file.Length - name.Length + dot)));
+                }
+            }
+
+            return stems;
+        }
     }
 
     public string[] GetFiles(string directory)
         => _files.GetOrAdd(directory, static dir => new Listing(Directory.GetFiles(dir))).Files;
 
     /// <summary>
-    /// Returns the set of files in <paramref name="directory"/> for membership tests, if
+    /// Returns the files in <paramref name="directory"/> for membership tests, if
     /// it has been listed before. So a miss may be due to a file that was created since then.
     /// </summary>
-    internal IReadOnlySet<string>? FindLookup(string directory)
-        => _files.TryGetValue(directory, out var listing) ? listing.Lookup : null;
+    internal Listing? Find(string directory) => _files.GetValueOrDefault(directory);
 
     /// <summary>Lists <paramref name="directory"/> anew, replacing any cached listing.</summary>
-    internal IReadOnlySet<string> Refresh(string directory)
+    internal Listing Refresh(string directory)
     {
         var listing = new Listing(Directory.GetFiles(directory));
         _files[directory] = listing;
-        return listing.Lookup;
+        return listing;
     }
 
     /// <summary>

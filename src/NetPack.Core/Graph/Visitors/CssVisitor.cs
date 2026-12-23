@@ -6,7 +6,7 @@ using NetPack.Graph.Bundles;
 
 class CssVisitor(
     Bundle bundle, Node current,
-    Func<Bundle?, Node, string, (int? Width, int? Height, string? Format), Task<Node?>> report,
+    Func<Bundle?, Node, string, ReferenceOptions, Task<Node?>> report,
     Func<Bundle, Node, string, Task<Node?>> import)
 {
     public async Task<CssFragment> FindChildren(ICssStyleSheet sheet, IReadOnlyList<CssImport> imports)
@@ -23,7 +23,7 @@ class CssVisitor(
         var references = urls.Select(url =>
         {
             var (original, width, height) = CssWriter.ReadSizedUrl(url);
-            return (url, Node: report(bundle, current, CssWriter.SplitUrl(original).Path, (width, height, null)));
+            return (url, Node: report(bundle, current, CssWriter.SplitUrl(original).Path, new(width, height)));
         }).ToList();
         var sheets = imports.Where(m => m.Specifier is not null).Distinct()
             .Select(m => (Import: m, Node: import(bundle, current, m.Specifier!))).ToList();
@@ -89,7 +89,7 @@ class CssVisitor(
     /// units (`%`, `vw`, …) can't be resolved to an absolute pixel size at build
     /// time, so those leave the image at its original size.
     /// </summary>
-    private static (int? Width, int? Height, string? Format) GetBackgroundSizeVariant(ICssStyleRule style)
+    private static ReferenceOptions GetBackgroundSizeVariant(ICssStyleRule style)
     {
         // No CSS declaration maps to an output format — that only comes from a
         // `?format=` query string on the url() itself, parsed centrally in
@@ -99,7 +99,7 @@ class CssVisitor(
             if (decl.Name == "background-size")
             {
                 var (width, height) = ParseBackgroundSize(decl.Value);
-                return (width, height, null);
+                return new ReferenceOptions(width, height);
             }
         }
 

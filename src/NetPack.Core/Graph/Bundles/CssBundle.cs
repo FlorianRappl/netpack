@@ -8,7 +8,7 @@ public sealed class CssBundle(BundlerContext context, Node root, BundleFlags fla
     {
         var signature = _context.RenderCache is not null ? GetSignature(options) : null;
 
-        if (signature is not null && _context.RenderCache?.Get(Name, signature) is { } cached)
+        if (signature is not null && _context.RenderCache?.Get(Root.Key, signature) is { } cached)
         {
             return Task.FromResult<Stream>(new MemoryStream(cached));
         }
@@ -19,7 +19,7 @@ public sealed class CssBundle(BundlerContext context, Node root, BundleFlags fla
 
         if (signature is not null)
         {
-            _context.RenderCache?.Put(Name, signature, src.ToArray());
+            _context.RenderCache?.Put(Root.Key, signature, src.ToArray());
         }
 
         return Task.FromResult<Stream>(src);

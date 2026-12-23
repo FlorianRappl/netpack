@@ -244,8 +244,14 @@ public static class TreeShaker
         public StatementKind Kind;
         public bool ForceKeep;
         public readonly List<string> Declares = new();
-        public readonly Dictionary<string, string> Exports = new(StringComparer.Ordinal);
-        public HashSet<string> Uses = new(StringComparer.Ordinal);
+        public IReadOnlyCollection<string> Uses = [];
+
+        // The names of the exports along with those of the variables, for the few with any.
+        private List<KeyValuePair<string, string>>? _exports;
+
+        public IReadOnlyList<KeyValuePair<string, string>> Exports => _exports ?? (IReadOnlyList<KeyValuePair<string, string>>)[];
+
+        public void AddExport(string name, string local) => (_exports ??= []).Add(new(name, local));
     }
 
     private static StatementInfo Classify(Statement statement, Func<Node, bool>? isTargetPure)
@@ -283,7 +289,7 @@ public static class TreeShaker
                 var innerInfo = Classify(declaration, isTargetPure);
                 info.Declares.AddRange(innerInfo.Declares);
                 info.ForceKeep = innerInfo.ForceKeep;
-                foreach (var name in innerInfo.Declares) info.Exports[name] = name;
+                foreach (var name in innerInfo.Declares) info.AddExport(name, name);
                 break;
 
             // A re-export `export { x as y } from 'src'`: prunable per exported name
@@ -299,7 +305,7 @@ public static class TreeShaker
                 info.Kind = StatementKind.ExportSpecifiers;
                 foreach (var specifier in named.Specifiers)
                 {
-                    info.Exports[ExportedName(specifier)] = LocalName(specifier);
+                    info.AddExport(ExportedName(specifier), LocalName(specifier));
                 }
                 break;
 
@@ -308,12 +314,12 @@ public static class TreeShaker
                 if (def.Declaration is FunctionDeclaration { Id: { } fid })
                 {
                     info.Declares.Add(fid.Name);
-                    info.Exports["default"] = fid.Name;
+                    info.AddExport("default", fid.Name);
                 }
                 else if (def.Declaration is ClassDeclaration { Id: { } cid })
                 {
                     info.Declares.Add(cid.Name);
-                    info.Exports["default"] = cid.Name;
+                    info.AddExport("default", cid.Name);
                 }
 
                 if (def.Declaration is ClassDeclaration cd)

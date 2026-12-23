@@ -11,6 +11,31 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The automatic JSX runtime: `"jsx": "react-jsx"` / `"react-jsxdev"` and `jsxImportSource`
+  in the `tsconfig.json`, as well as the pragmas `@jsxRuntime` and `@jsxImportSource`.
+- `new URL('./file', import.meta.url)` adds the file to the output. Workers, shared
+  workers, service workers, and worklets that are started this way get a self-contained
+  bundle.
+- Import attributes: `with { type: 'json' | 'text' | 'bytes' | 'css' }`, also for
+  `import()` and externals. There is a `bytes` loader for `--loader`, too.
+- Decorators and `accessor` fields are lowered to plain JavaScript, either those of the
+  standard or, according to the `tsconfig.json`, those of TypeScript
+  (`experimentalDecorators`, `emitDecoratorMetadata`, `useDefineForClassFields`).
+- `--css link`, `style`, `none`, and `export` have the documented effect. The default
+  (`auto`) works as before.
+- `import.meta.env.MODE`, `DEV`, and `PROD`.
+
+### Changed
+
+- With `experimentalDecorators` the fields of classes in TypeScript files are assigned
+  instead of defined, unless `useDefineForClassFields` or `target` say otherwise.
+- Faster builds of large projects: the modules within a bundle are lowered, mangled and
+  printed in parallel, and parsing and resolving allocate far less memory.
+- `Node.Children` and `Node.References` in the library are a `NodeCollection` instead of a
+  `ConcurrentBag<Node>`.
+
 
 ## [0.9.0] — 2026-12-23
 

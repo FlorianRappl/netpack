@@ -405,6 +405,7 @@ public abstract class AstRewriter
     protected virtual Node VisitImportExpression(ImportExpression node)
     {
         node.Source = Ex(node.Source);
+        node.Options = ExOpt(node.Options);
         return node;
     }
 
@@ -422,6 +423,13 @@ public abstract class AstRewriter
 
     protected virtual Node VisitBinaryExpression(BinaryExpression node)
     {
+        if (node.Left is not BinaryExpression)
+        {
+            node.Left = Ex(node.Left);
+            node.Right = Ex(node.Right);
+            return node;
+        }
+
         // Left-associative operators nest on the left, so `a + b + c + …` becomes
         // a left spine hundreds/thousands deep. Walk that spine iteratively (rather
         // than recursing through Ex on each Left) so a long chain can't overflow the
@@ -448,6 +456,13 @@ public abstract class AstRewriter
 
     protected virtual Node VisitLogicalExpression(LogicalExpression node)
     {
+        if (node.Left is not LogicalExpression)
+        {
+            node.Left = Ex(node.Left);
+            node.Right = Ex(node.Right);
+            return node;
+        }
+
         // Same left-spine iteration as VisitBinaryExpression, for long `&&`/`||`/`??`
         // chains.
         var spine = new List<LogicalExpression>();
@@ -512,6 +527,7 @@ public abstract class AstRewriter
 
     protected virtual Node VisitClassExpression(ClassExpression node)
     {
+        RewriteList(node.Decorators);
         node.SuperClass = ExOpt(node.SuperClass);
         node.Body = Ch(node.Body);
         return node;

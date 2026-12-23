@@ -95,7 +95,7 @@ internal sealed class AstCloner
         // expressions
         Identifier n => new Identifier(n.Name),
         PrivateIdentifier n => new PrivateIdentifier(n.Name),
-        StringLiteral n => new StringLiteral(n.Value, n.Raw),
+        StringLiteral n => new StringLiteral(n),
         NumericLiteral n => new NumericLiteral(n.Raw),
         BigIntLiteral n => new BigIntLiteral(n.Raw),
         BooleanLiteral n => new BooleanLiteral(n.Value),
@@ -120,12 +120,12 @@ internal sealed class AstCloner
         SequenceExpression n => new SequenceExpression(List(n.Expressions)),
         ArrowFunctionExpression n => new ArrowFunctionExpression(List(n.Parameters), One(n.Body), n.Async),
         FunctionExpression n => new FunctionExpression(Opt(n.Id), List(n.Parameters), One(n.Body), n.Async, n.Generator),
-        ClassExpression n => new ClassExpression(Opt(n.Id), Opt(n.SuperClass), One(n.Body)),
+        ClassExpression n => new ClassExpression(Opt(n.Id), Opt(n.SuperClass), One(n.Body)) { Decorators = List(n.Decorators) },
         Parameter n => new Parameter(One(n.Pattern), Opt(n.Initializer), n.Rest),
         TemplateElement n => new TemplateElement(n.Cooked, n.Raw, n.Tail),
         TemplateLiteral n => new TemplateLiteral(List(n.Quasis), List(n.Expressions)),
         TaggedTemplateExpression n => new TaggedTemplateExpression(One(n.Tag), One(n.Quasi)),
-        ImportExpression n => new ImportExpression(One(n.Source)),
+        ImportExpression n => new ImportExpression(One(n.Source), Opt(n.Options)),
         AwaitExpression n => new AwaitExpression(One(n.Argument)),
         YieldExpression n => new YieldExpression(Opt(n.Argument), n.Delegated),
 
@@ -137,7 +137,7 @@ internal sealed class AstCloner
         ClassDeclaration n => new ClassDeclaration(Opt(n.Id), Opt(n.SuperClass), One(n.Body), List(n.Decorators)),
         ClassBody n => new ClassBody(List(n.Members)),
         MethodDefinition n => new MethodDefinition(One(n.Key), One(n.Value), n.MethodKind, n.Computed, n.Static, List(n.Decorators)),
-        PropertyDefinition n => new PropertyDefinition(One(n.Key), Opt(n.Value), n.Computed, n.Static, List(n.Decorators)),
+        PropertyDefinition n => new PropertyDefinition(One(n.Key), Opt(n.Value), n.Computed, n.Static, List(n.Decorators)) { Accessor = n.Accessor },
         StaticBlock n => new StaticBlock(List(n.Body)),
         Decorator n => new Decorator(One(n.Expression)),
         BlockStatement n => new BlockStatement(List(n.Body)) { Source = n.Source },
@@ -161,14 +161,14 @@ internal sealed class AstCloner
         TypeOnlyDeclaration n => new TypeOnlyDeclaration(n.Kind, n.Name),
 
         // modules
-        ImportDeclaration n => new ImportDeclaration(List(n.Specifiers), One(n.Source), n.TypeOnly),
+        ImportDeclaration n => new ImportDeclaration(List(n.Specifiers), One(n.Source), n.TypeOnly) { Attributes = n.Attributes },
         ImportDefaultSpecifier n => new ImportDefaultSpecifier(One(n.Local)),
         ImportNamespaceSpecifier n => new ImportNamespaceSpecifier(One(n.Local)),
         ImportSpecifier n => CreateImportSpecifier(n),
-        ExportNamedDeclaration n => new ExportNamedDeclaration(Opt(n.Declaration), List(n.Specifiers), Opt(n.Source), n.TypeOnly),
+        ExportNamedDeclaration n => new ExportNamedDeclaration(Opt(n.Declaration), List(n.Specifiers), Opt(n.Source), n.TypeOnly) { Attributes = n.Attributes },
         ExportSpecifier n => CreateExportSpecifier(n),
         ExportDefaultDeclaration n => new ExportDefaultDeclaration(One(n.Declaration)),
-        ExportAllDeclaration n => new ExportAllDeclaration(One(n.Source), Opt(n.Exported)),
+        ExportAllDeclaration n => new ExportAllDeclaration(One(n.Source), Opt(n.Exported)) { Attributes = n.Attributes },
 
         // JSX
         JsxElement n => new JsxElement(One(n.OpeningElement), List(n.Children), Opt(n.ClosingElement)),

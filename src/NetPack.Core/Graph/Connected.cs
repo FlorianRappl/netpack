@@ -39,7 +39,8 @@ public class Connected(Func<int, IEnumerable<Node>, string> getCommonName)
 
         while (pending.TryDequeue(out var root))
         {
-            if (!root.IsAsset && !allGraphs.ContainsKey(root))
+            // A worker does not share anything.
+            if (!root.IsAsset && !root.IsStandalone && !allGraphs.ContainsKey(root))
             {
                 var graph = Traverse(root, pending);
                 Assign(root, graph);

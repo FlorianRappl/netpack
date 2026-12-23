@@ -166,10 +166,32 @@ internal sealed class Constants
             };
         }
 
-        protected override bool IsOfInterest(string name) => constants.Any(m => m.Root == name);
+        // These two are asked for each variable, so they should not allocate anything.
+        protected override bool IsOfInterest(string name)
+        {
+            foreach (var constant in constants)
+            {
+                if (constant.Root == name)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         protected override Expression? Replace(Identifier variable)
-            => constants.Find(m => m.Path.Length == 1 && m.Root == variable.Name) is { } constant ? Create(constant, variable) : null;
+        {
+            foreach (var constant in constants)
+            {
+                if (constant.Path.Length == 1 && constant.Root == variable.Name)
+                {
+                    return Create(constant, variable);
+                }
+            }
+
+            return null;
+        }
 
         protected override AstNode VisitMemberExpression(MemberExpression node)
             => Find(node) is { } constant ? Create(constant, node) : base.VisitMemberExpression(node);

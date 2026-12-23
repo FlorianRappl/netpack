@@ -84,7 +84,7 @@ public class ServeCommand : ICommand
     [Option("split-chunks", HelpText = "splitChunks configuration as JSON.")]
     public string? SplitChunksJson { get; set; }
 
-    private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories)> Compile()
+    private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories, HashSet<string> Scripts)> Compile()
     {
         var file = Path.Combine(Environment.CurrentDirectory, FilePath);
         var defines = BundleCommand.ParseKeyValues(Define, "define");
@@ -106,7 +106,7 @@ public class ServeCommand : ICommand
         await compilation.WriteOut(options);
         var factories = new Dictionary<int, string>(graph.Context.ModuleFactories);
         Console.WriteLine("[netpack] Everything bundled!");
-        return (compilation, factories);
+        return (compilation, factories, graph.Context.Bundles.Values.Where(m => m.IsStandalone).Select(m => m.GetFileName()).ToHashSet());
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ public class ServeCommand : ICommand
     /// bodies changed, otherwise a full <c>reload</c> (a module was removed or the
     /// page, a stylesheet or an asset changed).
     /// </summary>
-    private string ComputeMessage(Dictionary<int, string> factories, MemoryResultWriter before, MemoryResultWriter after)
+    private string ComputeMessage(Dictionary<int, string> factories, IReadOnlySet<string> scripts, MemoryResultWriter before, MemoryResultWriter after)
     {
         var updates = new List<KeyValuePair<int, string>>();
         foreach (var entry in factories)
@@ -138,7 +138,7 @@ public class ServeCommand : ICommand
 
         _factories = factories;
 
-        if (removed || updates.Count == 0 || !HasSameFiles(before, after))
+        if (removed || updates.Count == 0 || !HasSameFiles(before, after, scripts))
         {
             return ReloadMessage;
         }
@@ -154,13 +154,14 @@ public class ServeCommand : ICommand
         return sb.ToString();
     }
 
-    /// <summary>Compares everything but the scripts, which are updated in place.</summary>
-    private static bool HasSameFiles(MemoryResultWriter before, MemoryResultWriter after)
+    /// <summary>Compares everything but the scripts, which are updated in place. That does not
+    /// work for workers, whose scripts are given by <paramref name="scripts"/>.</summary>
+    private static bool HasSameFiles(MemoryResultWriter before, MemoryResultWriter after, IReadOnlySet<string> scripts)
     {
         static bool IsScript(string name) => name.EndsWith(".js", StringComparison.Ordinal) || name.EndsWith(".js.map", StringComparison.Ordinal);
 
         // A file that is gone does not matter, as nothing refers to it anymore.
-        return after.GetFileNames().Where(name => !IsScript(name)).All(name =>
+        return after.GetFileNames().Where(name => !IsScript(name) || scripts.Contains(name)).All(name =>
             before.GetFile(name) is { } content && content.AsSpan().SequenceEqual(after.GetFile(name)));
     }
 
@@ -235,7 +236,7 @@ public class ServeCommand : ICommand
             }
 
             var result = await Compile();
-            _hmrMessage = ComputeMessage(result.Factories, watcher.Result, result.Writer);
+            _hmrMessage = ComputeMessage(result.Factories, result.Scripts, watcher.Result, result.Writer);
             return result.Writer;
         });
 

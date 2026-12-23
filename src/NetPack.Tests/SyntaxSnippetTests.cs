@@ -121,9 +121,9 @@ public class SyntaxSnippetTests
         {
             foreach (var snippet in Read(name))
             {
-                if (snippet.Contains('@'))
+                if (snippet.Contains('@') || snippet.Contains("accessor z"))
                 {
-                    continue; // Node does not know decorators
+                    continue; // Node knows neither decorators nor what comes with them
                 }
 
                 var module = Parser.ParseModule(snippet, "a.js", options);

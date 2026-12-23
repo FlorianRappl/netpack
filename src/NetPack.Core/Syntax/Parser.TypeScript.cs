@@ -28,12 +28,16 @@ public sealed partial class Parser
 
     /// <summary>Consumes <c>: Type</c> if present (variables, parameters, fields and
     /// return types).</summary>
-    private void SkipTypeAnnotation()
+    private TypeRange? SkipTypeAnnotation()
     {
         if (_options.TypeScript && Match(TokenKind.Colon))
         {
+            var start = _current.Start;
             SkipType();
+            return new TypeRange(start, _current.Start);
         }
+
+        return null;
     }
 
     /// <summary>Consumes a <c>&lt;...&gt;</c> type parameter list if present.</summary>
@@ -781,7 +785,7 @@ public sealed partial class Parser
     /// as soon as <c>this</c> is available, i.e. after the call of the base constructor
     /// (if any) and after a directive.
     /// </summary>
-    private static void AssignParameterProperties(BlockStatement body, List<string> names)
+    private static int AssignParameterProperties(BlockStatement body, List<string> names)
     {
         var statements = body.Body;
         var index = 0;
@@ -806,6 +810,8 @@ public sealed partial class Parser
                 new MemberExpression(new ThisExpression(), new Identifier(name), computed: false, optional: false),
                 new Identifier(name))));
         }
+
+        return index;
     }
 
     // `[key: string]: any` — unlike a computed name, which holds an expression.

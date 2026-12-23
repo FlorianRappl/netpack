@@ -1,0 +1,103 @@
+##### files skip=cjs!
+=== main.js
+import { readFileSync, existsSync } from 'node:fs';
+import json from './data/info.json' with { type: 'json' };
+const read = url => readFileSync(url, 'utf8').trim();
+console.log(read(new URL('./data/text.txt', import.meta.url)));
+console.log(read(new URL('data/text.txt', import.meta.url)));
+console.log(read(new URL(`./data/info.json`, import.meta.url)), json.a);
+console.log(read(new URL("./data/" + "un known.unknown", import.meta.url)));
+console.log(new URL('./data/text.txt#part', import.meta.url).hash, new URL('./data/text.txt', import.meta.url) instanceof URL);
+console.log(new URL('https://example.com/a.png', import.meta.url).href, new URL('/a.png', 'https://example.com').href);
+console.log(existsSync(new URL('./', import.meta.url)), new URL('./missing.txt', import.meta.url).pathname.endsWith('/missing.txt'));
+=== data/text.txt
+some text
+=== data/info.json
+{ "a": 1 }
+=== data/un known.unknown
+?
+=== expected
+some text
+some text
+{ "a": 1 } 1
+?
+#part true
+https://example.com/a.png https://example.com/a.png
+true true
+##### worker skip=cjs!
+=== main.js
+import { Worker } from 'node:worker_threads';
+import { shared, count } from './shared.js';
+shared();
+const worker = new Worker(new URL('./worker.js', import.meta.url), { workerData: { a: 1 }, type: 'module' });
+worker.on('message', m => console.log('main', m, count));
+worker.on('error', e => console.log(e));
+=== worker.js
+import { parentPort, workerData } from 'node:worker_threads';
+import { shared, count } from './shared.js';
+import { readFileSync } from 'node:fs';
+shared();
+shared();
+const { lazy } = await import('./lazy.js');
+const file = readFileSync(new URL('./text.txt', import.meta.url), 'utf8').trim();
+parentPort.postMessage({ data: workerData, count, lazy: lazy(), file });
+=== shared.js
+export let count = 0;
+export function shared() { count++; }
+=== lazy.js
+import { count } from './shared.js';
+export const lazy = () => `lazy ${count}`;
+=== text.txt
+text
+=== expected
+main { data: { a: 1 }, count: 2, lazy: 'lazy 2', file: 'text' } 1
+##### worker-lazy-in-both skip=cjs!
+=== main.js
+import { Worker } from 'node:worker_threads';
+const worker = new Worker(new URL('./worker.js', import.meta.url));
+worker.on('message', m => { console.log(m); import('./lazy.js').then(m => console.log('main', m.name, m.next())); });
+=== worker.js
+import { parentPort } from 'node:worker_threads';
+import('./lazy.js').then(m => { m.next(); parentPort.postMessage(['worker', m.name, m.next()]); });
+=== lazy.js
+import { name } from './dep.js';
+let count = 0;
+export const next = () => ++count;
+export { name };
+=== dep.js
+export const name = 'dep';
+##### worker-of-itself skip=cjs!
+=== main.js
+import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import './side.js';
+if (isMainThread) {
+  new Worker(new URL('./main.js', import.meta.url)).on('message', m => console.log('main', m));
+} else {
+  parentPort.postMessage('from worker');
+}
+=== side.js
+import { isMainThread } from 'node:worker_threads';
+if (isMainThread) console.log('side');
+##### worker-with-async-lazy skip=system,cjs,umd
+=== main.js
+import { Worker } from 'node:worker_threads';
+new Worker(new URL('./worker.js', import.meta.url)).on('message', m => console.log(m));
+=== worker.js
+import { parentPort } from 'node:worker_threads';
+const [a, b] = await Promise.all([import('./slow.js'), import('./slow.js')]);
+parentPort.postMessage([a.value, a === b]);
+=== slow.js
+await new Promise(resolve => setTimeout(resolve, 5));
+export const value = 'slow';
+##### worker-types only=esm,cjs-min
+=== main.ts
+import { Worker } from 'node:worker_threads';
+new Worker(new URL('./worker.js', import.meta.url)).on('message', (m: string) => console.log(m));
+=== worker.ts
+import { parentPort } from 'node:worker_threads';
+import data from './common.cjs';
+parentPort!.postMessage(data.a as string);
+=== common.cjs
+exports.a = 'from a CommonJS module';
+=== expected
+from a CommonJS module

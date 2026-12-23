@@ -1,6 +1,7 @@
 namespace NetPack.Syntax.Minifier;
 
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using NetPack.Syntax.Ast;
 
 /// <summary>
@@ -18,7 +19,8 @@ using NetPack.Syntax.Ast;
 ///
 /// In a NetPack bundle each module's body is wrapped in an arrow function, so a
 /// module's top-level declarations are function-scoped and therefore do get
-/// mangled; only the small runtime shell (<c>addModule</c>, <c>require</c>, the
+/// mangled (and as modules cannot see each other's variables, this can be found out for
+/// many of them at once); only the small runtime shell (<c>addModule</c>, <c>require</c>, the
 /// module cache, and the ESM import/export surface) stays at module scope and is
 /// preserved.
 /// </summary>
@@ -29,7 +31,6 @@ public sealed class Mangler
         public required string Original;
         public string? NewName;
         public bool CanRename = true;
-        public readonly List<Identifier> Nodes = new();
     }
 
     private sealed class Scope
@@ -43,31 +44,87 @@ public sealed class Mangler
     }
 
     private readonly record struct Reference(Identifier Node, Scope Scope);
+    private readonly record struct Occurrence(Identifier Node, Binding Binding);
     private readonly record struct Shorthand(Property Property, Identifier Value, string Original);
 
     private readonly List<Reference> _references = new();
-    private readonly List<Binding> _bindings = new();
     private readonly List<Shorthand> _shorthands = new();
     private readonly HashSet<string> _allNames = new(System.StringComparer.Ordinal);
 
-    private Scope _scope = null!;
-    private Scope _fnScope = null!;
+    // In the order of the program. What was found by a part is in between.
+    private readonly List<List<Binding>> _bindings = [[]];
+
+    // Everything that has to be renamed along with its binding. These are kept in one list
+    // as most bindings only have a few, which would make for a lot of tiny lists.
+    private readonly List<List<Occurrence>> _occurrences = [[]];
+
+    private Scope _scope;
+    private Scope _fnScope;
+
+    public Mangler()
+        => _scope = _fnScope = new Scope { IsFunction = true, IsModule = true };
+
+    // Takes care of a part of what is found in the given scopes, which it does not modify.
+    private Mangler(Scope scope, Scope fnScope)
+    {
+        _scope = scope;
+        _fnScope = fnScope;
+    }
 
     public void Process(SourceFile file)
     {
-        _scope = _fnScope = new Scope { IsFunction = true, IsModule = true };
-        foreach (var statement in file.Body)
+        foreach (var statement in file.Body.Each())
         {
             AnalyzeStatement(statement);
         }
-        Resolve();
+        Resolve(null);
         AssignNames();
         Apply();
     }
 
+    /// <summary>
+    /// Analyzes the modules of a bundle. Everything they declare is only visible within the
+    /// factory, so what remains to be resolved afterwards are references to the outside.
+    /// </summary>
+    private void AnalyzeModules(ObjectExpression registry)
+    {
+        var (scope, fnScope) = (_scope, _fnScope);
+        var ranges = WorkRanges.Split(registry.Properties, ModuleRegistry.GetWeight);
+        var parts = WorkRanges.Run(ranges, range =>
+        {
+            var part = new Mangler(scope, fnScope);
+
+            for (var i = range.Start.Value; i < range.End.Value; i++)
+            {
+                part.AnalyzeObjectMember(registry.Properties[i]);
+            }
+
+            part.Resolve(scope);
+            return part;
+        });
+
+        foreach (var part in parts)
+        {
+            _bindings.AddRange(part._bindings);
+            _occurrences.AddRange(part._occurrences);
+            _references.AddRange(part._references);
+            _shorthands.AddRange(part._shorthands);
+            _allNames.UnionWith(part._allNames);
+        }
+
+        _bindings.Add([]);
+    }
+
     // -- name bookkeeping --------------------------------------------------
 
-    private void AddName(string name) => _allNames.Add(name);
+    // Only a few of the names could ever be generated, the others do not need to be known.
+    private void AddName(string name)
+    {
+        if (NameGenerator.CanCreate(name))
+        {
+            _allNames.Add(name);
+        }
+    }
 
     private Binding? Declare(Scope target, string name, Identifier node, bool canRename = true)
     {
@@ -88,14 +145,14 @@ public sealed class Mangler
         {
             binding = new Binding { Original = name, CanRename = canRename };
             decls[name] = binding;
-            _bindings.Add(binding);
+            _bindings[^1].Add(binding);
         }
         else if (!canRename)
         {
             binding.CanRename = false;
         }
 
-        binding.Nodes.Add(node);
+        _occurrences[0].Add(new Occurrence(node, binding));
         return binding;
     }
 
@@ -122,7 +179,7 @@ public sealed class Mangler
             AddName(selfName.Name);
         }
 
-        foreach (var parameter in parameters)
+        foreach (var parameter in parameters.Each())
         {
             DeclarePattern(parameter.Pattern, isVar: true);
             if (parameter.Initializer is not null)
@@ -133,7 +190,7 @@ public sealed class Mangler
 
         if (body is BlockStatement block)
         {
-            foreach (var statement in block.Body)
+            foreach (var statement in block.Body.Each())
             {
                 AnalyzeStatement(statement);
             }
@@ -147,11 +204,11 @@ public sealed class Mangler
         _fnScope = prevFn;
     }
 
-    private void EnterBlock(IEnumerable<Statement> body)
+    private void EnterBlock(IList<Statement> body)
     {
         var prev = _scope;
         _scope = new Scope { Parent = prev, IsFunction = false };
-        foreach (var statement in body)
+        foreach (var statement in body.Each())
         {
             AnalyzeStatement(statement);
         }
@@ -168,7 +225,7 @@ public sealed class Mangler
                 Declare(isVar ? _fnScope : _scope, id.Name, id);
                 break;
             case ObjectExpression obj:
-                foreach (var member in obj.Properties)
+                foreach (var member in obj.Properties.Each())
                 {
                     if (member is SpreadElement spread)
                     {
@@ -207,7 +264,7 @@ public sealed class Mangler
                 }
                 break;
             case ArrayExpression arr:
-                foreach (var element in arr.Elements)
+                foreach (var element in arr.Elements.Each())
                 {
                     if (element is null)
                     {
@@ -323,7 +380,7 @@ public sealed class Mangler
                     var prev = _scope;
                     _scope = new Scope { Parent = prev, IsFunction = false };
                     if (trys.Handler.Param is not null) DeclarePattern(trys.Handler.Param, isVar: false);
-                    foreach (var s in trys.Handler.Body.Body) AnalyzeStatement(s);
+                    foreach (var s in trys.Handler.Body.Body.Each()) AnalyzeStatement(s);
                     _scope = prev;
                 }
                 if (trys.Finalizer is not null) AnalyzeStatement(trys.Finalizer);
@@ -332,10 +389,10 @@ public sealed class Mangler
                 AnalyzeExpression(sw.Discriminant);
                 var prevScope = _scope;
                 _scope = new Scope { Parent = prevScope, IsFunction = false };
-                foreach (var c in sw.Cases)
+                foreach (var c in sw.Cases.Each())
                 {
                     if (c.Test is not null) AnalyzeExpression(c.Test);
-                    foreach (var s in c.Body) AnalyzeStatement(s);
+                    foreach (var s in c.Body.Each()) AnalyzeStatement(s);
                 }
                 _scope = prevScope;
                 break;
@@ -343,11 +400,11 @@ public sealed class Mangler
                 AnalyzeStatement(lab.Body);
                 break;
             case ImportDeclaration import:
-                foreach (var spec in import.Specifiers) AddName(spec.Local.Name);
+                foreach (var spec in import.Specifiers.Each()) AddName(spec.Local.Name);
                 break;
             case ExportNamedDeclaration en:
                 if (en.Declaration is not null) AnalyzeStatement(en.Declaration);
-                foreach (var spec in en.Specifiers)
+                foreach (var spec in en.Specifiers.Each())
                 {
                     if (spec.Local is Identifier li) AddName(li.Name);
                 }
@@ -366,7 +423,7 @@ public sealed class Mangler
     private void AnalyzeVariableStatement(VariableStatement variable)
     {
         var isVar = variable.DeclarationKind == VariableKind.Var;
-        foreach (var declarator in variable.Declarations)
+        foreach (var declarator in variable.Declarations.Each())
         {
             DeclarePattern(declarator.Id, isVar);
             if (declarator.Init is not null)
@@ -401,7 +458,7 @@ public sealed class Mangler
 
     private void AnalyzeClass(Identifier? id, Expression? superClass, ClassBody body, IList<Decorator> decorators, bool declareName)
     {
-        foreach (var decorator in decorators) AnalyzeExpression(decorator.Expression);
+        foreach (var decorator in decorators.Each()) AnalyzeExpression(decorator.Expression);
 
         if (id is not null)
         {
@@ -410,18 +467,18 @@ public sealed class Mangler
         }
         if (superClass is not null) AnalyzeExpression(superClass);
 
-        foreach (var member in body.Members)
+        foreach (var member in body.Members.Each())
         {
             switch (member)
             {
                 case MethodDefinition m:
-                    foreach (var d in m.Decorators) AnalyzeExpression(d.Expression);
+                    foreach (var d in m.Decorators.Each()) AnalyzeExpression(d.Expression);
                     if (m.Computed && m.Key is Expression mk) AnalyzeExpression(mk);
                     else AddKeyName(m.Key);
                     EnterFunction(m.Value.Parameters, m.Value.Body, null);
                     break;
                 case PropertyDefinition f:
-                    foreach (var d in f.Decorators) AnalyzeExpression(d.Expression);
+                    foreach (var d in f.Decorators.Each()) AnalyzeExpression(d.Expression);
                     if (f.Computed && f.Key is Expression fk) AnalyzeExpression(fk);
                     else AddKeyName(f.Key);
                     if (f.Value is not null) AnalyzeExpression(f.Value);
@@ -440,7 +497,7 @@ public sealed class Mangler
         var fn = new Scope { Parent = prevScope, IsFunction = true };
         _scope = fn;
         _fnScope = fn;
-        foreach (var s in statements) AnalyzeStatement(s);
+        foreach (var s in statements.Each()) AnalyzeStatement(s);
         _scope = prevScope;
         _fnScope = prevFn;
     }
@@ -474,14 +531,14 @@ public sealed class Mangler
                 Use(id);
                 break;
             case TemplateLiteral tpl:
-                foreach (var e in tpl.Expressions) AnalyzeExpression(e);
+                foreach (var e in tpl.Expressions.Each()) AnalyzeExpression(e);
                 break;
             case TaggedTemplateExpression tag:
                 AnalyzeExpression(tag.Tag);
-                foreach (var e in tag.Quasi.Expressions) AnalyzeExpression(e);
+                foreach (var e in tag.Quasi.Expressions.Each()) AnalyzeExpression(e);
                 break;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements) if (el is not null) AnalyzeExpression(el);
+                foreach (var el in arr.Elements.Each()) if (el is not null) AnalyzeExpression(el);
                 break;
             case ObjectExpression obj:
                 AnalyzeObjectExpression(obj);
@@ -499,14 +556,15 @@ public sealed class Mangler
                 break;
             case CallExpression call:
                 AnalyzeExpression(call.Callee);
-                foreach (var a in call.Arguments) AnalyzeExpression(a);
+                foreach (var a in call.Arguments.Each()) AnalyzeExpression(a);
                 break;
             case NewExpression neww:
                 AnalyzeExpression(neww.Callee);
-                foreach (var a in neww.Arguments) AnalyzeExpression(a);
+                foreach (var a in neww.Arguments.Each()) AnalyzeExpression(a);
                 break;
             case ImportExpression imp:
                 AnalyzeExpression(imp.Source);
+                if (imp.Options is not null) AnalyzeExpression(imp.Options);
                 break;
             case UnaryExpression un:
                 AnalyzeExpression(un.Argument);
@@ -538,7 +596,7 @@ public sealed class Mangler
                 AnalyzeExpression(cond.Alternate);
                 break;
             case SequenceExpression seq:
-                foreach (var e in seq.Expressions) AnalyzeExpression(e);
+                foreach (var e in seq.Expressions.Each()) AnalyzeExpression(e);
                 break;
             case FunctionExpression fn:
                 EnterFunction(fn.Parameters, fn.Body, fn.Id);
@@ -553,7 +611,7 @@ public sealed class Mangler
                 AnalyzeJsxElement(jsx);
                 break;
             case JsxFragment frag:
-                foreach (var c in frag.Children) AnalyzeJsxChild(c);
+                foreach (var c in frag.Children.Each()) AnalyzeJsxChild(c);
                 break;
             default:
                 break;
@@ -562,40 +620,51 @@ public sealed class Mangler
 
     private void AnalyzeObjectExpression(ObjectExpression obj)
     {
-        foreach (var member in obj.Properties)
+        if (ModuleRegistry.Is(obj))
         {
-            if (member is SpreadElement spread)
-            {
-                AnalyzeExpression(spread.Argument);
-                continue;
-            }
-            if (member is not Property property)
-            {
-                continue;
-            }
+            AnalyzeModules(obj);
+            return;
+        }
 
-            if (property.Computed && property.Key is Expression computedKey)
-            {
-                AnalyzeExpression(computedKey);
-            }
-            else
-            {
-                AddKeyName(property.Key);
-            }
+        foreach (var member in obj.Properties.Each())
+        {
+            AnalyzeObjectMember(member);
+        }
+    }
 
-            if (property.Method && property.Value is FunctionExpression method)
-            {
-                EnterFunction(method.Parameters, method.Body, null);
-            }
-            else if (IsSimpleShorthand(property, out var shorthandId))
-            {
-                Use(shorthandId);
-                _shorthands.Add(new Shorthand(property, shorthandId, shorthandId.Name));
-            }
-            else if (property.Value is Expression value)
-            {
-                AnalyzeExpression(value);
-            }
+    private void AnalyzeObjectMember(Node member)
+    {
+        if (member is SpreadElement spread)
+        {
+            AnalyzeExpression(spread.Argument);
+            return;
+        }
+        if (member is not Property property)
+        {
+            return;
+        }
+
+        if (property.Computed && property.Key is Expression computedKey)
+        {
+            AnalyzeExpression(computedKey);
+        }
+        else
+        {
+            AddKeyName(property.Key);
+        }
+
+        if (property.Method && property.Value is FunctionExpression method)
+        {
+            EnterFunction(method.Parameters, method.Body, null);
+        }
+        else if (IsSimpleShorthand(property, out var shorthandId))
+        {
+            Use(shorthandId);
+            _shorthands.Add(new Shorthand(property, shorthandId, shorthandId.Name));
+        }
+        else if (property.Value is Expression value)
+        {
+            AnalyzeExpression(value);
         }
     }
 
@@ -610,66 +679,77 @@ public sealed class Mangler
 
     private void AnalyzeJsxElement(JsxElement jsx)
     {
-        foreach (var attribute in jsx.OpeningElement.Attributes)
+        foreach (var attribute in jsx.OpeningElement.Attributes.Each())
         {
             if (attribute is JsxSpreadAttribute spread) AnalyzeExpression(spread.Argument);
             else if (attribute is JsxAttribute { Value: JsxExpressionContainer { Expression: { } e } }) AnalyzeExpression(e);
         }
-        foreach (var child in jsx.Children) AnalyzeJsxChild(child);
+        foreach (var child in jsx.Children.Each()) AnalyzeJsxChild(child);
     }
 
     private void AnalyzeJsxChild(Node child)
     {
         if (child is JsxExpressionContainer { Expression: { } e }) AnalyzeExpression(e);
         else if (child is JsxElement el) AnalyzeJsxElement(el);
-        else if (child is JsxFragment fr) foreach (var c in fr.Children) AnalyzeJsxChild(c);
+        else if (child is JsxFragment fr) foreach (var c in fr.Children.Each()) AnalyzeJsxChild(c);
     }
 
     // -- resolution + renaming --------------------------------------------
 
-    private void Resolve()
+    /// <summary>
+    /// Finds the binding of each reference. A part stops at <paramref name="outer"/>, the
+    /// scope it shares with others: more might be declared there later on. So it is left
+    /// with the references that nobody but its owner can resolve.
+    /// </summary>
+    private void Resolve(Scope? outer)
     {
-        foreach (var reference in _references)
+        var open = 0;
+
+        // What is left is moved to the front, i.e. the list changes on the way.
+        for (var i = 0; i < _references.Count; i++)
         {
+            var reference = _references[i];
             var scope = reference.Scope;
-            while (scope is not null)
+            while (scope is not null && scope != outer)
             {
                 if (scope.Decls is { } decls && decls.TryGetValue(reference.Node.Name, out var binding))
                 {
-                    binding.Nodes.Add(reference.Node);
+                    _occurrences[0].Add(new Occurrence(reference.Node, binding));
                     break;
                 }
                 scope = scope.Parent;
             }
+
+            // Module-scope bindings are not recorded, so there is nothing to find.
+            if (scope is not null && scope == outer && !outer.IsModule)
+            {
+                _references[open++] = new Reference(reference.Node, outer);
+            }
             // Unresolved => free/global; left untouched.
         }
+
+        _references.RemoveRange(open, _references.Count - open);
     }
 
     private void AssignNames()
     {
         var generator = new NameGenerator(_allNames);
-        foreach (var binding in _bindings)
+        foreach (var bindings in _bindings)
         {
-            if (binding.CanRename)
+            foreach (var binding in bindings)
             {
-                binding.NewName = generator.Next();
+                if (binding.CanRename)
+                {
+                    binding.NewName = generator.Next();
+                }
             }
         }
     }
 
     private void Apply()
     {
-        foreach (var binding in _bindings)
-        {
-            if (binding.NewName is null)
-            {
-                continue;
-            }
-            foreach (var node in binding.Nodes)
-            {
-                node.Name = binding.NewName;
-            }
-        }
+        // Every identifier belongs to a single binding.
+        Parallel.ForEach(_occurrences, Rename);
 
         // Expand `{ x }` to `{ x: <new> }`, so the key keeps the original name while
         // the value has picked up the mangled one. Generated names never equal an
@@ -688,10 +768,23 @@ public sealed class Mangler
         }
     }
 
+    private static void Rename(List<Occurrence> occurrences)
+    {
+        foreach (var (node, binding) in occurrences)
+        {
+            if (binding.NewName is { } name)
+            {
+                node.Name = name;
+            }
+        }
+    }
+
     // -- helpers -----------------------------------------------------------
 
     private sealed class NameGenerator
     {
+        // 26 * 36^6 exceeds int.MaxValue, so eight characters always suffice.
+        private const int MaxLength = 8;
         private const string First = "abcdefghijklmnopqrstuvwxyz";
         private const string Rest = "abcdefghijklmnopqrstuvwxyz0123456789";
         private static readonly HashSet<string> Reserved = new(System.StringComparer.Ordinal)
@@ -721,10 +814,28 @@ public sealed class Mangler
             }
         }
 
+        /// <summary>Tells whether the name looks like a generated one.</summary>
+        public static bool CanCreate(string name)
+        {
+            if (name.Length is 0 or > MaxLength || !char.IsAsciiLetterLower(name[0]))
+            {
+                return false;
+            }
+
+            foreach (var c in name)
+            {
+                if (!char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private static string Encode(int n)
         {
-            // 26 * 36^6 exceeds int.MaxValue, so eight characters always suffice.
-            System.Span<char> name = stackalloc char[8];
+            System.Span<char> name = stackalloc char[MaxLength];
             var length = 0;
             name[length++] = First[n % 26];
             n /= 26;

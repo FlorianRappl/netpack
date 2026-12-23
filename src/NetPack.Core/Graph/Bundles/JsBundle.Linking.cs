@@ -465,6 +465,14 @@ public sealed partial class JsBundle
         /// new expression for its exports with each call.</summary>
         private readonly record struct Target(TargetKind Kind, GraphNode? Node, System.Func<Ast.Expression> Load);
 
+        private static IReadOnlyList<Ast.ImportAttribute> GetAttributes(Ast.Node reference) => reference switch
+        {
+            Ast.ImportDeclaration import => import.Attributes,
+            Ast.ExportNamedDeclaration export => export.Attributes,
+            Ast.ExportAllDeclaration export => export.Attributes,
+            _ => [],
+        };
+
         private Target Resolve(Ast.Node reference, Ast.StringLiteral specifier)
         {
             if (_current.Replacements.TryGetValue(reference, out var node))
@@ -473,11 +481,14 @@ public sealed partial class JsBundle
             }
 
             // Neither found nor declared as an external: up to the environment.
-            if (!_provided.TryGetValue(specifier.Value, out var name))
+            var attributes = GetAttributes(reference);
+            var key = string.Join('\0', attributes.Select(m => $"{m.Name}={m.Value}").Prepend(specifier.Value));
+
+            if (!_provided.TryGetValue(key, out var name))
             {
                 name = $"__u{_provided.Count}";
-                _provided[specifier.Value] = name;
-                _bundleImports.Add(_format.ImportExternal(new Ast.Identifier(name), specifier.Value));
+                _provided[key] = name;
+                _bundleImports.Add(_format.ImportExternal(new Ast.Identifier(name), specifier.Value, attributes));
             }
 
             return new Target(_format.HasRawExternals ? TargetKind.CommonJs : TargetKind.EsModule, null, () => new Ast.Identifier(name));
@@ -535,14 +546,14 @@ public sealed partial class JsBundle
             _ => exports,
         };
 
-        private Ast.Expression LowerDynamicImport(GraphNode node)
+        private Ast.Expression LowerDynamicImport(GraphNode node, Ast.Expression? options)
         {
             if (_bundle._context.JsFragments.TryGetValue(node, out var fragment) && fragment is JsExternalFragment)
             {
-                return _format.DynamicImport(MakeString(node.FileName));
+                return _format.DynamicImport(MakeString(node.FileName), options is null ? null : (Ast.Expression)Visit(options)!);
             }
 
-            if (_bundle._context.Bundles.TryGetValue(node, out var chunk) && chunk is JsBundle)
+            if (_bundle._context.Bundles.TryGetValue(node, out var chunk) && chunk is JsBundle && !_bundle.IsStandalone)
             {
                 // The chunk of a CommonJS module has nothing but a default export.
                 var isWrapped = _links.Get(node) is { HasKnownExports: false };
@@ -554,7 +565,27 @@ public sealed partial class JsBundle
             var target = Resolve(node);
             var promise = new Ast.CallExpression(new Ast.MemberExpression(new Ast.Identifier("Promise"), new Ast.Identifier("resolve"), false, false), [], false);
             var then = new Ast.MemberExpression(promise, new Ast.Identifier("then"), false, false);
-            return new Ast.CallExpression(then, [new Ast.ArrowFunctionExpression([], Namespace(target, target.Load()), false)], false);
+            var load = _links.Get(node) is { IsAsync: true }
+                ? RuntimeCall("a", IdLiteral(GetId(node))) // gives a promise
+                : Namespace(target, target.Load());
+            return new Ast.CallExpression(then, [new Ast.ArrowFunctionExpression([], load, false)], false);
+        }
+
+        /// <summary>Lowers <c>new URL("./file", import.meta.url)</c>, where the file has got
+        /// another name (or even became a part of this bundle).</summary>
+        private Ast.Expression LowerUrl(GraphNode node, Ast.Expression name)
+        {
+            var url = _bundle.TryGetInlineDataUri(node, _options) is { } inline
+                ? JsModuleFormat.ToUrl(MakeString(inline))
+                : _format.UrlReference(_bundle.GetReference(node));
+
+            // `./sprite.svg#icon`
+            if (name is Ast.StringLiteral text && CssWriter.SplitUrl(text.Value).Suffix is { Length: > 0 } suffix && url is Ast.NewExpression { Arguments: [Ast.StringLiteral file, ..] } created)
+            {
+                created.Arguments[0] = MakeString($"{file.Value}{suffix}");
+            }
+
+            return url;
         }
 
         // -- building blocks ---------------------------------------------------------

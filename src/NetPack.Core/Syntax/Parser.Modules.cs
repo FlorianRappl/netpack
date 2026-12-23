@@ -6,7 +6,7 @@ using NetPack.Syntax.Ast;
 public sealed partial class Parser
 {
     private StringLiteral MakeStringLiteral(in Token token)
-        => new(token.Value ?? string.Empty, _tokenizer.GetText(token)) { Start = token.Start, End = token.End };
+        => new(token.Value ?? string.Empty, _source, token.Start, token.End) { Start = token.Start, End = token.End };
 
     private StringLiteral ExpectStringLiteral()
     {
@@ -50,9 +50,9 @@ public sealed partial class Parser
         if (Check(TokenKind.StringLiteral))
         {
             var src0 = ExpectStringLiteral();
-            SkipImportAttributes();
+            var attributes0 = ParseImportAttributes();
             ConsumeSemicolon();
-            return new ImportDeclaration(new List<ImportSpecifierBase>(), src0, typeOnly) { Start = start, End = src0.End };
+            return new ImportDeclaration(new List<ImportSpecifierBase>(), src0, typeOnly) { Start = start, End = src0.End, Attributes = attributes0 };
         }
 
         var specifiers = new List<ImportSpecifierBase>();
@@ -87,9 +87,9 @@ public sealed partial class Parser
         {
             src = ExpectStringLiteral();
         }
-        SkipImportAttributes();
+        var attributes = ParseImportAttributes();
         ConsumeSemicolon();
-        return new ImportDeclaration(specifiers, src, typeOnly) { Start = start, End = src.End };
+        return new ImportDeclaration(specifiers, src, typeOnly) { Start = start, End = src.End, Attributes = attributes };
     }
 
     private void ParseNamedImports(List<ImportSpecifierBase> specifiers)
@@ -229,9 +229,9 @@ public sealed partial class Parser
             }
             Expect(TokenKind.FromKeyword, "'from'");
             var source = ExpectStringLiteral();
-            SkipImportAttributes();
+            var attributes = ParseImportAttributes();
             ConsumeSemicolon();
-            return new ExportAllDeclaration(source, exported) { Start = start, End = source.End };
+            return new ExportAllDeclaration(source, exported) { Start = start, End = source.End, Attributes = attributes };
         }
 
         // export type ... (TS) — could be `export type {…}` or `export type X = …`.
@@ -247,7 +247,7 @@ public sealed partial class Parser
                 if (Match(TokenKind.AsKeyword)) exported = ParseIdentifierName();
                 Expect(TokenKind.FromKeyword, "'from'");
                 var source = ExpectStringLiteral();
-                SkipImportAttributes();
+                ParseImportAttributes();
                 ConsumeSemicolon();
                 return MakeTypeOnly(start, source.End, exported?.Name);
             }
@@ -258,13 +258,14 @@ public sealed partial class Parser
         {
             var specifiers = ParseNamedExports();
             StringLiteral? source = null;
+            List<ImportAttribute> attributes = [];
             if (Match(TokenKind.FromKeyword))
             {
                 source = ExpectStringLiteral();
-                SkipImportAttributes();
+                attributes = ParseImportAttributes();
             }
             ConsumeSemicolon();
-            return new ExportNamedDeclaration(null, specifiers, source, exportTypeOnly) { Start = start, End = source?.End ?? _current.Start };
+            return new ExportNamedDeclaration(null, specifiers, source, exportTypeOnly) { Start = start, End = source?.End ?? _current.Start, Attributes = attributes };
         }
 
         // export <declaration>
@@ -352,17 +353,28 @@ public sealed partial class Parser
         return specifiers;
     }
 
-    /// <summary>Skips an import/export assertion or attributes clause
-    /// (<c>assert { type: 'json' }</c> / <c>with { type: 'json' }</c>).</summary>
-    private void SkipImportAttributes()
+    /// <summary>Parses the attributes of an import/export
+    /// (<c>with { type: 'json' }</c>, formerly <c>assert { type: 'json' }</c>).</summary>
+    private List<ImportAttribute> ParseImportAttributes()
     {
-        if ((Check(TokenKind.AssertKeyword) || Check(TokenKind.WithKeyword)) && !_current.PrecededByNewLine)
+        var attributes = new List<ImportAttribute>();
+        if (!(Check(TokenKind.AssertKeyword) || Check(TokenKind.WithKeyword)) || _current.PrecededByNewLine && Check(TokenKind.AssertKeyword))
         {
-            Advance();
-            if (Check(TokenKind.OpenBrace))
+            return attributes;
+        }
+        Advance();
+        Expect(TokenKind.OpenBrace, "'{'");
+        while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
+        {
+            var name = ParseModuleExportName() switch { StringLiteral text => text.Value, Identifier id => id.Name, _ => string.Empty };
+            Expect(TokenKind.Colon, "':'");
+            attributes.Add(new ImportAttribute(name, ExpectStringLiteral().Value));
+            if (!Match(TokenKind.Comma))
             {
-                SkipBalanced();
+                break;
             }
         }
+        Expect(TokenKind.CloseBrace, "'}'");
+        return attributes;
     }
 }

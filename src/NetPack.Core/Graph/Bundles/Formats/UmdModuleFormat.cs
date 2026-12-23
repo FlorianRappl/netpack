@@ -32,7 +32,7 @@ sealed class UmdModuleFormat : JsModuleFormat
         return new Ast.EmptyStatement();
     }
 
-    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier, IReadOnlyList<Ast.ImportAttribute> attributes)
     {
         _deps.Add((specifier, specifier, specifier, local.Name));
         return new Ast.EmptyStatement();

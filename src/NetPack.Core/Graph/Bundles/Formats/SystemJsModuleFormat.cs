@@ -29,7 +29,7 @@ sealed class SystemJsModuleFormat : JsModuleFormat
         });
     }
 
-    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier, IReadOnlyList<Ast.ImportAttribute> attributes)
         => new Ast.VariableStatement(Ast.VariableKind.Const, [new Ast.VariableDeclarator(local, new Ast.Identifier(NextDep(specifier)))]);
 
     public override IReadOnlyList<Ast.Statement> ExportRegistry(Ast.Identifier registry)
@@ -60,7 +60,7 @@ sealed class SystemJsModuleFormat : JsModuleFormat
         return property is null ? meta : new Ast.MemberExpression(meta, new Ast.Identifier(property), false, false);
     }
 
-    public override Ast.Expression DynamicImport(Ast.Expression target)
+    public override Ast.Expression DynamicImport(Ast.Expression target, Ast.Expression? options = null)
     {
         var contextImport = new Ast.MemberExpression(new Ast.Identifier("_context"), new Ast.Identifier("import"), false, false);
         return new Ast.CallExpression(contextImport, new List<Ast.Expression> { target }, false);

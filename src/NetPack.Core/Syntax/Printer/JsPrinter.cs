@@ -1,6 +1,9 @@
 namespace NetPack.Syntax.Printer;
 
+using System;
+using System.Buffers;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using NetPack.Syntax;
 using NetPack.Syntax.Ast;
@@ -28,8 +31,11 @@ public sealed class JsPrinter
     private readonly bool _min;
     private int _indent;
 
-    // Source-map state (only tracked when a builder is attached).
+    // Source-map state (only tracked when a builder is attached). A part of the output
+    // does not know its position yet, so it just takes notes.
     private readonly SourceMapBuilder? _map;
+    private readonly List<Mapping>? _mappings;
+    private readonly bool _tracks;
     private readonly Stack<SourceFile> _sources = new();
     private int _genLine;
     private int _genColumn;
@@ -45,23 +51,36 @@ public sealed class JsPrinter
     {
         _min = options.Minify;
         _map = map;
+        _tracks = map is not null;
+    }
+
+    private readonly record struct Mapping(int Line, int Column, SourceFile Source, int SourceLine, int SourceColumn);
+
+    // Prints a part of what the given printer is about to print.
+    private JsPrinter(JsPrinter parent)
+    {
+        _min = parent._min;
+        _indent = parent._indent;
+        _tracks = parent._tracks;
+        _mappings = _tracks ? [] : null;
     }
 
     public static string Print(Node node, PrinterOptions options = default)
+        => PrintText(node, options).ToString();
+
+    /// <summary>The same without making a string of it, for those who do not need one. A
+    /// bundle can have many megabytes.</summary>
+    internal static StringBuilder PrintText(Node node, PrinterOptions options, SourceMapBuilder? map = null)
     {
-        var printer = new JsPrinter(options);
+        var printer = new JsPrinter(options, map);
         printer.Emit(node);
-        return printer._sb.ToString();
+        return printer._sb;
     }
 
     /// <summary>Prints and simultaneously fills <paramref name="map"/> with a
     /// source map for the generated output.</summary>
     public static string Print(Node node, PrinterOptions options, SourceMapBuilder map)
-    {
-        var printer = new JsPrinter(options, map);
-        printer.Emit(node);
-        return printer._sb.ToString();
-    }
+        => PrintText(node, options, map).ToString();
 
     private void Emit(Node node)
     {
@@ -89,13 +108,13 @@ public sealed class JsPrinter
     private void Write(string text)
     {
         _sb.Append(text);
-        if (_map is not null) Advance(text);
+        if (_tracks) Advance(text);
     }
 
     private void Write(char c)
     {
         _sb.Append(c);
-        if (_map is not null)
+        if (_tracks)
         {
             if (c == '\n') { _genLine++; _genColumn = 0; }
             else _genColumn++;
@@ -167,7 +186,7 @@ public sealed class JsPrinter
     /// stack (a module factory body). Skips synthetic nodes (empty span).</summary>
     private void Mark(Node node)
     {
-        if (_map is null || _sources.Count == 0 || node.End <= node.Start)
+        if (!_tracks || _sources.Count == 0 || node.End <= node.Start)
         {
             return;
         }
@@ -177,7 +196,36 @@ public sealed class JsPrinter
             return;
         }
         var (line, column) = source.GetLineColumn(node.Start);
-        _map.AddMapping(_genLine, _genColumn, source, line, column);
+        AddMapping(new Mapping(_genLine, _genColumn, source, line, column));
+    }
+
+    private void AddMapping(Mapping mapping)
+    {
+        _mappings?.Add(mapping);
+        _map?.AddMapping(mapping.Line, mapping.Column, mapping.Source, mapping.SourceLine, mapping.SourceColumn);
+    }
+
+    /// <summary>Appends what has been printed on its own, as if it was printed here.</summary>
+    private void Append(JsPrinter part)
+    {
+        _sb.Append(part._sb);
+
+        if (!_tracks)
+        {
+            return;
+        }
+
+        foreach (var mapping in part._mappings!)
+        {
+            AddMapping(mapping with
+            {
+                Line = _genLine + mapping.Line,
+                Column = mapping.Line == 0 ? _genColumn + mapping.Column : mapping.Column,
+            });
+        }
+
+        _genColumn = part._genLine == 0 ? _genColumn + part._genColumn : part._genColumn;
+        _genLine += part._genLine;
     }
 
     // -- statements --------------------------------------------------------
@@ -384,7 +432,7 @@ public sealed class JsPrinter
     {
         // A factory body carries its module's source; make it the current source
         // for mappings emitted while the block is printed.
-        var pushed = _map is not null && block.Source is not null;
+        var pushed = _tracks && block.Source is not null;
         if (pushed) _sources.Push(block.Source!);
 
         Write('{');
@@ -395,7 +443,7 @@ public sealed class JsPrinter
             return;
         }
         _indent++;
-        foreach (var statement in block.Body)
+        foreach (var statement in block.Body.Each())
         {
             if (statement is EmptyStatement) continue;
             NewLine();
@@ -605,7 +653,7 @@ public sealed class JsPrinter
         Space();
         Write('{');
         _indent++;
-        foreach (var c in s.Cases)
+        foreach (var c in s.Cases.Each())
         {
             NewLine();
             if (c.Test is not null)
@@ -619,7 +667,7 @@ public sealed class JsPrinter
                 Write("default:");
             }
             _indent++;
-            foreach (var st in c.Body)
+            foreach (var st in c.Body.Each())
             {
                 if (st is EmptyStatement) continue;
                 NewLine();
@@ -641,6 +689,7 @@ public sealed class JsPrinter
         {
             Write(' ');
             PrintString(s.Source.Value);
+            PrintAttributes(s.Attributes);
             Semicolon();
             return;
         }
@@ -648,7 +697,7 @@ public sealed class JsPrinter
         Write(' ');
         var wroteNamedOpen = false;
         var first = true;
-        foreach (var spec in s.Specifiers)
+        foreach (var spec in s.Specifiers.Each())
         {
             switch (spec)
             {
@@ -696,7 +745,32 @@ public sealed class JsPrinter
         }
         Write(" from ");
         PrintString(s.Source.Value);
+        PrintAttributes(s.Attributes);
         Semicolon();
+    }
+
+    private void PrintAttributes(IReadOnlyList<ImportAttribute> attributes)
+    {
+        if (attributes.Count == 0)
+        {
+            return;
+        }
+        Space();
+        Write("with");
+        Space();
+        Write('{');
+        Space();
+        for (var i = 0; i < attributes.Count; i++)
+        {
+            if (i > 0) { Write(','); Space(); }
+            if (CharUtil.IsIdentifierName(attributes[i].Name)) Write(attributes[i].Name);
+            else PrintString(attributes[i].Name);
+            Write(':');
+            Space();
+            PrintString(attributes[i].Value);
+        }
+        Space();
+        Write('}');
     }
 
     private void PrintExportNamed(ExportNamedDeclaration s)
@@ -711,7 +785,7 @@ public sealed class JsPrinter
         Write('{');
         Space();
         var first = true;
-        foreach (var spec in s.Specifiers)
+        foreach (var spec in s.Specifiers.Each())
         {
             if (spec.TypeOnly) continue;
             if (!first) Write(", ");
@@ -729,6 +803,7 @@ public sealed class JsPrinter
         {
             Write(" from ");
             PrintString(s.Source.Value);
+            PrintAttributes(s.Attributes);
         }
         Semicolon();
     }
@@ -762,6 +837,7 @@ public sealed class JsPrinter
         }
         Write("from ");
         PrintString(s.Source.Value);
+        PrintAttributes(s.Attributes);
         Semicolon();
     }
 
@@ -839,12 +915,12 @@ public sealed class JsPrinter
             case MemberExpression e: PrintMember(e); break;
             case CallExpression e: PrintCall(e); break;
             case NewExpression e: PrintNew(e); break;
-            case ImportExpression e: Write("import("); PrintExpression(e.Source, Prec.Assignment); Write(')'); break;
+            case ImportExpression e: Write("import"); PrintArguments(e.Options is null ? [e.Source] : [e.Source, e.Options]); break;
             case AwaitExpression e: Write("await "); PrintExpression(e.Argument, Prec.Unary); break;
             case YieldExpression e: PrintYield(e); break;
             case FunctionExpression e: PrintFunction(e.Id, e.Parameters, e.Body, e.Async, e.Generator, isDeclaration: false); break;
             case ArrowFunctionExpression e: PrintArrow(e); break;
-            case ClassExpression e: PrintClass(System.Array.Empty<Decorator>(), e.Id, e.SuperClass, e.Body); break;
+            case ClassExpression e: PrintClass(e.Decorators, e.Id, e.SuperClass, e.Body); break;
             case JsxElement e: PrintJsxElement(e); break;
             case JsxFragment e: PrintJsxFragment(e); break;
             default: break;
@@ -854,7 +930,7 @@ public sealed class JsPrinter
     private void PrintSequence(SequenceExpression e)
     {
         var first = true;
-        foreach (var expression in e.Expressions)
+        foreach (var expression in e.Expressions.Each())
         {
             if (expression is null) continue; // never emit a stray comma
             if (!first) { Write(','); Space(); }
@@ -1089,7 +1165,7 @@ public sealed class JsPrinter
     {
         Write('(');
         var first = true;
-        foreach (var arg in args)
+        foreach (var arg in args.Each())
         {
             if (arg is null) continue; // never emit a stray comma
             if (!first) { Write(','); Space(); }
@@ -1132,8 +1208,15 @@ public sealed class JsPrinter
         }
         Write('{');
         Space();
+        if (ModuleRegistry.Is(e))
+        {
+            PrintModules(e.Properties);
+            Space();
+            Write('}');
+            return;
+        }
         var first = true;
-        foreach (var member in e.Properties)
+        foreach (var member in e.Properties.Each())
         {
             // Only Property / SpreadElement render; skipping anything else keeps
             // us from emitting a separator with no member after it.
@@ -1144,6 +1227,33 @@ public sealed class JsPrinter
         }
         Space();
         Write('}');
+    }
+
+    /// <summary>Prints the modules of a bundle, several of them at the same time.</summary>
+    private void PrintModules(IList<Node> modules)
+    {
+        var parts = WorkRanges.Run(WorkRanges.Split(modules, ModuleRegistry.GetWeight), range =>
+        {
+            var part = new JsPrinter(this);
+
+            for (var i = range.Start.Value; i < range.End.Value; i++)
+            {
+                if (i > 0)
+                {
+                    part.Write(',');
+                    part.Space();
+                }
+
+                part.PrintObjectMember(modules[i]);
+            }
+
+            return part;
+        });
+
+        foreach (var part in parts)
+        {
+            Append(part);
+        }
     }
 
     private void PrintObjectMember(Node member)
@@ -1245,7 +1355,7 @@ public sealed class JsPrinter
     {
         Write('(');
         var first = true;
-        foreach (var p in parameters)
+        foreach (var p in parameters.Each())
         {
             if (p is null) continue; // never emit a stray comma
             if (!first) { Write(','); Space(); }
@@ -1320,7 +1430,7 @@ public sealed class JsPrinter
 
     private void PrintClass(IList<Decorator> decorators, Identifier? id, Expression? superClass, ClassBody body)
     {
-        foreach (var d in decorators)
+        foreach (var d in decorators.Each())
         {
             PrintDecorator(d);
             if (_min) Write(' '); else NewLine();
@@ -1345,7 +1455,7 @@ public sealed class JsPrinter
             return;
         }
         _indent++;
-        foreach (var member in body.Members)
+        foreach (var member in body.Members.Each())
         {
             NewLine();
             PrintClassMember(member);
@@ -1364,7 +1474,7 @@ public sealed class JsPrinter
                 Space();
                 Write('{');
                 _indent++;
-                foreach (var st in sb.Body)
+                foreach (var st in sb.Body.Each())
                 {
                     if (st is EmptyStatement) continue;
                     NewLine();
@@ -1375,7 +1485,7 @@ public sealed class JsPrinter
                 Write('}');
                 break;
             case MethodDefinition m:
-                foreach (var d in m.Decorators) { PrintDecorator(d); Write(' '); }
+                foreach (var d in m.Decorators.Each()) { PrintDecorator(d); Write(' '); }
                 if (m.Static) Write("static ");
                 if (m.Value.Async) Write("async ");
                 if (m.Value.Generator) Write('*');
@@ -1385,8 +1495,9 @@ public sealed class JsPrinter
                 PrintFunctionTail(m.Value.Parameters, m.Value.Body);
                 break;
             case PropertyDefinition f:
-                foreach (var d in f.Decorators) { PrintDecorator(d); Write(' '); }
+                foreach (var d in f.Decorators.Each()) { PrintDecorator(d); Write(' '); }
                 if (f.Static) Write("static ");
+                if (f.Accessor) Write("accessor ");
                 PrintPropertyKey(f.Key, f.Computed);
                 if (f.Value is not null)
                 {
@@ -1472,8 +1583,21 @@ public sealed class JsPrinter
         }
     }
 
+    // Everything else than these goes into the output as it is: control characters, quotes
+    // and backslashes, as well as surrogates (which have to come in pairs).
+    private static readonly SearchValues<char> _special = SearchValues.Create(
+        [.. Enumerable.Range(0, 0x20).Select(m => (char)m), '"', '\\', .. Enumerable.Range(0xD800, 0x800).Select(m => (char)m)]);
+
     private void PrintString(string value)
     {
+        if (!value.AsSpan().ContainsAny(_special))
+        {
+            Write('"');
+            Write(value);
+            Write('"');
+            return;
+        }
+
         var sb = new StringBuilder(value.Length + 2);
         sb.Append('"');
         for (var i = 0; i < value.Length; i++)
@@ -1500,7 +1624,7 @@ public sealed class JsPrinter
     {
         Write('<');
         PrintJsxName(e.OpeningElement.Name);
-        foreach (var attr in e.OpeningElement.Attributes)
+        foreach (var attr in e.OpeningElement.Attributes.Each())
         {
             Write(' ');
             PrintJsxAttribute(attr);
@@ -1511,7 +1635,7 @@ public sealed class JsPrinter
             return;
         }
         Write('>');
-        foreach (var child in e.Children)
+        foreach (var child in e.Children.Each())
         {
             PrintJsxChild(child);
         }
@@ -1523,7 +1647,7 @@ public sealed class JsPrinter
     private void PrintJsxFragment(JsxFragment e)
     {
         Write("<>");
-        foreach (var child in e.Children) PrintJsxChild(child);
+        foreach (var child in e.Children.Each()) PrintJsxChild(child);
         Write("</>");
     }
 

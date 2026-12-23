@@ -430,6 +430,13 @@ public sealed partial class Parser
                 return ParseFunctionExpression(async: false);
             case TokenKind.ClassKeyword:
                 return ParseClassExpression();
+            case TokenKind.At:
+            {
+                var decorators = ParseDecorators();
+                var decorated = (ClassExpression)ParseClassExpression();
+                decorated.Decorators = decorators;
+                return decorated;
+            }
             case TokenKind.NewKeyword:
                 return ParseNew();
             case TokenKind.ImportKeyword:
@@ -468,15 +475,15 @@ public sealed partial class Parser
         }
         Expect(TokenKind.OpenParen, "'('");
         var source = ParseAssignment();
-        // Optional second argument (import attributes) — parsed and dropped.
+        Expression? options = null;
         if (Match(TokenKind.Comma) && !Check(TokenKind.CloseParen))
         {
-            ParseAssignment();
+            options = ParseAssignment();
             Match(TokenKind.Comma);
         }
         var end = _current.End;
         Expect(TokenKind.CloseParen, "')'");
-        return new ImportExpression(source) { Start = token.Start, End = end };
+        return new ImportExpression(source, options) { Start = token.Start, End = end };
     }
 
     private Expression ParseNew()
@@ -809,12 +816,8 @@ public sealed partial class Parser
         var list = new List<Parameter>();
         while (!Check(TokenKind.CloseParen) && !Check(TokenKind.EndOfFile))
         {
-            // Parameter decorators (TS) — parsed and dropped.
-            while (Check(TokenKind.At))
-            {
-                Advance();
-                ParseLeftHandSide();
-            }
+            // Only TypeScript has decorators for parameters.
+            var decorators = ParseDecorators();
             // The type of `this` is declared like a parameter, but is not one.
             if (_options.TypeScript && Match(TokenKind.ThisKeyword))
             {
@@ -835,13 +838,13 @@ public sealed partial class Parser
             var rest = Match(TokenKind.DotDotDot);
             var pattern = ParseBindingTarget();
             Match(TokenKind.Question); // optional parameter (TS)
-            SkipTypeAnnotation();
+            var type = SkipTypeAnnotation();
             Expression? initializer = null;
             if (Match(TokenKind.Equals))
             {
                 initializer = ParseAssignment();
             }
-            list.Add(new Parameter(pattern, initializer, rest) { Start = start, End = initializer?.End ?? pattern.End });
+            list.Add(new Parameter(pattern, initializer, rest) { Start = start, End = initializer?.End ?? pattern.End, Decorators = [.. decorators], Type = type });
 
             if (isProperty && pattern is Identifier property)
             {

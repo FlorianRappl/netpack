@@ -10,6 +10,8 @@ public abstract class Bundle(BundlerContext context, Node root, BundleFlags flag
 
     public bool IsShared => flags.HasFlag(BundleFlags.Shared);
 
+    public bool IsStandalone => flags.HasFlag(BundleFlags.Standalone);
+
     public string Name => root.FileName;
 
     public string Type => root.Type;

@@ -21,18 +21,19 @@ using static NetPack.Helpers;
 class JsVisitor(
     Bundle bundle,
     GraphNode current,
-    Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>> report,
+    Func<Bundle?, GraphNode, string, ReferenceOptions, Task<GraphNode?>> report,
     Func<GraphNode, string, string, IReadOnlyList<(string Key, string Specifier)>>? glob = null,
-    Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>>? reportRequire = null) : AstRewriter
+    Func<Bundle?, GraphNode, string, ReferenceOptions, Task<GraphNode?>>? reportRequire = null) : AstRewriter
 {
-    private readonly Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>> _reportRequire = reportRequire ?? report;
-    private readonly Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>> _report = report;
+    private readonly Func<Bundle?, GraphNode, string, ReferenceOptions, Task<GraphNode?>> _reportRequire = reportRequire ?? report;
+    private readonly Func<Bundle?, GraphNode, string, ReferenceOptions, Task<GraphNode?>> _report = report;
     private readonly Func<GraphNode, string, string, IReadOnlyList<(string Key, string Specifier)>>? _glob = glob;
     private readonly Bundle _bundle = bundle;
     private readonly GraphNode _current = current;
     private readonly List<string> _exportNames = [];
     private readonly List<AstNode> _elements = [];
     private readonly List<Task<GraphNode?>> _tasks = [];
+    private readonly HashSet<AstNode> _scripts = [];
     private readonly HashSet<string> _assigned = new(StringComparer.Ordinal);
     private HashSet<string>? _initializedVars;
     private bool _hasDynamicRequire;
@@ -295,7 +296,7 @@ class JsVisitor(
     protected override AstNode VisitExportAllDeclaration(ExportAllDeclaration node)
     {
         _elements.Add(node);
-        _tasks.Add(_report(_bundle, _current, node.Source.Value, default));
+        _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes }));
         return base.VisitExportAllDeclaration(node);
     }
 
@@ -315,7 +316,7 @@ class JsVisitor(
         // `import img from './logo.png?width=200&height=100'` — parsed centrally
         // in Traverse.InnerProcess (which also strips it before resolving the
         // file), so nothing extra is passed here.
-        _tasks.Add(_report(_bundle, _current, node.Source.Value, default));
+        _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes }));
         return base.VisitImportDeclaration(node);
     }
 
@@ -357,7 +358,7 @@ class JsVisitor(
         if (node.Source is not null)
         {
             _elements.Add(node);
-            _tasks.Add(_report(_bundle, _current, node.Source.Value, default));
+            _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes }));
         }
 
         foreach (var specifier in node.Specifiers)
@@ -417,7 +418,7 @@ class JsVisitor(
         if (StaticString(node.Source) is { } specifier)
         {
             _elements.Add(node);
-            _tasks.Add(_report(null, _current, specifier, default));
+            _tasks.Add(_report(null, _current, specifier, new() { Attributes = GetAttributes(node.Options) }));
             return base.VisitImportExpression(node);
         }
 
@@ -433,6 +434,106 @@ class JsVisitor(
 
         return base.VisitImportExpression(node);
     }
+
+    // `{ with: { type: "json" } }`
+    private static List<ImportAttribute>? GetAttributes(Expression? options)
+    {
+        if (GetProperty(options, "with") is not ObjectExpression attributes)
+        {
+            return null;
+        }
+
+        var result = new List<ImportAttribute>();
+
+        foreach (var property in attributes.Properties)
+        {
+            if (property is Property { Computed: false, Value: StringLiteral value } attribute && GetKey(attribute) is { } name)
+            {
+                result.Add(new ImportAttribute(name, value.Value));
+            }
+        }
+
+        return result;
+    }
+
+    private static AstNode? GetProperty(AstNode? value, string name)
+    {
+        while (value is ParenthesizedExpression group)
+        {
+            value = group.Expression;
+        }
+
+        return (value as ObjectExpression)?.Properties.OfType<Property>().LastOrDefault(m => !m.Computed && GetKey(m) == name)?.Value;
+    }
+
+    private static string? GetKey(Property property) => property.Key switch
+    {
+        Identifier id => id.Name,
+        StringLiteral text => text.Value,
+        _ => null,
+    };
+
+    // -- files that are referred to by their location -----------------------
+
+    protected override AstNode VisitNewExpression(NewExpression node)
+    {
+        if (_scripts.Contains(node))
+        {
+            return node;
+        }
+
+        if (GetUrl(node) is { } url)
+        {
+            _elements.Add(node);
+            _tasks.Add(_report(null, _current, url, new() { Kind = ReferenceKind.Url }));
+            return node;
+        }
+
+        if (GetCalleeName(node.Callee) is "Worker" or "SharedWorker")
+        {
+            VisitScript(node.Arguments, isModule: IsModuleType(node.Arguments.ElementAtOrDefault(1)));
+        }
+
+        return base.VisitNewExpression(node);
+    }
+
+    /// <summary>
+    /// Finds the script in <c>new Worker(new URL("./worker.js", import.meta.url))</c> (or
+    /// something alike), which in contrast to other files has to be a bundle that works on
+    /// its own.
+    /// </summary>
+    private void VisitScript(IList<Expression> arguments, bool isModule)
+    {
+        if (arguments.Count > 0 && GetScript(arguments[0]) is { } script && _scripts.Add(script))
+        {
+            _elements.Add(script);
+            _tasks.Add(_report(null, _current, GetUrl(script)!, new() { Kind = isModule ? ReferenceKind.ModuleScript : ReferenceKind.Script }));
+        }
+    }
+
+    // Also `new URL(…).href` and `new URL(…).toString()`, as some functions only take a text.
+    private static NewExpression? GetScript(AstNode argument) => argument switch
+    {
+        NewExpression url when GetUrl(url) is not null => url,
+        ParenthesizedExpression group => GetScript(group.Expression),
+        MemberExpression { Computed: false, Property: Identifier { Name: "href" } } member => GetScript(member.Object),
+        CallExpression { Arguments.Count: 0, Callee: MemberExpression { Computed: false, Property: Identifier { Name: "toString" } } method } => GetScript(method.Object),
+        _ => null,
+    };
+
+    private static bool IsModuleType(AstNode? options) => GetProperty(options, "type") is StringLiteral { Value: "module" };
+
+    private static string? GetUrl(NewExpression node)
+        => node is { Callee: Identifier { Name: "URL" }, Arguments: [{ } name, MemberExpression { Computed: false, Property: Identifier { Name: "url" }, Object: MetaProperty { Meta: "import", Property: "meta" } }] }
+            ? StaticString(name)
+            : null;
+
+    private static string? GetCalleeName(AstNode callee) => callee switch
+    {
+        Identifier id => id.Name,
+        MemberExpression { Computed: false, Property: Identifier id } => id.Name,
+        _ => null,
+    };
 
     /// <summary>
     /// If <paramref name="source"/> is a context template (a relative static prefix
@@ -525,6 +626,18 @@ class JsVisitor(
 
             RewriteList(node.Arguments);
             return node;
+        }
+
+        switch (GetCalleeName(node.Callee))
+        {
+            // `navigator.serviceWorker.register(…)`
+            case "register" when node.Callee is MemberExpression { Object: var container } && GetCalleeName(container) == "serviceWorker":
+                VisitScript(node.Arguments, isModule: IsModuleType(node.Arguments.ElementAtOrDefault(1)));
+                break;
+            // A worklet always consists of modules: `context.audioWorklet.addModule(…)`
+            case "addModule":
+                VisitScript(node.Arguments, isModule: true);
+                break;
         }
 
         return base.VisitCallExpression(node);

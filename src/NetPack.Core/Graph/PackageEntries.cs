@@ -78,7 +78,7 @@ internal sealed class PackageEntries
 
         bool IsEntry(Node node) => context.Bundles.TryGetValue(node, out var bundle) && bundle.IsPrimary;
 
-        ConcurrentBag<Node> Redirect(Node user, ConcurrentBag<Node> nodes)
+        NodeCollection Redirect(Node user, NodeCollection nodes)
             => [.. nodes.Select(m => GetTarget(user, m)).Distinct()];
 
         Node GetTarget(Node user, Node node)

@@ -33,7 +33,7 @@ public sealed partial class JsBundle
             var context = _bundle._context;
             var referenced = _bundle.GetSharedBundles();
             var text = new StringBuilder();
-            text.Append(_bundle.GetFileName()).Append('|').Append(_bundle.IsPrimary).Append('|').Append(_bundle.IsShared)
+            text.Append(_bundle.GetFileName()).Append('|').Append(_format.GetType().Name).Append('|').Append(_bundle.IsPrimary).Append('|').Append(_bundle.IsShared)
                 .Append('|').Append(_options.WithSourceMaps).Append('|').Append(_options.Banner)
                 .Append('|').Append(_options.Licenses).Append('|').Append(ResolveNativeRequire(referenced))
                 .Append('|').Append(GetHelpers(referenced));
@@ -73,8 +73,13 @@ public sealed partial class JsBundle
         private bool CanReuse()
             => !_options.IsOptimizing
                 && _format.IsStrict
-                && _current is not JsExternalFragment
-                && !_current.Ast.Body.Any(m => m is Ast.ImportDeclaration or Ast.ExportNamedDeclaration { Source: not null } or Ast.ExportAllDeclaration && !_current.Replacements.ContainsKey(m));
+                && !NeedsBundleHead(_current);
+
+        /// <summary>Tells whether the module uses something that is not part of the build, for
+        /// which the bundle needs an import.</summary>
+        private static bool NeedsBundleHead(JsFragment fragment)
+            => fragment is JsExternalFragment
+                || fragment.Ast.Body.Any(m => m is Ast.ImportDeclaration or Ast.ExportNamedDeclaration { Source: not null } or Ast.ExportAllDeclaration && !fragment.Replacements.ContainsKey(m));
 
         private string GetSignature(ModuleLink link)
         {
@@ -84,14 +89,14 @@ public sealed partial class JsBundle
 
             if (fragment is JsExternalFragment)
             {
-                return $"{GetId(node)}:{node.FileName}";
+                return $"{GetId(node)}:{node.Key}";
             }
 
             fragment.ContentHash ??= Hash.OfContent(node.FileName, fragment.Ast.Source);
 
             var text = new StringBuilder();
             text.Append(GetId(node)).Append(':').Append(fragment.ContentHash)
-                .Append('|').Append(_options.Format).Append('|').Append(_options.PublicPath).Append('|').Append(_options.InlineLimit)
+                .Append('|').Append(_format.GetType().Name).Append(_bundle.IsStandalone).Append('|').Append(_options.PublicPath).Append('|').Append(_options.InlineLimit)
                 .Append('|').Append(_reloading).Append(context.ReactRefresh).Append(context.Platform.ShimDirname)
                 .Append('|').Append(fragment.JsxFactory).Append('|').Append(fragment.JsxFragmentFactory).Append('|').Append(context.DefaultJsxImportModule)
                 .Append('|').Append(link.IsCyclic).Append(link.IsAsync).Append(IsMarked(link))
@@ -117,7 +122,7 @@ public sealed partial class JsBundle
             {
                 text.Append('|').Append(GetId(target));
 
-                if (reference is Ast.ImportExpression && context.Bundles.TryGetValue(target, out var chunk))
+                if (reference is Ast.ImportExpression or Ast.NewExpression && context.Bundles.TryGetValue(target, out var chunk))
                 {
                     text.Append(chunk.GetFileName()).Append(',').Append(chunk.BaseName);
                 }

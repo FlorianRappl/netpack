@@ -20,13 +20,43 @@ public sealed class PrivateIdentifier : Expression
 /// <see cref="Raw"/> is the original text including quotes.</summary>
 public sealed class StringLiteral : Expression
 {
+    // Either the raw text itself or, with a length, what contains it.
+    private string _text;
+    private int _start;
+    private int _length = -1;
+
     public StringLiteral(string value, string raw)
     {
         Value = value;
-        Raw = raw;
+        _text = raw;
     }
+
+    /// <summary>Creates a literal whose raw text is a part of the source. As hardly anybody
+    /// asks for that, it only becomes a string of its own if so.</summary>
+    internal StringLiteral(string value, string source, int start, int end)
+    {
+        Value = value;
+        _text = source;
+        _start = start;
+        _length = end - start;
+    }
+
+    internal StringLiteral(StringLiteral origin)
+    {
+        Value = origin.Value;
+        _text = origin._text;
+        _start = origin._start;
+        _length = origin._length;
+    }
+
     public string Value { get; set; }
-    public string Raw { get; set; }
+
+    public string Raw
+    {
+        get => _length < 0 ? _text : _text.Substring(_start, _length);
+        set => (_text, _length) = (value, -1);
+    }
+
     public override NodeKind Kind => NodeKind.StringLiteral;
 }
 
@@ -209,8 +239,14 @@ public sealed class NewExpression : Expression
 /// <summary>A dynamic <c>import(specifier)</c> expression.</summary>
 public sealed class ImportExpression : Expression
 {
-    public ImportExpression(Expression source) => Source = source;
+    public ImportExpression(Expression source, Expression? options = null)
+    {
+        Source = source;
+        Options = options;
+    }
     public Expression Source { get; set; }
+    /// <summary>The second argument, e.g. <c>{ with: { type: "json" } }</c>.</summary>
+    public Expression? Options { get; set; }
     public override NodeKind Kind => NodeKind.ImportExpression;
 }
 
@@ -347,6 +383,9 @@ public sealed class Parameter : Node
     public Node Pattern { get; set; }
     public Expression? Initializer { get; set; }
     public bool Rest { get; set; }
+    /// <summary>The decorators of the parameter, which only exist in TypeScript.</summary>
+    internal IReadOnlyList<Decorator> Decorators { get; init; } = [];
+    internal TypeRange? Type { get; init; }
     public override NodeKind Kind => NodeKind.Parameter;
 }
 
@@ -380,6 +419,7 @@ public sealed class ClassExpression : Expression
     public Identifier? Id { get; set; }
     public Expression? SuperClass { get; set; }
     public ClassBody Body { get; set; }
+    public IList<Decorator> Decorators { get; set; } = [];
     public override NodeKind Kind => NodeKind.ClassExpression;
 }
 

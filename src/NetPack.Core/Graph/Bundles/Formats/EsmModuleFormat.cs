@@ -19,8 +19,8 @@ sealed class EsmModuleFormat : JsModuleFormat
     public override Ast.Statement ImportSharedBundle(Ast.Identifier local, Bundle bundle)
         => new Ast.ImportDeclaration([new Ast.ImportDefaultSpecifier(local)], MakeString(Ref(bundle.GetFileName())), false);
 
-    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
-        => new Ast.ImportDeclaration([new Ast.ImportNamespaceSpecifier(local)], MakeString(specifier), false);
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier, IReadOnlyList<Ast.ImportAttribute> attributes)
+        => new Ast.ImportDeclaration([new Ast.ImportNamespaceSpecifier(local)], MakeString(specifier), false) { Attributes = attributes };
 
     public override IReadOnlyList<Ast.Statement> ExportRegistry(Ast.Identifier registry)
         => [new Ast.ExportDefaultDeclaration(registry)];
