@@ -1987,7 +1987,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         using var source = new StreamReader(stream);
         var css = await source.ReadToEndAsync();
         var (imports, start) = CssReferences.ReadImports(css);
-        var sheet = CssWriter.Parse(css[start..], _browser);
+        var sheet = CssWriter.Parse(css[start..]);
         var visitor = new CssVisitor(bundle, current, ProcessReference, ProcessStyleImport);
         var fragment = await visitor.FindChildren(sheet, imports);
 
@@ -2220,7 +2220,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     private string ScopeVueStyle(string css, string scopeAttribute)
-        => CssModules.ApplyScope(CssWriter.Parse(css, _browser), scopeAttribute);
+        => CssModules.ApplyScope(CssWriter.Parse(css), scopeAttribute);
 
     private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null)
     {
@@ -2397,14 +2397,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (isModule)
             {
-                (map, css) = CssModules.Rewrite(CssWriter.Parse(css, _browser), relative, hashClasses: true);
+                (map, css) = CssModules.Rewrite(CssWriter.Parse(css), relative, hashClasses: true);
 
-                sheets?.SetHashed(node, css, references, m => CssWriter.Parse(m, _browser));
+                sheets?.SetHashed(node, css, references, m => CssWriter.Parse(m));
 
                 if (isShared)
                 {
                     var urls = references.Select((m, i) => (m, i)).ToDictionary(m => CssWriter.GetReferenceName(m.i), m => m.m);
-                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css, _browser), urls)
+                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css), urls)
                     {
                         ContentHash = Hash.OfContent(bundle.Name, css),
                     };
