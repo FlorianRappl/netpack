@@ -39,6 +39,9 @@ public class ServeCommand : ICommand
     [Option("port", Default = 1234, HelpText = "The port where the development server should be running.")]
     public int Port { get; set; } = 1234;
 
+    [Option("proxy", HelpText = "Forward requests to another server, e.g. --proxy /api=http://localhost:5000.")]
+    public IEnumerable<string> Proxy { get; set; } = [];
+
     [Option("minify", Default = false, HelpText = "Indicates if the generated files should be optimized for file size.")]
     public bool Minify { get; set; } = false;
 
@@ -193,12 +196,14 @@ public class ServeCommand : ICommand
             throw new InvalidOperationException("You must specify an entry point.");
         }
 
+        var proxy = new DevProxy(BundleCommand.ParseKeyValues(Proxy, "proxy"));
         var initial = await Compile();
         _factories = initial.Factories;
         using var watcher = new FileWatcher<MemoryResultWriter>(initial.Writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
 
         var address = $"http://localhost:{Port}";
         var app = LiveServer.Create(address, watcher, () => _hmrMessage);
+        proxy.Install(app);
 
         app.MapGet("/", () =>
         {

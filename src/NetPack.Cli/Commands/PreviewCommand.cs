@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
+using NetPack.Server;
 
 [Verb("preview", HelpText = "Serves the production build locally.")]
 public class PreviewCommand : ICommand
@@ -19,6 +20,9 @@ public class PreviewCommand : ICommand
 
     [Option("host", Default = "localhost", HelpText = "The host to bind to.")]
     public string Host { get; set; } = "localhost";
+
+    [Option("proxy", HelpText = "Forward requests to another server, e.g. --proxy /api=http://localhost:5000.")]
+    public IEnumerable<string> Proxy { get; set; } = [];
 
     public Task Run()
     {
@@ -37,6 +41,8 @@ public class PreviewCommand : ICommand
         builder.WebHost.UseUrls(address);
 
         var app = builder.Build();
+
+        new DevProxy(BundleCommand.ParseKeyValues(Proxy, "proxy")).Install(app);
 
         app.UseStaticFiles(new StaticFileOptions
         {

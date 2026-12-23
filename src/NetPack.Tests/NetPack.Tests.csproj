@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../NetPack.Cli/Server/*.cs" LinkBase="Cli" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../NetPack.Core/NetPack.Core.csproj" />
   </ItemGroup>
 

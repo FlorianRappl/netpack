@@ -17,13 +17,13 @@ static class Arguments
     /// <summary>The options that take any number of values.</summary>
     internal static readonly HashSet<string> Lists = new(StringComparer.Ordinal)
     {
-        "external", "shared", "define", "alias", "loader", "conditions",
+        "external", "shared", "define", "alias", "loader", "conditions", "proxy",
     };
 
     /// <summary>The lists in which each value is a <c>key=value</c> pair.</summary>
     private static readonly HashSet<string> Pairs = new(StringComparer.Ordinal)
     {
-        "define", "alias", "loader",
+        "define", "alias", "loader", "proxy",
     };
 
     /// <summary>The options that go without a value.</summary>

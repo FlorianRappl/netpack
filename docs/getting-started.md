@@ -98,12 +98,33 @@ browser over a small SSE-based client:
 - if a module was added/removed, or something non-JS changed, it falls back
   to a full page reload.
 
-Accepts `--port` (default `1234`), plus `--minify`, `--external`, `--shared`
+Accepts `--port` (default `1234`) and `--proxy`, plus `--minify`, `--external`, `--shared`
 and `--banner` from `bundle`. Source maps are always on in dev.
 
 When the `react-refresh` package is resolvable from your project, the dev
 server automatically enables React Fast Refresh instead of plain HMR for
 component modules — see [React & JSX](./react-and-jsx.md).
+
+#### Using a backend
+
+Requests can be forwarded to another server, so that the page can use its backend as if
+both were the same:
+
+```sh
+npx netpack serve src/index.html --proxy /api=http://localhost:5000
+```
+
+A request for `/api/users` then leads to `http://localhost:5000/api/users`. Repeat the option
+for further servers, where the longest matching path wins. An address with a path, e.g.
+`http://localhost:5000/v1`, results in `/v1/api/users`. WebSockets and server-sent events work
+as well. The original host is available as `X-Forwarded-Host`. If the server cannot be
+reached, the response is a `502` with the reason.
+
+In a [preset](./configuration.md) it is an object, which `preview` uses, too:
+
+```json
+{ "proxy": { "/api": "http://localhost:5000" } }
+```
 
 ### `analyze` — inspect the bundle graph
 

@@ -33,7 +33,11 @@ static class PresetArgs
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
-            "minify", "external", "shared", "define", "alias", "loader", "banner", "licenses", "css", "port",
+            "minify", "external", "shared", "define", "alias", "loader", "banner", "licenses", "css", "port", "proxy",
+        },
+        ["preview"] = new(StringComparer.Ordinal)
+        {
+            "proxy",
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
@@ -106,8 +110,9 @@ static class PresetArgs
 
         var present = PresentOptionNames(passthrough);
 
-        // If no variants, return single arg set (original behavior).
-        if (resolved.Options.Variants is null || resolved.Options.Variants.Count == 0)
+        // If no variants, return single arg set (original behavior). There is only one
+        // folder to preview, however many of them were built.
+        if (args[0] == "preview" || resolved.Options.Variants is null || resolved.Options.Variants.Count == 0)
         {
             var injected = new List<string>();
 
@@ -265,6 +270,7 @@ static class PresetArgs
 
         if (o.Define is { Count: > 0 }) yield return ("define", Pairs("--define", o.Define));
         if (o.Alias is { Count: > 0 }) yield return ("alias", Pairs("--alias", o.Alias));
+        if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
     }
 

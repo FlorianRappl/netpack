@@ -129,6 +129,8 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
 export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions {
   /** Port for the dev server (default 1234). */
   port?: number;
+  /** Forwards requests to other servers, by the beginning of the path. */
+  proxy?: Record<string, string>;
   minify?: boolean;
   external?: string[];
   shared?: string[];

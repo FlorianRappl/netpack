@@ -61,6 +61,8 @@ public class BasePresetConfig
 
     [JsonPropertyName("port")] public int? Port { get; set; }
 
+    [JsonPropertyName("proxy")] public Dictionary<string, string>? Proxy { get; set; }
+
     [JsonPropertyName("splitChunks")] public SplitChunksConfig? SplitChunks { get; set; }
 }
 

@@ -106,6 +106,7 @@ public static class Presets
             result.Licenses ??= c.Licenses;
             result.Css ??= c.Css;
             result.Port ??= c.Port;
+            result.Proxy ??= c.Proxy;
             result.SplitChunks ??= c.SplitChunks;
 
             // Merge variants: same-name variants from different presets combine
@@ -154,6 +155,7 @@ public static class Presets
             Licenses = overrides.Licenses ?? base_.Licenses,
             Css = overrides.Css ?? base_.Css,
             Port = overrides.Port ?? base_.Port,
+            Proxy = overrides.Proxy ?? base_.Proxy,
             SplitChunks = overrides.SplitChunks ?? base_.SplitChunks,
         };
     }
