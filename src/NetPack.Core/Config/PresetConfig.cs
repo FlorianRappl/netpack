@@ -53,6 +53,7 @@ public class BasePresetConfig
 
     [JsonPropertyName("packages")] public string? Packages { get; set; }
 
+    [JsonPropertyName("target")] public List<string>? Target { get; set; }
     [JsonPropertyName("banner")] public string? Banner { get; set; }
 
     [JsonPropertyName("licenses")] public string? Licenses { get; set; }

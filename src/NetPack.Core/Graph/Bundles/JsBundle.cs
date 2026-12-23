@@ -100,7 +100,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             new Mangler().Process(ast);
         }
 
-        var printerOptions = options.IsOptimizing ? PrinterOptions.Compact : PrinterOptions.Pretty;
+        var printerOptions = (options.IsOptimizing ? PrinterOptions.Compact : PrinterOptions.Pretty) with { EscapeSeparators = EscapesSeparators };
 
         StringBuilder code;
 
@@ -167,6 +167,8 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             is Ast.ImportDeclaration { TypeOnly: false } or Ast.ExportNamedDeclaration { Source: not null, TypeOnly: false } or Ast.ExportAllDeclaration
             && !fragment.Replacements.ContainsKey(statement);
     }
+
+    private bool EscapesSeparators => _context.Target.Missing.HasFlag(SyntaxFeatures.SeparatorsInStrings);
 
     /// <summary>
     /// Prepends this bundle's head: the <c>--banner</c> text (entry bundles only —
@@ -438,7 +440,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             {
                 // Capture the pre-mangle factory source so the dev server can
                 // diff and hot-swap this module later.
-                _bundle._context.ModuleFactories[id] = factorySource ?? JsPrinter.Print(factory, PrinterOptions.Pretty);
+                _bundle._context.ModuleFactories[id] = factorySource ?? JsPrinter.Print(factory, PrinterOptions.Pretty with { EscapeSeparators = _bundle.EscapesSeparators });
             }
 
             return new Ast.Property(IdLiteral(id), factory, Ast.PropertyKind.Init, computed: false, shorthand: false, method: false);
@@ -490,7 +492,7 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             }
 
             var body = Lower(node);
-            var source = _reloading ? JsPrinter.Print(MakeFactoryArrow(body, _link.IsAsync), PrinterOptions.Pretty) : null;
+            var source = _reloading ? JsPrinter.Print(MakeFactoryArrow(body, _link.IsAsync), PrinterOptions.Pretty with { EscapeSeparators = _bundle.EscapesSeparators }) : null;
             cache.Put(node.Key, signature, body, source);
             return (body, source);
         }

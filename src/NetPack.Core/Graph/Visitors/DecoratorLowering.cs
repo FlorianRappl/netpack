@@ -14,25 +14,12 @@ using NetPack.Syntax.Ast;
 ///
 /// The pass adds an import, so it has to run before the dependencies are collected.
 /// </summary>
-internal sealed partial class DecoratorLowering : AstRewriter
+internal sealed partial class DecoratorLowering : LoweringRewriter
 {
-    private readonly SourceFile _ast;
     private readonly DecoratorOptions _options;
-    private readonly bool _isModule;
-    private readonly SortedDictionary<string, string> _helpers = new(StringComparer.Ordinal);
-
-    // The names that a class without one gets because of where it is.
-    private readonly Dictionary<ClassExpression, string> _names = [];
-    private int _count;
     private bool _hasIgnored;
 
-    private DecoratorLowering(SourceFile ast, DecoratorOptions options)
-    {
-        _ast = ast;
-        _options = options;
-        _isModule = ast.Body.Any(JsVisitor.IsModuleSyntax)
-            || !(ast.Source.Contains("require", StringComparison.Ordinal) || ast.Source.Contains("exports", StringComparison.Ordinal));
-    }
+    private DecoratorLowering(SourceFile ast, DecoratorOptions options) : base(ast, DecoratorHelpers.ModuleName) => _options = options;
 
     /// <summary>Lowers all decorators of a module. Returns false if some were ignored, as
     /// the standard does not have any for parameters.</summary>
@@ -103,56 +90,6 @@ internal sealed partial class DecoratorLowering : AstRewriter
         base.VisitSwitchCase(node);
         LowerDeclarations(node.Body);
         return node;
-    }
-
-    protected override Node VisitVariableDeclarator(VariableDeclarator node)
-    {
-        SetName(node.Init, node.Id);
-        return base.VisitVariableDeclarator(node);
-    }
-
-    protected override Node VisitAssignmentExpression(AssignmentExpression node)
-    {
-        SetName(node.Right, node.Left);
-        return base.VisitAssignmentExpression(node);
-    }
-
-    protected override Node VisitProperty(Property node)
-    {
-        if (!node.Computed && node.Value is Expression value)
-        {
-            SetName(value, node.Key);
-        }
-
-        return base.VisitProperty(node);
-    }
-
-    protected override Node VisitPropertyDefinition(PropertyDefinition node)
-    {
-        if (!node.Computed)
-        {
-            SetName(node.Value, node.Key);
-        }
-
-        return base.VisitPropertyDefinition(node);
-    }
-
-    protected override Node VisitExportDefaultDeclaration(ExportDefaultDeclaration node)
-    {
-        if (node.Declaration is ClassExpression { Id: null } value)
-        {
-            _names[value] = "default";
-        }
-
-        return base.VisitExportDefaultDeclaration(node);
-    }
-
-    private void SetName(Expression? value, Node target)
-    {
-        if (value is ClassExpression { Id: null } node && GetConstantKey(target) is { } name)
-        {
-            _names[node] = name;
-        }
     }
 
     /// <summary>Replaces the declarations in a list of statements, as each of them may turn
@@ -276,30 +213,15 @@ internal sealed partial class DecoratorLowering : AstRewriter
             body.Add(new ReturnStatement(result.Replacement is { } replacement ? Assign(Id(cls.Local), replacement()) : Id(cls.Local)));
         }
 
-        if (parts.Any(m => SuspensionFinder.Contains(m, out var isYield) && isYield))
-        {
-            var generator = new FunctionExpression(null, [], new BlockStatement(body), async: parts.Any(m => SuspensionFinder.Contains(m, out var isYield) && !isYield), generator: true);
-            return At(new YieldExpression(Call(Member(new ParenthesizedExpression(generator), "call"), new ThisExpression()), delegated: true), node);
-        }
-
-        var isAsync = parts.Any(m => SuspensionFinder.Contains(m, out _));
-        var call = Call(new ArrowFunctionExpression([], new BlockStatement(body), isAsync));
-        return At<Expression>(isAsync ? new AwaitExpression(call) : call, node);
+        return Evaluate(body, parts, node);
     }
 
-    /// <summary>
-    /// Creates the class itself. A name that comes from the outside is given to it by means
-    /// of a property, in the way that <c>{ name: class { } }</c> does.
-    /// </summary>
     private static Expression CreateClass(Class cls, string? name, Node origin)
     {
         // The class of a declaration that is assigned to its variable gets the name of it.
         var id = cls.Id is not null && cls.Id.Name == cls.Local ? null : cls.Id;
         var node = At(new ClassExpression(id, cls.SuperClass, cls.Body), origin);
-        name ??= cls.Id?.Name;
-        return name is { Length: > 0 }
-            ? new MemberExpression(new ObjectExpression([new Property(Text(name), node, PropertyKind.Init, false, false, false)]), Text(name), true, false)
-            : node;
+        return Named(name ?? cls.Id?.Name, node);
     }
 
     // -- the class -------------------------------------------------------------
@@ -419,41 +341,9 @@ internal sealed partial class DecoratorLowering : AstRewriter
 
     // -- nodes -----------------------------------------------------------------
 
-    private static T At<T>(T node, Node origin) where T : Node
-    {
-        (node.Start, node.End) = (origin.Start, origin.End);
-        return node;
-    }
-
-    private static Identifier Id(string name) => new(name);
-
-    private static StringLiteral Text(string value) => new(value, value);
-
-    private static CallExpression Call(Expression callee, params Expression[] arguments) => new(callee, [.. arguments], false);
-
-    private static MemberExpression Member(Expression target, string name) => new(target, Id(name), false, false);
-
-    private static AssignmentExpression Assign(Expression target, Expression value) => new(TokenKind.Equals, target, value);
-
-    private static FunctionExpression Function(string[] parameters, params Statement[] body)
-        => new(null, [.. parameters.Select(m => new Parameter(Id(m), null, false))], new BlockStatement([.. body]), false, false);
-
     private static StaticBlock Static(params Expression[] expressions) => new([.. expressions.Select(m => new ExpressionStatement(m))]);
 
-    private static Expression Array(IEnumerable<Expression> elements) => new ArrayExpression([.. elements]);
-
-    private static UnaryExpression Undefined() => new(TokenKind.VoidKeyword, new NumericLiteral("0"));
-
     private static bool IsConstant(Node key) => key is StringLiteral or NumericLiteral;
-
-    /// <summary>Provides the name of a member unless it is not known until it is evaluated.</summary>
-    private static string? GetConstantKey(Node key) => key switch
-    {
-        Identifier id => id.Name,
-        PrivateIdentifier id => id.Name.StartsWith('#') ? id.Name : $"#{id.Name}",
-        StringLiteral text => text.Value,
-        _ => null,
-    };
 
     private static Expression GetKey(Node key, bool computed) => key switch
     {
@@ -462,20 +352,6 @@ internal sealed partial class DecoratorLowering : AstRewriter
         StringLiteral text => Text(text.Value),
         _ => (Expression)key,
     };
-
-    private string CreateName(string name)
-    {
-        string result;
-
-        do
-        {
-            result = $"_{name}{(_count == 0 ? "" : _count.ToString(System.Globalization.CultureInfo.InvariantCulture))}";
-            _count++;
-        }
-        while (_ast.Source.Contains(result, StringComparison.Ordinal));
-
-        return result;
-    }
 
     private string CreatePrivateName(Node key)
         => $"#{CreateName((key is Identifier or PrivateIdentifier ? GetConstantKey(key)!.TrimStart('#') : "x") + "_")}";
@@ -487,76 +363,7 @@ internal sealed partial class DecoratorLowering : AstRewriter
         return id;
     }
 
-    // -- helpers ---------------------------------------------------------------
-
-    private Expression Use(string name)
-    {
-        if (!_helpers.TryGetValue(name, out var local))
-        {
-            local = $"_{name}";
-
-            while (_ast.Source.Contains(local, StringComparison.Ordinal))
-            {
-                local = $"_{local}";
-            }
-
-            _helpers[name] = local;
-        }
-
-        return Id(local);
-    }
-
-    private void AddImport()
-    {
-        if (_helpers.Count == 0)
-        {
-            return;
-        }
-
-        var source = Text(DecoratorHelpers.ModuleName);
-        // An import would make a different kind of module out of a CommonJS one.
-        Statement statement = _isModule
-            ? new ImportDeclaration([.. _helpers.Select(m => new ImportSpecifier(Id(m.Key), Id(m.Value), false))], source, false)
-            : new VariableStatement(VariableKind.Const, [new VariableDeclarator(
-                new ObjectExpression([.. _helpers.Select(m => new Property(Id(m.Key), Id(m.Value), PropertyKind.Init, false, false, false))]),
-                Call(Id("require"), source))]);
-        _ast.Body.Insert(_ast.Body.TakeWhile(m => m is ExpressionStatement { Expression: StringLiteral }).Count(), statement);
-    }
-
     // -- finders ---------------------------------------------------------------
-
-    /// <summary>Looks for an <c>await</c> or <c>yield</c> of the function that contains the
-    /// expression.</summary>
-    private sealed class SuspensionFinder : AstRewriter
-    {
-        private bool _isAwait;
-        private bool _isYield;
-
-        public static bool Contains(Expression? node, out bool isYield)
-        {
-            var finder = new SuspensionFinder();
-            finder.Visit(node);
-            isYield = finder._isYield;
-            return finder._isAwait || finder._isYield;
-        }
-
-        protected override Node Dispatch(Node node)
-        {
-            switch (node)
-            {
-                case FunctionExpression or ArrowFunctionExpression or ClassExpression:
-                    return node;
-                case AwaitExpression:
-                    _isAwait = true;
-                    break;
-                case YieldExpression:
-                    _isYield = true;
-                    break;
-            }
-
-            return base.Dispatch(node);
-        }
-    }
 
     private sealed class PrivateNameFinder : AstRewriter
     {

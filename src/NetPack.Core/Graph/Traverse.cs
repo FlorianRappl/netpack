@@ -96,7 +96,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false)
+    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, SyntaxTarget? target = null)
     {
         var root = Path.GetDirectoryName(path)!;
         var packageRoot = FindRoot(root);
@@ -108,6 +108,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         traverse.Context.Snapshot = snapshot;
         traverse.Context.SplitChunks = splitChunks;
         traverse.Context.Platform = PlatformTargets.For(platform);
+        traverse.Context.Target = target ?? SyntaxTarget.Latest;
         traverse.Context.Defines = BuildDefines(defines, envVars, devServer, mode);
         traverse.Context.EnvVars = envVars ?? new Dictionary<string, string>();
         traverse._constants = new Constants([.. traverse.Context.Defines, .. traverse.Context.EnvVars.Select(m => KeyValuePair.Create($"import.meta.env.{m.Key}", m.Value))]);
@@ -1545,7 +1546,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         if (name == DecoratorHelpers.ModuleName)
         {
-            return await AddDecoratorHelpers(bundle ?? parent.Host!, parent);
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-decorators.js", DecoratorHelpers.Code);
+        }
+
+        if (name == SyntaxHelpers.ModuleName)
+        {
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
         }
 
         if (_context.Aliases.TryGetValue(name, out var alias))
@@ -2226,7 +2232,6 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     {
         var options = ParserOptions.ForFile(current.FileName);
         var ast = Parser.ParseModule(content, current.FileName, options);
-        ReportSyntaxErrors(current, ast);
         _constants.Replace(ast, content);
         LowerDecorators(current, options, ast);
         LowerAutomaticJsx(current, content, ast);
@@ -2237,6 +2242,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             var (factory, fragmentFactory) = GetJsxFactories(content, isTypeScript: true);
             Visitors.TypeImportEraser.Erase(ast, [GetRootName(factory ?? "React"), GetRootName(fragmentFactory ?? "React")]);
         }
+
+        SyntaxLowering.Lower(ast, _context.Target);
+        ReportSyntaxErrors(current, ast);
 
         // Store parsed AST in cache for next rebuild.
         if (_buildCache is not null)
@@ -2534,15 +2542,15 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
     }
 
-    /// <summary>Provides the module with the functions that apply decorators.</summary>
-    private async Task<Node> AddDecoratorHelpers(Bundle bundle, Node parent)
+    /// <summary>Provides the module with the functions that lowered syntax relies on.</summary>
+    private async Task<Node> AddHelpers(Bundle bundle, Node parent, string moduleName, string fileName, string code)
     {
-        var name = Path.Combine(_context.Root, "netpack-decorators.js");
-        var node = await _reserved.GetOrAdd(DecoratorHelpers.ModuleName, _ => new Lazy<Task<Node>>(async () =>
+        var name = Path.Combine(_context.Root, fileName);
+        var node = await _reserved.GetOrAdd(moduleName, _ => new Lazy<Task<Node>>(async () =>
         {
-            var node = new Node(name, DecoratorHelpers.Code.Length);
-            _context.JsFragments.TryAdd(node, await ParseJsModule(bundle, node, DecoratorHelpers.Code));
-            _context.Modules.TryAdd(DecoratorHelpers.ModuleName, node);
+            var node = new Node(name, code.Length);
+            _context.JsFragments.TryAdd(node, await ParseJsModule(bundle, node, code));
+            _context.Modules.TryAdd(moduleName, node);
             return node;
         })).Value;
         parent.Children.Add(node);
@@ -2742,7 +2750,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     // Platform, format, loaders, and conditions affect graph resolution, not the AST —
     // so they are not part of the key.
     private string ComputeContentHash(string filePath, string content)
-        => Hash.OfContent(filePath, $"{content}{_constants.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}");
+        => Hash.OfContent(filePath, $"{content}{_constants.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}");
 
     /// <summary>
     /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless
