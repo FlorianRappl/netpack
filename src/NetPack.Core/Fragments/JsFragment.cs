@@ -69,6 +69,12 @@ public class JsFragment(GraphNode root, SourceFile ast, IDictionary<Node, GraphN
     /// </summary>
     public IReadOnlySet<string> AssignedNames { get; init; } = NoNames;
 
+    /// <summary>
+    /// The calls of <c>require</c> whose argument is only known at runtime, unless the module
+    /// is prepared for an environment without <c>require</c>.
+    /// </summary>
+    internal IReadOnlyList<CallExpression> ComputedRequires { get; init; } = [];
+
     private static readonly HashSet<string> NoNames = [];
 
     /// <summary>

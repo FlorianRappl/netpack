@@ -37,6 +37,9 @@ class JsVisitor(
     private readonly HashSet<string> _assigned = new(StringComparer.Ordinal);
     private HashSet<string>? _initializedVars;
     private bool _hasDynamicRequire;
+    private readonly List<CallExpression> _computedRequires = [];
+    // Whoever asks for it knows that there might be none.
+    private bool _checksRequire;
     private bool _hasTopLevelAwait;
     private bool _usesExportsObject;
     private bool _isEsModule;
@@ -72,6 +75,7 @@ class JsVisitor(
             HasTopLevelAwait = _hasTopLevelAwait,
             UsesExportsObject = _usesExportsObject,
             AssignedNames = _assigned,
+            ComputedRequires = _checksRequire ? [] : _computedRequires,
             IsJson = IsJson,
         };
     }
@@ -641,6 +645,11 @@ class JsVisitor(
                 // real runtime require. The entry bundle's runtime adds a native
                 // fallback so it still works on Node/Deno.
                 _hasDynamicRequire = true;
+
+                if (_attempts == 0)
+                {
+                    _computedRequires.Add(node);
+                }
             }
 
             RewriteList(node.Arguments);
@@ -676,7 +685,15 @@ class JsVisitor(
     }
 
     protected override AstNode VisitUnaryExpression(UnaryExpression node)
-        => node is { Operator: TokenKind.TypeOfKeyword, Argument: Identifier } ? node : base.VisitUnaryExpression(node);
+    {
+        if (node is not { Operator: TokenKind.TypeOfKeyword, Argument: Identifier variable })
+        {
+            return base.VisitUnaryExpression(node);
+        }
+
+        _checksRequire |= variable.Name == "require";
+        return node;
+    }
 
     protected override AstNode VisitProperty(Property node)
     {

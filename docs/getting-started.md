@@ -166,8 +166,14 @@ A syntax error is reported with its position and the line in question:
          |           ^
 ```
 
-Such an error, as well as a module or file that cannot be found and a failure of one of
-the compilers (Sass, PostCSS, Svelte, …), makes the build fail. In this case
+The same goes for names that a module does not export:
+
+```
+[netpack] error: src/app.ts:1:10: "./api" has no export named "getUsers".
+```
+
+Such errors, as well as a module or file that cannot be found and a failure of one of
+the compilers (Sass, PostCSS, Svelte, …), make the build fail. In this case
 
 - `bundle` exits with the code `1` and writes nothing. The output of an earlier build
   stays as it is, even with `--clean`.
@@ -181,6 +187,11 @@ A **warning** has no influence on the exit code. That is all you get if
   dependencies this way.
 - a link (`<a href>`) or an absolute URL (`/config.js`) in a page or stylesheet does not
   match a file, as it may be known to the server.
+- a missing name is imported by a package, or by TypeScript with `verbatimModuleSyntax`
+  where it might be a type. For CommonJS modules it is not known what they export.
+- the argument of a `require()` is only known at runtime while the code is made for the
+  browser, which has no `require`. There is no warning if the module checks for that by
+  `typeof require`.
 
 If a module is really meant to be provided by someone else, declare it as
 [`--external`](./importmaps-and-externals.md).
