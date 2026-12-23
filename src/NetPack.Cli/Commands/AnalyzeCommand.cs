@@ -46,8 +46,11 @@ public class AnalyzeCommand : ICommand
     [Option("inline-limit", Default = 0, HelpText = "Maximum size in bytes to inline assets as data URIs instead of emitting files (0 = disabled).")]
     public int InlineLimit { get; set; } = 0;
 
-    [Option("audit", Default = true, HelpText = "Audit graph dependencies against known vulnerabilities (npm advisories) and include the findings in the output. Use --audit false to disable.")]
+    [Option("audit", Default = true, HelpText = "Audit graph dependencies against known vulnerabilities (npm advisories) and include the findings in the output. Use --no-audit to disable.")]
     public bool Audit { get; set; } = true;
+
+    [Option("no-audit", HelpText = "Do not look up known vulnerabilities.")]
+    public bool NoAudit { get; set; } = false;
 
     private async Task<Metadata> Compile()
     {
@@ -64,7 +67,7 @@ public class AnalyzeCommand : ICommand
         var compilation = new MemoryResultWriter(graph.Context);
         await compilation.WriteOut(options);
 
-        var audit = Audit ? await RunAudit(graph.Context) : null;
+        var audit = Audit && !NoAudit ? await RunAudit(graph.Context) : null;
         ReportSavings(graph.Context, InlineLimit);
         var results = new Metadata(graph, compilation, audit, InlineLimit);
 

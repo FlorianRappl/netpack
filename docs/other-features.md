@@ -15,6 +15,12 @@ netpack computes which exports of each module are actually used across the
 whole graph (once per build, cached) and drops the rest — an `export` no
 importer ever references doesn't make it into the output bundle.
 
+A module nothing is used of is dropped as well if it has no side effects, i.e. if
+netpack can tell so from its code or if the package says so via
+[`sideEffects`](https://webpack.js.org/guides/tree-shaking/) in its `package.json`:
+`false`, or the files (also patterns such as `"*.css"` or `"./src/**/*.js"`) that do
+have some.
+
 ## Dynamic `require()` / `import()`
 
 A `require()` or `import()` whose argument is a **constant string** is bundled
@@ -101,8 +107,9 @@ of the usual output.
 
 ## Compile-time constants (`--define`)
 
-Replaces a global identifier or member expression with a constant expression
-before parsing — the value is inlined, so dead branches tree-shake away.
+Replaces a global identifier or member expression with a constant expression — the
+value is inlined, and what it decides (`if`, `?:`, `&&`, `||`, `!`, comparisons) is
+evaluated. Dead branches go away along with the modules they would have loaded.
 
 ```sh
 npx netpack bundle src/index.html --define __VERSION__=\"1.4.0\" --define DEBUG=false
@@ -112,6 +119,25 @@ The replacement text must be valid JavaScript, so a string constant keeps its
 quotes (`--define API=\"/v2\"`). `process.env.NODE_ENV` is defined for you
 (`development` under `serve`, `production` for an optimized build); a `--define`
 of your own overrides it. Both `bundle` and `serve` accept the flag, repeatably.
+
+Only uses of the global are replaced: neither a text that contains the name nor a
+variable or parameter of the same name, and no assignment (`process.env.NODE_ENV = …`)
+either. A name or value that is not JavaScript on its own (such as `@VERSION@`) is
+replaced in the text of the file instead, wherever it occurs.
+
+### `.env` files
+
+The variables of `.env` and `.env.local` (which has precedence) in the current
+directory are available as strings, if their name starts with `VITE_`:
+
+```sh
+# .env
+VITE_API_URL=https://api.example.com
+```
+
+```js
+fetch(`${import.meta.env.VITE_API_URL}/users`);
+```
 
 ## Import aliases (`--alias`)
 
@@ -188,7 +214,8 @@ npx netpack bundle src/index.html --public-path https://cdn.example.com/app
 
 With no public path (the default) references stay document-relative
 (`./app.js`); with one they become `https://cdn.example.com/app/app.js`. It
-applies across every output format.
+applies across every output format. Only chunks that are loaded with `require` (in
+CommonJS, and UMD in Node) are still looked up next to the bundle.
 
 ## Banner (`--banner`)
 

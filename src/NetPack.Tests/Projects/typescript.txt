@@ -1,0 +1,86 @@
+##### enums
+=== main.ts
+import { Color, Flags, Mixed, Later } from './e'; import type { Unused } from './types'; import { type Shape, area } from './types';
+const shape: Shape = { kind: 'square', size: 3 }; console.log(Color.Red, Color[1], Color.Blue, Flags.All, Flags[2], Mixed.B, Mixed.C, Object.keys(Mixed), area(shape), Later.X);
+=== e.ts
+export enum Color { Red, Green, Blue = 'blue'.length }
+export const enum Flags { None = 0, A = 1 << 0, B = 1 << 1, All = A | B }
+enum Mixed { A = 'a', B = 5, C, D = `t${1}` } export { Mixed };
+export enum Later { X = Color.Green + 10 }
+=== types.ts
+export interface Unused { a: string } export type Shape = { kind: 'square'; size: number } | { kind: 'other' };
+export function area(s: Shape): number { return s.kind === 'square' ? s.size ** 2 : 0; }
+=== expected
+0 Green 4 3 B 5 6 [ '5', '6', 'A', 'B', 'C', 'D' ] 9 11
+##### namespaces
+=== main.ts
+namespace A { export const x = 1; export namespace B { export const y = x + 1; export function f() { return x + y; } } const hidden = 5; export class C { v = hidden; } }
+namespace A { export const z = 10; }
+declare namespace Gone { const q: number; }
+function merged() { return merged.extra; } namespace merged { export const extra = 'extra'; }
+console.log(A.x, A.B.y, A.B.f(), A.z, new A.C().v, merged(), Object.keys(A).sort());
+=== expected
+1 2 3 10 5 extra [ 'B', 'C', 'x', 'z' ]
+##### classes
+=== main.ts
+abstract class Base<T extends object = {}> { static count = 0; protected readonly items: T[] = []; declare ghost: string; abstract name(): string; constructor(public id: number, private readonly tag?: string) { Base.count++; } get label(): string { return `${this.name()}#${this.id}${this.tag ?? ''}`; } add(this: Base<T>, item: T): this { this.items.push(item); return this; } }
+class Impl extends Base<{ a: number }> implements Iterable<number> { #secret = 7; name() { return 'impl'; } *[Symbol.iterator](): Iterator<number> { for (const i of this.items) yield i.a; } has(o: object): o is Impl { return #secret in o; } override get label(): string { return super.label + '!'; } }
+const i = new Impl(3, 't').add({ a: 1 }).add({ a: 2 }); console.log(i.label, [...i], i.has(i), i.has({}), Impl.count, 'ghost' in i, Object.keys(i));
+=== expected
+impl#3t! [ 1, 2 ] true false 1 false [ 'id', 'tag', 'items' ]
+##### syntax
+=== main.ts
+import fs = require('fs'); import type Def, { type Q } from './none'; export type { Q };
+function over(a: string): string; function over(a: number): number; function over(a: any) { return a; }
+const generic = <T,>(x: T): T => x; const cond = (a: boolean) => a ? (b: number): number => b * 2 : (c: number) => c; let assigned!: number; assigned = 4;
+const value = { a: { b: [1, 2] as const } } satisfies object; const el = (value as any)!.a!.b![1]; const lt = (el as number) < 3; const inst = new Map<string, Array<number>>([['k', [1]]]);
+label: for (const x of [1, 2, 3] as number[]) { if (x === 2) break label; } type A = typeof value; let opt = <T>(x?: T) => x === undefined; try { throw 1 as unknown; } catch (e: unknown) { console.log('caught', e); }
+console.log(over('s'), generic<number>(1), cond(true)(2), cond(false)(2), assigned!, el, lt, inst.get('k')![0], opt(), typeof fs.readFileSync, (function (this: { x: number }) { return this.x; }).call({ x: 5 }));
+=== expected
+caught 1
+s 1 4 2 4 2 true 1 true function 5
+##### unused-imports
+=== main.ts
+import { Type } from './types'; import { Value } from './value'; import './effect'; import * as ns from './types'; import def, { Value as again } from './value'; const x: Type = { a: Value }; console.log(x, again);
+=== types.ts
+console.log('must not run'); export interface Type { a: number }
+=== value.ts
+export const Value = 3;
+=== effect.ts
+console.log('effect');
+=== expected
+effect
+{ a: 3 } 3
+##### extensions
+=== main.ts
+import a from './a.js'; import b from './b'; import c from './c/index.js'; import d from './d.mjs'; console.log(a, b, c, d);
+=== a.ts
+export default 'a.ts' as string;
+=== b.tsx
+export default ((<T,>(x: T) => x)('b.tsx'));
+=== c/index.ts
+export default 'c';
+=== d.mts
+const d: string = 'd.mts'; export default d;
+=== expected
+a.ts b.tsx c d.mts
+##### used-imports
+=== main.ts
+import { a } from './v'; import b from './v'; import * as c from './v'; import { d, e, f, g, h, i } from './v'; import { type T, j } from './v'; import { Deco } from './v';
+const { x = a } = {} as any; class K extends d { [e] = 1; static { console.log(f); } } export { g }; const o = { h }; enum N { Z = i.length }
+console.log(x, b, c.a, Object.keys(new K()), o, N.Z, `${j}`, typeof (<T>Deco as any)); export default b;
+=== v.ts
+export type T = string; export const a = 'a', e = 'e', f = 'f', g = 'g', h = 'h', i = 'three', j = 'j'; export default 'b'; export class d {} export function Deco() {}
+=== expected
+f
+a b a [ 'e' ] { h: 'h' } 5 j function
+##### verbatim
+=== main.ts
+import { T } from './v'; const x: T = 1; console.log(x);
+=== v.ts
+console.log('runs'); export type T = number;
+=== tsconfig.json
+{ "compilerOptions": { /* a comment */ "verbatimModuleSyntax": true, } }
+=== expected
+runs
+1

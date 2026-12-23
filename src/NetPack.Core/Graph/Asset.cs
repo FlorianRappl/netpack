@@ -2,7 +2,7 @@ namespace NetPack.Graph;
 
 using NetPack.Assets;
 
-public sealed class Asset(Node root, string type, byte[] content, string hash = "")
+public sealed class Asset(Node root, string type, byte[] content, string hash = "", string? staticPath = null)
 {
     public Node Root => root;
 
@@ -12,8 +12,19 @@ public sealed class Asset(Node root, string type, byte[] content, string hash = 
 
     public byte[] Content => content;
 
+    /// <summary>
+    /// The path within the output directory for a file of the <c>public/</c> folder, which
+    /// is copied as it is. Null for everything that is referenced by a module.
+    /// </summary>
+    public string? StaticPath => staticPath;
+
     public string GetFileName()
     {
+        if (StaticPath is not null)
+        {
+            return StaticPath;
+        }
+
         var name = Path.GetFileNameWithoutExtension(Root.FileName);
 
         // A `?format=` variant changes the output extension (e.g. importing a
@@ -31,6 +42,11 @@ public sealed class Asset(Node root, string type, byte[] content, string hash = 
 
     public async Task<Stream> CreateStream(OutputOptions options)
     {
+        if (StaticPath is not null)
+        {
+            return new MemoryStream(Content);
+        }
+
         var processor = AssetProcessorFactory.GetProcessor(Type);
         var src = await processor.ProcessAsync(this, options);
         return src;

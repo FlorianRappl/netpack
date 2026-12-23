@@ -1,5 +1,6 @@
 namespace NetPack.Graph;
 
+using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 
 /// <summary>
@@ -92,6 +93,12 @@ public static partial class EnvLoader
 
         return merged;
     }
+
+    /// <summary>
+    /// Loads the variables as JavaScript expressions, i.e. each value is a string literal.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> LoadExpressions(string directory, string? prefix = "VITE_")
+        => LoadFromDirectory(directory, prefix).ToDictionary(m => m.Key, m => $"\"{JavaScriptEncoder.UnsafeRelaxedJsonEscaping.Encode(m.Value)}\"");
 
     /// <summary>
     /// Generates the JavaScript code that replaces <c>import.meta.env.X</c>

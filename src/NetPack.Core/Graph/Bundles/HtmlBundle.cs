@@ -20,16 +20,8 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
 
     public override Task<Stream> CreateStream(OutputOptions options)
     {
-        // Render cache.
-        if (TryGetRenderCache(options) is { } cached)
-        {
-            return Task.FromResult<Stream>(new MemoryStream(cached));
-        }
-
         var src = new MemoryStream();
         Stringify(src, options);
-        src.Position = 0;
-        PutRenderCache(options, src.ToArray());
         src.Position = 0;
         return Task.FromResult<Stream>(src);
     }
@@ -101,7 +93,7 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             // post-order index of their first importing JS module so that CSS
             // cascade matches module evaluation order.
             var sharedCssBundles = _context.Bundles.Values
-                .Where(b => b is CssBundle && b.IsShared)
+                .Where(b => b is CssBundle && b.IsShared && IsNeeded(b))
                 .OrderBy(b => b.Root.PostOrderIndex)
                 .ToList();
 
@@ -117,6 +109,8 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             // This tells the browser to fetch shared modules early, before the JS module graph needs them.
             if (options.EnableModulePreload && fragments.TryGetValue(Root, out var htmlRoot))
             {
+                var preloaded = new HashSet<Graph.Node>();
+
                 // Find all script elements that reference JS bundles
                 var scriptElements = replacements
                     .Where(r => r.Key.LocalName == "script")
@@ -132,7 +126,8 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
 
                     // Find shared bundles that this JS bundle depends on
                     var sharedDeps = _context.Bundles.Values
-                        .Where(b => b.IsShared && b != jsBundle && jsBundle.Items.Contains(b.Root))
+                        .Where(b => b.IsShared && b != jsBundle && jsBundle.Items.Contains(b.Root) && preloaded.Add(b.Root))
+                        .OrderBy(b => b.Name, StringComparer.Ordinal)
                         .ToList();
 
                     foreach (var sharedDep in sharedDeps)
@@ -178,6 +173,9 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             document.ToHtml(writer, formatter);
         }
     }
+
+    private bool IsNeeded(Bundle css)
+        => _context.CssImports.Any(m => m.Value == css && _context.GetPageModules(Root).Contains(m.Key));
 
     private static void WriteImportmap(IElement importmap, Importmap content)
     {

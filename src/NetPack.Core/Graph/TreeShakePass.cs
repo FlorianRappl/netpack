@@ -43,7 +43,7 @@ public static class TreeShakePass
             bool TargetPure(Ast.Node statement)
                 => fragment.Replacements.TryGetValue(statement, out var target) && IsTargetFree(target, fragments, sideEffectFree);
 
-            var removed = TreeShaker.Shake(fragment.Ast, used, TargetPure);
+            var removed = TreeShaker.Shake(fragment.Ast, used, TargetPure, [RootOf(fragment.JsxFactory), RootOf(fragment.JsxFragmentFactory)]);
 
             if (removed.Count > 0)
             {
@@ -87,7 +87,25 @@ public static class TreeShakePass
         {
             bundle.Items = bundle.Items.Where(node => !fragments.ContainsKey(node) || live.Contains(node)).ToArray();
         }
+
+        // 4. A shared chunk without any modules left does not need to be loaded.
+        foreach (var (root, bundle) in context.Bundles)
+        {
+            if (bundle is NetPack.Graph.Bundles.JsBundle { IsShared: true, Items.Length: 0 } && context.Bundles.TryRemove(root, out _))
+            {
+                foreach (var other in context.Bundles.Values)
+                {
+                    other.Items = other.Items.Where(node => node != root).ToArray();
+                }
+            }
+        }
+
+        context.ResetLinks();
     }
+
+    // `React.createElement` → `React`
+    private static string RootOf(string factory)
+        => factory.IndexOf('.') is var dot and > 0 ? factory[..dot] : factory;
 
     private static bool IsTargetFree(Node target, IReadOnlyDictionary<Node, JsFragment> fragments, HashSet<Node> sideEffectFree)
         // Non-JS targets (assets referenced by URL) run no code, so they are pure.
@@ -107,7 +125,7 @@ public static class TreeShakePass
             var node = entry.Key;
             var package = findPackage(node.FileName);
             var packageFree = package is not null && !package.HasSideEffects(node.FileName);
-            heuristicPure[node] = !TreeShaker.HasTopLevelSideEffects(entry.Value.Ast);
+            heuristicPure[node] = entry.Value.IsJson || !TreeShaker.HasTopLevelSideEffects(entry.Value.Ast);
 
             if (packageFree)
             {

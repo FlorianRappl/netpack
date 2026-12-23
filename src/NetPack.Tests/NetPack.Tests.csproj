@@ -17,6 +17,16 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Input of the MiniProjectTests and the SyntaxSnippetTests. -->
+    <Content Include="Projects/**;Syntax/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The CLI has another target framework, so only what does not depend on it is tested here. -->
+    <Compile Include="../NetPack.Cli/Arguments.cs;../NetPack.Cli/OutputDirectory.cs;../NetPack.Cli/PresetArgs.cs" LinkBase="Cli" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../NetPack.Core/NetPack.Core.csproj" />
   </ItemGroup>
 

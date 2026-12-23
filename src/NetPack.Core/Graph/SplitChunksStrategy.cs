@@ -7,7 +7,8 @@ using NetPack.Config;
 /// Chunk grouping strategy that implements webpack/rspack's
 /// <c>optimization.splitChunks</c> with <c>cacheGroups</c>. Builds on top of
 /// <see cref="Connected"/>'s shared-module identification, then applies
-/// cacheGroup rules to re-group matching modules into named chunks.
+/// cacheGroup rules to re-group matching modules into named chunks. A shared chunk that
+/// is not worth it is dissolved, i.e. its modules are then part of several bundles.
 /// </summary>
 public class SplitChunksStrategy(SplitChunksConfig config) : IChunkGroupingStrategy
 {
@@ -19,44 +20,18 @@ public class SplitChunksStrategy(SplitChunksConfig config) : IChunkGroupingStrat
         var connected = new Connected((i, nodes) => $"common.{i:0000}{nodes.First().Type}");
         var graphs = new Dictionary<Node, HashSet<Node>>(connected.Apply(entryNodes));
 
-        if (config.CacheGroups is null || config.CacheGroups.Count == 0)
-        {
-            return graphs;
-        }
+        // The entry points that need a module. What currently holds it is up to `graphs`.
+        var moduleParents = connected.Parents
+            .Where(kv => !kv.Key.IsEmpty && (kv.Key.Type == ".js" || context.JsFragments.ContainsKey(kv.Key)))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
 
-        // Determine the first matching module's extension for naming
-        var firstModule = graphs.Values
-            .SelectMany(v => v)
-            .FirstOrDefault(m => !m.IsEmpty && !m.IsAsset);
-        var type = firstModule?.Type ?? ".js";
-
-        // Build module → parents index from the current graphs
-        var moduleParents = new Dictionary<Node, HashSet<Node>>();
-        foreach (var (root, modules) in graphs)
-        {
-            foreach (var module in modules)
-            {
-                if (module.IsEmpty || module.IsAsset)
-                {
-                    continue;
-                }
-
-                if (!moduleParents.TryGetValue(module, out var parents))
-                {
-                    moduleParents[module] = parents = [];
-                }
-
-                parents.Add(root);
-            }
-        }
-
-        var groups = config.CacheGroups
+        var groups = (config.CacheGroups ?? [])
             .Select(kv => (Key: kv.Key, Cfg: kv.Value))
             .OrderByDescending(g => g.Cfg.Priority ?? 0)
             .ToList();
 
-        var hasDefault = config.CacheGroups.ContainsKey("default");
         var assignedModules = new HashSet<Node>();
+        var chunkRoots = new List<Node>();
 
         foreach (var (key, group) in groups)
         {
@@ -106,27 +81,29 @@ public class SplitChunksStrategy(SplitChunksConfig config) : IChunkGroupingStrat
                 }
             }
 
-            var chunkName = (group.Name ?? key) + type;
-            var chunkRoot = new Node(chunkName, matching.Sum(m => m.Bytes));
+            // Groups with the same name end up in the same chunk.
+            var chunkName = $"{group.Name ?? key}.js";
+            var chunkRoot = chunkRoots.Find(m => m.FileName == chunkName);
 
-            foreach (var module in matching)
+            if (chunkRoot is null)
             {
-                assignedModules.Add(module);
+                chunkRoot = new Node(chunkName, matching.Sum(m => m.Bytes));
+                chunkRoots.Add(chunkRoot);
+                graphs[chunkRoot] = [];
+            }
 
-                if (moduleParents.TryGetValue(module, out var parents))
+            assignedModules.UnionWith(matching);
+
+            foreach (var modules in graphs.Values)
+            {
+                if (modules.Overlaps(matching))
                 {
-                    foreach (var parent in parents)
-                    {
-                        if (graphs.TryGetValue(parent, out var modules))
-                        {
-                            modules.Remove(module);
-                            modules.Add(chunkRoot);
-                        }
-                    }
+                    modules.ExceptWith(matching);
+                    modules.Add(chunkRoot);
                 }
             }
 
-            graphs[chunkRoot] = matching;
+            graphs[chunkRoot].UnionWith(matching);
         }
 
         // Apply top-level minSize/minChunks to Connected's auto-extracted shared
@@ -144,54 +121,20 @@ public class SplitChunksStrategy(SplitChunksConfig config) : IChunkGroupingStrat
                     continue;
                 }
 
-                if (config.MinChunks > 1)
+                var parents = modules.Where(moduleParents.ContainsKey).Select(m => moduleParents[m].Count);
+
+                if ((config.MinChunks > 1 && parents.Any(count => count < config.MinChunks))
+                    || (config.MinSize > 0 && modules.Sum(m => m.Bytes) < config.MinSize))
                 {
-                    var allSatisfyMinChunks = modules.All(m =>
-                        moduleParents.TryGetValue(m, out var parents) && parents.Count >= config.MinChunks);
+                    // Give the modules back to everyone who uses the chunk.
+                    graphs.Remove(sharedRoot);
 
-                    if (!allSatisfyMinChunks)
+                    foreach (var owner in graphs.Values)
                     {
-                        // Push modules back to their entry chunks
-                        foreach (var module in modules.ToList())
+                        if (owner.Remove(sharedRoot))
                         {
-                            if (moduleParents.TryGetValue(module, out var parents))
-                            {
-                                foreach (var parent in parents)
-                                {
-                                    if (graphs.TryGetValue(parent, out var parentModules))
-                                    {
-                                        parentModules.Remove(sharedRoot);
-                                        parentModules.Add(module);
-                                    }
-                                }
-                            }
+                            owner.UnionWith(modules);
                         }
-
-                        graphs.Remove(sharedRoot);
-                    }
-                }
-
-                if (config.MinSize > 0 && graphs.ContainsKey(sharedRoot))
-                {
-                    var totalSize = graphs[sharedRoot].Sum(m => m.Bytes);
-                    if (totalSize < config.MinSize)
-                    {
-                        foreach (var module in graphs[sharedRoot].ToList())
-                        {
-                            if (moduleParents.TryGetValue(module, out var parents))
-                            {
-                                foreach (var parent in parents)
-                                {
-                                    if (graphs.TryGetValue(parent, out var parentModules))
-                                    {
-                                        parentModules.Remove(sharedRoot);
-                                        parentModules.Add(module);
-                                    }
-                                }
-                            }
-                        }
-
-                        graphs.Remove(sharedRoot);
                     }
                 }
             }

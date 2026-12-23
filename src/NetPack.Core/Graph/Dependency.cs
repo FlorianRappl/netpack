@@ -1,6 +1,8 @@
 namespace NetPack.Graph;
 
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 using static NetPack.Helpers;
 
@@ -10,9 +12,16 @@ public sealed class Dependency(string location, JsonElement meta, bool useBrowse
 
     public string Location => location;
 
-    public string Name => meta.GetProperty("name").GetString()!;
+    // A package.json within a package often consists of nothing but an entry point.
+    public string Name => GetString("name") ?? Path.GetFileName(Path.GetDirectoryName(location))!;
 
-    public string Version => meta.GetProperty("version").GetString()!;
+    public string Version => GetString("version") ?? "";
+
+    private string? GetString(string name)
+        => meta.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+
+    /// <summary>The stylesheet of the package, from the package.json <c>style</c> field.</summary>
+    public string? Style => GetString("style") is { } style ? CombinePath(Path.GetDirectoryName(location)!, style) : null;
 
     /// <summary>The declared license as an SPDX id, from the package.json
     /// <c>license</c> field (string or <c>{ "type": … }</c>) or the legacy
@@ -50,7 +59,26 @@ public sealed class Dependency(string location, JsonElement meta, bool useBrowse
         }
     }
 
-    public string Entry => CombinePath(Path.GetDirectoryName(location)!, GetEntry(meta, useBrowserField));
+    private readonly Lazy<string> _entry = new(() =>
+    {
+        var entries = GetEntries(location, meta, GetFields(useBrowserField)).ToList();
+        return entries.Find(File.Exists) ?? entries[0];
+    });
+
+    public string Entry => _entry.Value;
+
+    /// <summary>
+    /// What the fields for the entry point refer to, the preferred one first. Packages do
+    /// not always ship everything that is mentioned in there (<c>source</c> in particular),
+    /// and leave out the extension at times.
+    /// </summary>
+    internal IEnumerable<string> Entries => GetEntries(location, meta, GetFields(useBrowserField));
+
+    /// <summary>The same for those who use <c>require</c>.</summary>
+    internal IEnumerable<string> CommonJsEntries => GetEntries(location, meta, useBrowserField ? ["browser", "main"] : ["main"]);
+
+    /// <summary>True if this is the package with the given name.</summary>
+    internal bool IsNamed(string name) => GetString("name") == name;
 
     /// <summary>
     /// True when the package declares an <c>exports</c> field. When present it is
@@ -84,6 +112,24 @@ public sealed class Dependency(string location, JsonElement meta, bool useBrowse
         }
 
         return CombinePath(Path.GetDirectoryName(location)!, target);
+    }
+
+    /// <summary>
+    /// Resolves a <c>#name</c> from within the package through its <c>imports</c> field.
+    /// Returns an absolute file path, the name of another package (or a module of the
+    /// runtime), or null when there is no such entry.
+    /// </summary>
+    internal string? ResolveImport(string specifier, IReadOnlyList<string> conditions)
+    {
+        if (!meta.TryGetProperty("imports", out var imports) || imports.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var target = ResolveSubpathMap(imports, specifier, conditions);
+        return target?.StartsWith("./", StringComparison.Ordinal) == true
+            ? CombinePath(Path.GetDirectoryName(location)!, target)
+            : target;
     }
 
     private static string? ResolveExports(JsonElement exports, string subpath, IReadOnlyList<string> conditions)
@@ -219,27 +265,79 @@ public sealed class Dependency(string location, JsonElement meta, bool useBrowse
         }
         else if (sideEffects.ValueKind == JsonValueKind.Array)
         {
-            var parentDir = Path.GetDirectoryName(location)!;
-
-            foreach (var entry in sideEffects.EnumerateArray())
-            {
-                var str = entry.GetString();
-
-                if (str is not null)
-                {
-                    var path = Path.Combine(parentDir, str);
-
-                    if (file == path)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
+            var path = Path.GetRelativePath(Path.GetDirectoryName(location)!, file).Replace('\\', '/');
+            return _sideEffectPatterns.Value.Any(m => m.IsMatch(path));
+        }
+        else if (sideEffects.ValueKind == JsonValueKind.String)
+        {
+            return ToPattern(sideEffects.GetString()!).IsMatch(Path.GetRelativePath(Path.GetDirectoryName(location)!, file).Replace('\\', '/'));
         }
 
         return true;
+    }
+
+    private readonly Lazy<List<Regex>> _sideEffectPatterns = new(() => meta.GetProperty("sideEffects").EnumerateArray()
+        .Where(m => m.ValueKind == JsonValueKind.String)
+        .Select(m => ToPattern(m.GetString()!))
+        .ToList());
+
+    /// <summary>
+    /// Translates a glob, such as <c>./src/**/*.js</c> or <c>*.{css,scss}</c>, for paths
+    /// that are relative to the package. One without a directory applies everywhere.
+    /// </summary>
+    private static Regex ToPattern(string glob)
+    {
+        glob = glob.StartsWith("./", StringComparison.Ordinal) ? glob[2..] : glob.Contains('/') ? glob.TrimStart('/') : $"**/{glob}";
+        var pattern = new StringBuilder("^");
+        var groups = 0;
+
+        for (var i = 0; i < glob.Length; i++)
+        {
+            switch (glob[i])
+            {
+                case '*' when i + 1 < glob.Length && glob[i + 1] == '*':
+                    i++;
+
+                    if (i + 1 < glob.Length && glob[i + 1] == '/')
+                    {
+                        i++;
+                        pattern.Append("(?:[^/]*/)*");
+                    }
+                    else
+                    {
+                        pattern.Append(".*");
+                    }
+
+                    break;
+                case '*':
+                    pattern.Append("[^/]*");
+                    break;
+                case '?':
+                    pattern.Append("[^/]");
+                    break;
+                case '{':
+                    groups++;
+                    pattern.Append("(?:");
+                    break;
+                case ',' when groups > 0:
+                    pattern.Append('|');
+                    break;
+                case '}' when groups > 0:
+                    groups--;
+                    pattern.Append(')');
+                    break;
+                default:
+                    pattern.Append(Regex.Escape(glob[i].ToString()));
+                    break;
+            }
+        }
+
+        while (groups-- > 0)
+        {
+            pattern.Append(')');
+        }
+
+        return new Regex(pattern.Append('$').ToString(), RegexOptions.CultureInvariant);
     }
 
     /// <summary>The outcome of consulting a package's <c>browser</c> object-map for
@@ -368,28 +466,21 @@ public sealed class Dependency(string location, JsonElement meta, bool useBrowse
         return path;
     }
 
-    private static string GetEntry(JsonElement jsonObj, bool useBrowserField)
+    private static string[] GetFields(bool useBrowserField)
+        => useBrowserField ? ["browser", "source", "module", "main"] : ["source", "module", "main"];
+
+    private static IEnumerable<string> GetEntries(string location, JsonElement jsonObj, string[] fields)
     {
-        if (useBrowserField && jsonObj.TryGetProperty("browser", out var browserProperty) && browserProperty.ValueKind == JsonValueKind.String)
+        var directory = Path.GetDirectoryName(location)!;
+
+        foreach (var field in fields)
         {
-            return browserProperty.GetString()!;
+            if (jsonObj.TryGetProperty(field, out var property) && property.ValueKind == JsonValueKind.String && property.GetString() is { Length: > 0 } value)
+            {
+                yield return CombinePath(directory, value);
+            }
         }
 
-        if (jsonObj.TryGetProperty("source", out var sourceProperty) && sourceProperty.ValueKind == JsonValueKind.String)
-        {
-            return sourceProperty.GetString()!;
-        }
-
-        if (jsonObj.TryGetProperty("module", out var moduleProperty) && moduleProperty.ValueKind == JsonValueKind.String)
-        {
-            return moduleProperty.GetString()!;
-        }
-
-        if (jsonObj.TryGetProperty("main", out var mainProperty) && mainProperty.ValueKind == JsonValueKind.String)
-        {
-            return mainProperty.GetString()!;
-        }
-
-        return "index.js";
+        yield return CombinePath(directory, "index.js");
     }
 }

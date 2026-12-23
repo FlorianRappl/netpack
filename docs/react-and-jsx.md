@@ -14,7 +14,7 @@ Out of the box, netpack picks the default JSX runtime from your dependencies:
 - if `preact` is present and `react` is not, JSX lowers to `Preact.h`
   (fragments: `Preact.Fragment`).
 
-In the Preact case, netpack also auto-injects `import Preact from "preact"`
+In the Preact case, netpack also auto-injects `import * as Preact from "preact"`
 for modules that contain JSX and don't already define a top-level `Preact`
 binding.
 
@@ -39,7 +39,7 @@ Preact-only default output:
 export const a = <div />;
 
 // out:
-import Preact from "preact";
+import * as Preact from "preact";
 export const a = Preact.h("div");
 ```
 
@@ -104,6 +104,13 @@ export const a = <>{child}</>;
 `tsconfig.json`'s `jsxFactory`, which overrides the `React.createElement`
 or auto-detected dependency default.
 
+## Imports in TypeScript
+
+In a `.ts`/`.tsx` file, an import that is not used, or only used as a type, is removed —
+`import { Props } from './props'` does not need the `type` keyword. As in TypeScript,
+`"verbatimModuleSyntax": true` in the `tsconfig.json` keeps everything that isn't
+marked with `type`.
+
 ## React Fast Refresh in the dev server
 
 Running `netpack serve` with `react-refresh` installed and resolvable from
@@ -116,6 +123,10 @@ to configure beyond having the package available:
 npm i -D react-refresh
 npx netpack serve src/index.html
 ```
+
+State is preserved as long as a component keeps its hooks: once you add, remove
+or reorder them (or change the initial value of a `useState`), the component is
+mounted anew. The same goes for the components that use a custom hook you edit.
 
 If `react-refresh` isn't resolvable, `serve` still hot-updates modules —
 component instances just remount instead of preserving state, and it falls

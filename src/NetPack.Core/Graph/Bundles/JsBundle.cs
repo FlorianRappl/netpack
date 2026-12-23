@@ -28,41 +28,12 @@ using GraphNode = NetPack.Graph.Node;
 /// reload. In optimizing builds the whole thing is run through the
 /// <see cref="Mangler"/> and printed compactly.
 /// </summary>
-public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags flags) : Bundle(context, root, flags)
+public sealed partial class JsBundle(BundlerContext context, GraphNode root, BundleFlags flags) : Bundle(context, root, flags)
 {
     // Runtime symbols. These live at module scope and are intentionally short;
     // the mangler leaves module-scope names alone, so we keep them tiny here.
     private const string Registry = JsRuntime.Registry;
     private const string Require = JsRuntime.Require;
-
-    /// <summary>
-    /// True when an import carries no runtime module and must be erased entirely:
-    /// an <c>import type …</c> declaration, or one whose every named specifier is
-    /// an individual <c>type</c> import. A side-effect import (<c>import "x"</c>,
-    /// no specifiers) is never type-erased.
-    /// </summary>
-    private static bool IsTypeErasedImport(Ast.ImportDeclaration node)
-    {
-        if (node.TypeOnly)
-        {
-            return true;
-        }
-
-        if (node.Specifiers.Count == 0)
-        {
-            return false;
-        }
-
-        foreach (var specifier in node.Specifiers)
-        {
-            if (specifier is not Ast.ImportSpecifier { TypeOnly: true })
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     public override Task<Stream> CreateStream(OutputOptions options)
     {
@@ -74,26 +45,21 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
     {
         SourceMap = null;
 
-        // Render cache: skip transpile + print + mangle for unchanged chunks.
-        if (TryGetRenderCache(options) is { } cached)
+        var format = JsModuleFormats.For(options.Format, options.PublicPath);
+        format.BundleName = BaseName;
+        var transpiler = new JsxToJavaScriptTranspiler(this, format, options);
+
+        // Render cache: skip transpile + print for unchanged chunks.
+        var signature = _context.RenderCache is not null ? transpiler.GetRenderSignature() : null;
+
+        if (signature is not null && _context.RenderCache?.Get(Name, signature) is { } cached)
         {
-            // When source maps were emitted, the cache stores the map bytes
-            // alongside the bundle bytes (separator: first 4 bytes are map length).
-            if (options.WithSourceMaps && cached.Length > 4)
-            {
-                var mapLen = BitConverter.ToInt32(cached, 0);
-                if (mapLen > 0 && mapLen <= cached.Length - 4)
-                {
-                    SourceMap = new byte[mapLen];
-                    Array.Copy(cached, 4, SourceMap, 0, mapLen);
-                    return Encoding.UTF8.GetString(cached.AsSpan(4 + mapLen));
-                }
-            }
-            return Encoding.UTF8.GetString(cached);
+            // The length of the source map (0 for none), the map and finally the code.
+            var length = BitConverter.ToInt32(cached, 0);
+            SourceMap = length > 0 ? cached[4..(4 + length)] : null;
+            return Encoding.UTF8.GetString(cached.AsSpan(4 + length));
         }
 
-        var format = JsModuleFormats.For(options.Format, options.PublicPath);
-        var transpiler = new JsxToJavaScriptTranspiler(this, format, options);
         var ast = transpiler.Transpile();
 
         if (options.IsOptimizing)
@@ -120,21 +86,10 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         VerifyOutput(code);
 
-        // Cache rendered bytes. When source maps are enabled, prepend the map
-        // prepend the source map bytes with a 4-byte length header so the cache
-        // hit path can recover the map.
-        var codeBytes = Encoding.UTF8.GetBytes(code);
-        if (SourceMap is { } map)
+        if (signature is not null)
         {
-            var combined = new byte[4 + map.Length + codeBytes.Length];
-            BitConverter.TryWriteBytes(combined.AsSpan(0, 4), map.Length);
-            Array.Copy(map, 0, combined, 4, map.Length);
-            Array.Copy(codeBytes, 0, combined, 4 + map.Length, codeBytes.Length);
-            PutRenderCache(options, combined);
-        }
-        else
-        {
-            PutRenderCache(options, codeBytes);
+            var map = SourceMap ?? [];
+            _context.RenderCache?.Put(Name, signature, [.. BitConverter.GetBytes(map.Length), .. map, .. Encoding.UTF8.GetBytes(code)]);
         }
 
         return code;
@@ -210,6 +165,16 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
         }
     }
 
+    /// <summary>The shared chunks this bundle needs, in the order of their names (the
+    /// bundles themselves are kept in no particular one).</summary>
+    private List<Bundle> GetSharedBundles()
+    {
+        var items = new HashSet<GraphNode>(Items);
+        return [.. _context.Bundles.Values
+            .Where(m => m.IsShared && m != this && items.Contains(m.Root))
+            .OrderBy(m => m.Name, StringComparer.Ordinal)];
+    }
+
     /// <summary>
     /// Opt-in self-check (set <c>NETPACK_VERIFY=1</c>): re-parses the generated
     /// bundle and reports the first location where it is not valid JavaScript.
@@ -243,134 +208,49 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
     private static Ast.StringLiteral MakeString(string text) => new(text, text);
 
-    internal sealed class JsxToJavaScriptTranspiler(JsBundle bundle, JsModuleFormat format, OutputOptions options) : Ast.AstRewriter
+    internal sealed partial class JsxToJavaScriptTranspiler(JsBundle bundle, JsModuleFormat format, OutputOptions options) : Ast.AstRewriter
     {
         private readonly JsBundle _bundle = bundle;
         private readonly bool _reloading = options.IsReloading;
         private readonly JsModuleFormat _format = format;
         private readonly OutputOptions _options = options;
-        private JsFragment? _current;
-        private bool _currentUsesJsx;
+        private JsFragment _current = null!;
 
         public Ast.SourceFile Transpile()
         {
             var context = _bundle._context;
             var fragments = context.JsFragments;
-            var imports = new List<Ast.Statement>();
+            var imports = _bundleImports;
             var registrations = new List<Ast.Node>();
             var trailer = new List<Ast.Statement>();
-            var exportNodes = _bundle.Items;
-            var referenced = context.Bundles.Values
-                .Where(m => m.IsShared && m != _bundle && _bundle.Items.Contains(m.Root))
-                .ToList();
-
+            var referenced = _bundle.GetSharedBundles();
             var sharedNames = new List<string>();
-            var index = 0;
+            var duplicates = new List<ModuleLink>();
+
             foreach (var reference in referenced)
             {
-                var name = $"__s{index++}";
-                imports.Add(_format.ImportSharedBundle(new Ast.Identifier(name), reference.GetFileName()));
+                var name = $"__s{sharedNames.Count}";
+                imports.Add(_format.ImportSharedBundle(new Ast.Identifier(name), reference));
                 sharedNames.Add(name);
             }
 
-            foreach (var node in exportNodes)
+            foreach (var node in _bundle.Items)
             {
-                if (!fragments.TryGetValue(node, out var fragment))
+                if (!fragments.TryGetValue(node, out var fragment) || _links.Get(node) is not { } link)
                 {
                     continue;
                 }
 
-                if (fragment is JsExternalFragment)
+                if (_links.Duplicates.Contains(node))
                 {
-                    // An external is part of every bundle that imports it (it is never
-                    // moved to a shared chunk), but lowering and mangling work in place.
-                    // Give each bundle its own copy; otherwise the names picked for one
-                    // bundle leak into the next.
-                    fragment = JsExternalFragment.CreateFrom(node);
+                    fragment = fragment.Copy();
+                    duplicates.Add(link);
                 }
 
-                _current = fragment;
-
-                // Codegen cache: skip Visit() for unchanged modules.
-                List<Ast.Statement> loweredBody;
-                var codegenCache = context.CodegenCache;
-                var cacheKey = fragment.ContentHash;
-
-                if (codegenCache is not null && cacheKey is not null)
-                {
-                    if (codegenCache.Get(fragment.Root.FileName, cacheKey) is { } entry)
-                    {
-                        loweredBody = entry.Body;
-                        _currentUsesJsx = entry.UsesJsx;
-                    }
-                    else
-                    {
-                        (loweredBody, _currentUsesJsx) = VisitAndLower(fragment);
-                        codegenCache.Put(fragment.Root.FileName, cacheKey, loweredBody, _currentUsesJsx, null);
-                    }
-                }
-                else
-                {
-                    (loweredBody, _currentUsesJsx) = VisitAndLower(fragment);
-                }
-
-                var body = new List<Ast.Statement>();
-
-                foreach (var statement in loweredBody)
-                {
-                    if (statement is Ast.EmptyStatement || statement is Ast.TypeOnlyDeclaration)
-                    {
-                        // erased
-                    }
-                    else if (statement is Ast.ImportDeclaration importDeclaration)
-                    {
-                        // A type-only import (`import type …`, or one whose every
-                        // specifier is `type`) carries no runtime module — erase it.
-                        // It is unresolved (the graph visitor never reported it), so
-                        // without this it would wrongly be treated as an external.
-                        if (IsTypeErasedImport(importDeclaration))
-                        {
-                            // erased
-                        }
-                        else
-                        {
-                            // Hoist real ESM imports (e.g. externals) to the bundle top;
-                            // factories close over them. The format decides how the
-                            // import is expressed.
-                            imports.Add(_format.RewriteExternalImport(importDeclaration));
-                        }
-                    }
-                    else if (statement is Ast.ExportNamedDeclaration decl && decl.Declaration is not null)
-                    {
-                        var identifier = GetIdentifierOf(decl.Declaration);
-                        if (identifier is not null)
-                        {
-                            body.Add(decl.Declaration);
-                            body.Add(new Ast.ExpressionStatement(SetExport(new Ast.Identifier(identifier.Name), new Ast.Identifier(identifier.Name))));
-                        }
-                    }
-                    else if (!IsExportDeclaration(statement))
-                    {
-                        body.Add(statement);
-                    }
-                }
-
-                // On the web there is no `__dirname`/`__filename`; define them per
-                // module (a local `var` naturally shadows the missing global without
-                // touching `obj.__dirname` property accesses) so CommonJS packages
-                // that reference them don't throw a ReferenceError on load.
-                MaybeDefineDirname(node, body);
-
+                Begin(link, fragment);
                 var id = GetId(node);
-
-                // React Fast Refresh: instrument user component modules so their
-                // component registrations and accept boundary are in place.
-                if (_reloading && context.ReactRefresh && !node.FileName.Contains("node_modules"))
-                {
-                    body = ReactRefresh.Instrument(body, id);
-                }
-
-                var factory = MakeFactoryArrow(body);
+                var (body, factorySource) = LowerCached(node);
+                var factory = MakeFactoryArrow(body, link.IsAsync);
 
                 // Tag the factory body with the module's source so the printer can
                 // attribute generated positions back to the original file.
@@ -380,7 +260,7 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
                 {
                     // Capture the pre-mangle factory source so the dev server can
                     // diff and hot-swap this module later.
-                    _bundle._context.ModuleFactories[id] = JsPrinter.Print(factory, PrinterOptions.Pretty);
+                    context.ModuleFactories[id] = factorySource ?? JsPrinter.Print(factory, PrinterOptions.Pretty);
                 }
 
                 registrations.Add(new Ast.Property(IdLiteral(id), factory, Ast.PropertyKind.Init, computed: false, shorthand: false, method: false));
@@ -396,15 +276,12 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
             {
                 trailer.AddRange(_format.ExportRegistry(new Ast.Identifier(Registry)));
             }
-            else if (fragments.TryGetValue(_bundle.Root, out var rootFragment))
+            else if (_links.Get(_bundle.Root) is { } root)
             {
-                var rootRequire = new Ast.CallExpression(
-                    new Ast.Identifier(Require),
-                    new List<Ast.Expression> { IdLiteral(GetId(rootFragment.Root)) }, false);
-                trailer.AddRange(_format.ExportRoot(rootRequire, rootFragment.ExportNames));
+                trailer.AddRange(_format.ExportRoot(LoadRoot(root), GetRootExports(root)));
             }
 
-            var nativeRequire = ResolveNativeRequire();
+            var nativeRequire = ResolveNativeRequire(referenced);
 
             // For ESM output the createRequire binding is hoisted with the other
             // imports (an ESM import can't sit after the registry statement); the
@@ -419,11 +296,20 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
                     MakeString("node:module"), false));
             }
 
-            var runtime = BuildRuntime(sharedNames, nativeRequire);
+            var runtime = BuildRuntime(sharedNames, nativeRequire, GetHelpers(referenced));
 
-            // Install the Fast Refresh runtime once, right after the require
-            // runtime and before the entry module executes.
-            if (_reloading && !_bundle.IsShared && context.ReactRefresh && context.ReactRefreshRuntime is { } refreshRuntime)
+            if (duplicates.Count > 0)
+            {
+                runtime.InsertRange(0, FormatSupport.Parse(JsRuntime.ShareInstances(
+                    Hash.Short(string.Concat(duplicates.Select(m => $"{GetId(m.Node)}:{m.Fragment.Ast.Source}\0")), 12),
+                    duplicates.Select(m => GetId(m.Node)))));
+            }
+
+            // Install the Fast Refresh runtime right after the require runtime and
+            // before the entry module executes. This is up to the scripts of the page. What
+            // they load on demand comes too late for it.
+            if (_reloading && !_bundle.IsShared && context.ReactRefresh && context.ReactRefreshRuntime is { } refreshRuntime
+                && referenced.Append(_bundle).Any(m => m.Items.Contains(refreshRuntime)))
             {
                 runtime.AddRange(ReactRefresh.BuildSetup(GetId(refreshRuntime)));
             }
@@ -439,49 +325,190 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         private int GetId(GraphNode node) => _bundle._context.GetModuleId(node);
 
-        /// <summary>
-        /// Clones the fragment's AST before visiting to avoid mutating the
-        /// cached parse result (RewriteList modifies the body list in place).
-        /// Returns the lowered body and whether JSX was used.
-        /// </summary>
-        private (List<Ast.Statement> Body, bool UsesJsx) VisitAndLower(JsFragment fragment)
+        /// <summary>Collects what the modules this bundle can run ask from the runtime.
+        /// Those of a chunk count, too, as it does not bring a runtime.</summary>
+        private RuntimeHelpers GetHelpers(IReadOnlyList<Bundle> referenced)
         {
-            _currentUsesJsx = false;
-            // Clone: Visit() mutates the body list in place via RewriteList.
-            var source = new Ast.SourceFile(
-                fragment.Ast.FileName,
-                new List<Ast.Statement>(fragment.Ast.Body),
-                fragment.Ast.Diagnostics,
-                fragment.Ast.Source);
-            var ast = (Ast.SourceFile)Visit(source)!;
-            ast = InjectAutoJsxImport(ast, fragment, _currentUsesJsx);
-            return (new List<Ast.Statement>(ast.Body), _currentUsesJsx);
+            var helpers = RuntimeHelpers.None;
+
+            foreach (var node in referenced.Append(_bundle).SelectMany(m => m.Items))
+            {
+                if (_links.Get(node) is { } link)
+                {
+                    helpers |= link.Helpers;
+
+                    if (IsMarked(link))
+                    {
+                        helpers |= RuntimeHelpers.Mark;
+                    }
+                }
+            }
+
+            if (_links.Get(_bundle.Root) is { IsAsync: true })
+            {
+                helpers |= RuntimeHelpers.Async;
+            }
+
+            return _format.HasRawExternals ? helpers & ~RuntimeHelpers.External : helpers;
+        }
+
+        /// <summary>Lowers the current module, or takes what a previous build made of it.</summary>
+        private (List<Ast.Statement> Body, string? FactorySource) LowerCached(GraphNode node)
+        {
+            var cache = _bundle._context.CodegenCache;
+            var signature = cache is not null && CanReuse() ? GetSignature(_link) : null;
+
+            if (cache is null || signature is null)
+            {
+                return (Lower(node), null);
+            }
+
+            if (cache.Get(node.FileName, signature) is { } entry)
+            {
+                return (entry.Body, entry.FactorySource);
+            }
+
+            var body = Lower(node);
+            var source = _reloading ? JsPrinter.Print(MakeFactoryArrow(body, _link.IsAsync), PrinterOptions.Pretty) : null;
+            cache.Put(node.FileName, signature, body, source);
+            return (body, source);
+        }
+
+        private List<Ast.Statement> Lower(GraphNode node)
+        {
+            var body = _current is JsExternalFragment
+                ? LowerExternal(node)
+                : _link.IsEsModule
+                ? LowerEsModule(_current.Ast.Body)
+                : LowerCommonJs(_current);
+
+            // On the web there is no `__dirname`/`__filename`; define them per
+            // module (a local `var` naturally shadows the missing global without
+            // touching `obj.__dirname` property accesses) so CommonJS packages
+            // that reference them don't throw a ReferenceError on load.
+            MaybeDefineDirname(node, body);
+
+            // React Fast Refresh: instrument user component modules so their
+            // component registrations and accept boundary are in place.
+            if (_reloading && _bundle._context.ReactRefresh && !node.FileName.Contains("node_modules"))
+            {
+                body = ReactRefresh.Instrument(body, GetId(node), _moduleName, _exportsName);
+            }
+
+            if (_link.IsEsModule && !_format.IsStrict)
+            {
+                body.Insert(0, new Ast.ExpressionStatement(MakeString("use strict")));
+            }
+
+            return body;
+        }
+
+        private List<Ast.Statement> LowerCommonJs(JsFragment fragment)
+        {
+            var body = new List<Ast.Statement>(fragment.Ast.Body.Count);
+
+            foreach (var statement in fragment.Ast.Body)
+            {
+                if (statement is not (Ast.EmptyStatement or Ast.TypeOnlyDeclaration))
+                {
+                    body.Add((Ast.Statement)Visit(statement)!);
+                }
+            }
+
+            return body;
+        }
+
+        /// <summary>
+        /// Makes something that is not part of the bundle available as a module:
+        /// <c>module.exports = _a1b2c3;</c>, i.e. what was imported at the top.
+        /// </summary>
+        private List<Ast.Statement> LowerExternal(GraphNode node)
+        {
+            var local = new Ast.Identifier($"_{Hash.Short(node.FileName)}");
+            _bundleImports.Add(_format.ImportExternal(local, node.FileName));
+            var exports = new Ast.MemberExpression(new Ast.Identifier("module"), new Ast.Identifier("exports"), false, false);
+            var value = _format.HasRawExternals ? new Ast.Identifier(local.Name) : (Ast.Expression)RuntimeCall("x", new Ast.Identifier(local.Name));
+            return [new Ast.ExpressionStatement(new Ast.AssignmentExpression(TokenKind.Equals, exports, value))];
+        }
+
+        private Ast.Expression LoadRoot(ModuleLink root)
+        {
+            var id = IdLiteral(GetId(root.Node));
+            var require = new Ast.Identifier(Require);
+
+            if (!root.IsAsync)
+            {
+                return new Ast.CallExpression(require, [id], false);
+            }
+
+            var load = new Ast.CallExpression(new Ast.MemberExpression(require, new Ast.Identifier("a"), false, false), [id], false);
+            return _format.CanAwait ? new Ast.AwaitExpression(load) : load;
+        }
+
+        private RootExports GetRootExports(ModuleLink root)
+        {
+            if (!root.HasKnownExports)
+            {
+                return new RootExports(false, [], []);
+            }
+
+            var provided = new List<string>();
+            FindProvidedStars(root, provided, []);
+            return new RootExports(true, _links.GetExportNames(root.Node, out _), provided);
+        }
+
+        // Nobody knows the names behind `export * from "react"` if that is an external.
+        private void FindProvidedStars(ModuleLink link, List<string> names, HashSet<GraphNode> seen)
+        {
+            if (!seen.Add(link.Node))
+            {
+                return;
+            }
+
+            foreach (var statement in link.Fragment.Ast.Body)
+            {
+                if (statement is Ast.ExportAllDeclaration { Exported: null } all)
+                {
+                    if (!link.Fragment.Replacements.TryGetValue(all, out var target))
+                    {
+                        names.Add(all.Source.Value);
+                    }
+                    else if (_links.Get(target) is { } next)
+                    {
+                        if (next.Fragment is JsExternalFragment)
+                        {
+                            names.Add(target.FileName);
+                        }
+                        else
+                        {
+                            FindProvidedStars(next, names, seen);
+                        }
+                    }
+                }
+            }
         }
 
         private static Ast.NumericLiteral IdLiteral(int id) => new(id.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-        private static bool IsExportDeclaration(Ast.Statement statement)
-            => statement is Ast.ExportNamedDeclaration or Ast.ExportDefaultDeclaration or Ast.ExportAllDeclaration;
-
         // -- registry + runtime --------------------------------------------
 
-        private static Ast.ArrowFunctionExpression MakeFactoryArrow(List<Ast.Statement> body)
+        private Ast.ArrowFunctionExpression MakeFactoryArrow(List<Ast.Statement> body, bool isAsync)
         {
             var parameters = new List<Ast.Parameter>
             {
-                Param(new Ast.Identifier("module")),
-                Param(new Ast.Identifier("exports")),
-                Param(new Ast.Identifier("require")),
+                Param(new Ast.Identifier(_moduleName)),
+                Param(new Ast.Identifier(_exportsName)),
+                Param(new Ast.Identifier(_requireName)),
             };
-            return new Ast.ArrowFunctionExpression(parameters, new Ast.BlockStatement(body), false);
+            return new Ast.ArrowFunctionExpression(parameters, new Ast.BlockStatement(body), isAsync);
         }
 
         /// <summary>Builds the runtime prelude by writing it as ordinary JS and
         /// parsing it, so the printer and mangler treat it like any other code
         /// (its locals get shortened; the module-scope <c>__r</c>/<c>__m</c> stay).</summary>
-        private List<Ast.Statement> BuildRuntime(IReadOnlyList<string> sharedNames, JsRuntime.NativeRequire nativeRequire)
+        private List<Ast.Statement> BuildRuntime(IReadOnlyList<string> sharedNames, JsRuntime.NativeRequire nativeRequire, RuntimeHelpers helpers)
         {
-            var source = JsRuntime.Build(_bundle.IsShared, sharedNames, _reloading, nativeRequire);
+            var source = JsRuntime.Build(_bundle.IsShared, sharedNames, _reloading, nativeRequire, helpers);
             if (source.Length == 0)
             {
                 return new List<Ast.Statement>();
@@ -494,11 +521,11 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
         /// <summary>
         /// Picks the runtime's dynamic-<c>require</c> fallback for this bundle: only
         /// when the bundle actually left a dynamic <c>require</c> in place and the
-        /// target platform provides a real require — ambient for CommonJS output, a
-        /// synthesized <c>createRequire</c> for ESM. The web (and UMD/SystemJS
-        /// output) get none.
+        /// target platform provides a real require — ambient for CommonJS output (which
+        /// UMD is, too, on such a platform), a synthesized <c>createRequire</c> for ESM.
+        /// The web and SystemJS output get none.
         /// </summary>
-        private JsRuntime.NativeRequire ResolveNativeRequire()
+        private JsRuntime.NativeRequire ResolveNativeRequire(IReadOnlyList<Bundle> referenced)
         {
             if (_bundle.IsShared || !_bundle._context.Platform.SupportsNativeRequire)
             {
@@ -506,7 +533,7 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
             }
 
             var fragments = _bundle._context.JsFragments;
-            var hasDynamicRequire = _bundle.Items.Any(
+            var hasDynamicRequire = referenced.Append(_bundle).SelectMany(m => m.Items).Any(
                 node => fragments.TryGetValue(node, out var fragment) && fragment.HasDynamicRequire);
 
             if (!hasDynamicRequire)
@@ -516,7 +543,7 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
             return _options.Format switch
             {
-                ModuleFormat.CommonJs => JsRuntime.NativeRequire.Ambient,
+                ModuleFormat.CommonJs or ModuleFormat.Umd => JsRuntime.NativeRequire.Ambient,
                 ModuleFormat.Esm => JsRuntime.NativeRequire.CreateRequire,
                 _ => JsRuntime.NativeRequire.None,
             };
@@ -531,17 +558,34 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
         /// </summary>
         private void MaybeDefineDirname(GraphNode node, List<Ast.Statement> body)
         {
-            if (!_bundle._context.Platform.ShimDirname || _current?.Ast.Source is not { Length: > 0 } source)
+            var shims = _bundle._context.Platform.ShimDirname;
+
+            // An ES module file does not have them on Node either.
+            if ((!shims && _options.Format != ModuleFormat.Esm) || _current.Ast.Source is not { Length: > 0 } source)
             {
                 return;
             }
 
-            var wantsDirname = source.Contains("__dirname", System.StringComparison.Ordinal);
-            var wantsFilename = source.Contains("__filename", System.StringComparison.Ordinal);
+            var wantsDirname = Wants("__dirname");
+            var wantsFilename = Wants("__filename");
             if (!wantsDirname && !wantsFilename)
             {
                 return;
             }
+
+            if (!shims)
+            {
+                // CommonJS code in ESM output: the location of the bundle.
+                body.Insert(0, new Ast.VariableStatement(Ast.VariableKind.Var, new[] { "dirname", "filename" }
+                    .Where(name => name == "dirname" ? wantsDirname : wantsFilename)
+                    .Select(name => new Ast.VariableDeclarator(new Ast.Identifier($"__{name}"),
+                        new Ast.MemberExpression(new Ast.MetaProperty("import", "meta"), new Ast.Identifier(name), false, false)))
+                    .ToList()));
+                return;
+            }
+
+            // Many ES modules bring their own: `const __dirname = dirname(…)`
+            bool Wants(string name) => source.Contains(name, System.StringComparison.Ordinal) && !IsTaken(name);
 
             var relative = System.IO.Path.GetRelativePath(_bundle._context.Root, node.FileName).Replace('\\', '/');
             var filename = "/" + relative;
@@ -563,14 +607,6 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         private static Ast.Parameter Param(Ast.Identifier id) => new(id, null, false);
 
-        private static Ast.Identifier? GetIdentifierOf(Ast.Statement declaration) => declaration switch
-        {
-            Ast.VariableStatement variable => variable.Declarations.Count > 0 ? variable.Declarations[0].Id as Ast.Identifier : null,
-            Ast.ClassDeclaration cls => cls.Id,
-            Ast.FunctionDeclaration func => func.Id,
-            _ => null,
-        };
-
         // -- constant folding ----------------------------------------------
 
         protected override Ast.Node VisitIfStatement(Ast.IfStatement node)
@@ -580,12 +616,12 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
                 if ((be.Operator == TokenKind.EqualsEqualsEquals && left.Value == right.Value) ||
                     (be.Operator == TokenKind.ExclamationEqualsEquals && left.Value != right.Value))
                 {
-                    return Visit(node.Consequent)!;
+                    return Visit(Constants.Select(node, isTrue: true))!;
                 }
                 if ((be.Operator == TokenKind.EqualsEqualsEquals && left.Value != right.Value) ||
                     (be.Operator == TokenKind.ExclamationEqualsEquals && left.Value == right.Value))
                 {
-                    return node.Alternate is not null ? Visit(node.Alternate)! : new Ast.EmptyStatement();
+                    return Visit(Constants.Select(node, isTrue: false))!;
                 }
             }
 
@@ -596,13 +632,9 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         protected override Ast.Node VisitImportExpression(Ast.ImportExpression node)
         {
-            if (_current?.Replacements.TryGetValue(node, out var referenceNode) ?? false)
-            {
-                var reference = _bundle.GetReference(referenceNode);
-                return _format.DynamicImport(_format.AutoReference(reference));
-            }
-
-            return base.VisitImportExpression(node);
+            return _current.Replacements.TryGetValue(node, out var target)
+                ? LowerDynamicImport(target)
+                : base.VisitImportExpression(node);
         }
 
         protected override Ast.Node VisitMemberExpression(Ast.MemberExpression node)
@@ -615,199 +647,89 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
                 && node.Property is Ast.Identifier { Name: "hot" }
                 && node.Object is Ast.MetaProperty { Meta: "import", Property: "meta" })
             {
-                return new Ast.MemberExpression(new Ast.Identifier("module"), new Ast.Identifier("hot"), false, false);
+                return new Ast.MemberExpression(new Ast.Identifier(_moduleName), new Ast.Identifier("hot"), false, false);
+            }
+
+            // `if (require.main === module)` asks whether the module is what was started.
+            if (!node.Computed
+                && node.Object is Ast.Identifier { Name: "require" }
+                && node.Property is Ast.Identifier { Name: "main" }
+                && _bundle is { IsPrimary: true }
+                && _bundle.Root == _link.Node)
+            {
+                return new Ast.Identifier(_moduleName);
+            }
+
+            if (!node.Computed && node.Object is Ast.MetaProperty { Meta: "import", Property: "meta" } && node.Property is Ast.Identifier meta)
+            {
+                return _format.ImportMeta(meta.Name) ?? base.VisitMemberExpression(node);
             }
 
             return base.VisitMemberExpression(node);
         }
 
-        protected override Ast.Node VisitImportDeclaration(Ast.ImportDeclaration node)
+        protected override Ast.Node Dispatch(Ast.Node node) => node switch
         {
-            if (_current?.Replacements.TryGetValue(node, out var reference) ?? false)
-            {
-                if (_bundle._context.Assets.TryGetValue(reference, out var asset) && node.Specifiers.Count == 1 && node.Specifiers[0] is Ast.ImportDefaultSpecifier specifier)
-                {
-                    var local = specifier.Local;
-                    var inline = _bundle.TryGetInlineDataUri(reference, _options);
-
-                    if (inline is not null)
-                    {
-                        return new Ast.VariableStatement(Ast.VariableKind.Const, new List<Ast.VariableDeclarator>
-                        {
-                            new Ast.VariableDeclarator(local, MakeString(inline)),
-                        });
-                    }
-
-                    var file = asset.GetFileName();
-                    var declarator = new Ast.VariableDeclarator(local, _format.AutoReference(file));
-                    return new Ast.VariableStatement(Ast.VariableKind.Const, new List<Ast.VariableDeclarator> { declarator });
-                }
-
-                var properties = new List<Ast.Node>();
-                var decls = new List<Ast.VariableDeclarator>();
-                Ast.Expression init = RequireCall(GetId(reference));
-
-                foreach (var spec in node.Specifiers)
-                {
-                    // `import { type Foo, bar }` — the `type` member is erased; only
-                    // the real bindings are destructured off the required module.
-                    if (spec is Ast.ImportSpecifier { TypeOnly: true })
-                    {
-                        continue;
-                    }
-
-                    if (spec is Ast.ImportNamespaceSpecifier)
-                    {
-                        var id = new Ast.Identifier(spec.Local.Name);
-                        decls.Add(new Ast.VariableDeclarator(id, init));
-                        init = id;
-                    }
-                    else
-                    {
-                        properties.Add(new Ast.Property(GetImportName(spec), spec.Local, Ast.PropertyKind.Init, false, false, false));
-                    }
-                }
-
-                if (properties.Count > 0)
-                {
-                    var variables = new Ast.ObjectExpression(properties);
-                    decls.Add(new Ast.VariableDeclarator(variables, init));
-                }
-
-                if (decls.Count > 0)
-                {
-                    return new Ast.VariableStatement(Ast.VariableKind.Const, decls);
-                }
-
-                return new Ast.ExpressionStatement(init);
-            }
-
-            return base.VisitImportDeclaration(node);
-        }
-
-        private static Ast.Node GetImportName(Ast.ImportSpecifierBase m) => m switch
-        {
-            // A fresh node: for `import { render }` the parser shares one Identifier
-            // for both the imported name and the local binding, so reusing it as the
-            // destructuring key would let the mangler rename the property key too
-            // (`{ render: render }` → `{ ga: ga }`), breaking the lookup.
-            Ast.ImportSpecifier { Imported: Ast.Identifier id } => new Ast.Identifier(id.Name),
-            Ast.ImportSpecifier spec => spec.Imported,
-            Ast.ImportDefaultSpecifier => new Ast.Identifier("default"),
-            _ => m.Local,
+            // Outside of functions, `this` is what a CommonJS module exports, but nothing in
+            // an ES module. A factory is an arrow function, so it would be that of the bundle.
+            Ast.ThisExpression when _functions == 0 => _link.IsEsModule
+                ? new Ast.UnaryExpression(TokenKind.VoidKeyword, new Ast.NumericLiteral("0"))
+                : new Ast.Identifier(_exportsName),
+            Ast.MetaProperty { Meta: "import", Property: "meta" } => _format.ImportMeta(null) ?? node,
+            _ => base.Dispatch(node),
         };
 
-        protected override Ast.Node VisitExportAllDeclaration(Ast.ExportAllDeclaration node)
+        // Nesting of functions (and alike) that have a `this` of their own.
+        private int _functions;
+
+        protected override Ast.Node VisitFunctionDeclaration(Ast.FunctionDeclaration node)
         {
-            if (_current?.Replacements.TryGetValue(node, out var reference) ?? false)
+            _functions++;
+            var result = base.VisitFunctionDeclaration(node);
+            _functions--;
+            return result;
+        }
+
+        protected override Ast.Node VisitFunctionExpression(Ast.FunctionExpression node)
+        {
+            _functions++;
+            var result = base.VisitFunctionExpression(node);
+            _functions--;
+            return result;
+        }
+
+        protected override Ast.Node VisitStaticBlock(Ast.StaticBlock node)
+        {
+            _functions++;
+            var result = base.VisitStaticBlock(node);
+            _functions--;
+            return result;
+        }
+
+        protected override Ast.Node VisitPropertyDefinition(Ast.PropertyDefinition node)
+        {
+            if (node.Computed)
             {
-                var payload = RequireCall(GetId(reference));
-                var objectAssign = new Ast.MemberExpression(new Ast.Identifier("Object"), new Ast.Identifier("assign"), false, false);
-                var call = new Ast.CallExpression(objectAssign, new List<Ast.Expression> { new Ast.Identifier("exports"), payload }, false);
-                return new Ast.ExpressionStatement(call);
+                node.Key = Visit(node.Key)!;
             }
 
+            foreach (var decorator in node.Decorators)
+            {
+                Visit(decorator);
+            }
+
+            _functions++;
+            node.Value = (Ast.Expression?)Visit(node.Value);
+            _functions--;
             return node;
         }
-
-        protected override Ast.Node VisitExportNamedDeclaration(Ast.ExportNamedDeclaration node)
-        {
-            if (_current?.Replacements.TryGetValue(node, out var reference) ?? false)
-            {
-                var require = RequireCall(GetId(reference));
-                var specs = node.Specifiers.Select(m => (Ast.Expression)SetExport(
-                    ExportKey(m.Exported),
-                    new Ast.MemberExpression(require, m.Local, m.Local is Ast.StringLiteral, false))).ToList();
-                return new Ast.ExpressionStatement(new Ast.SequenceExpression(specs));
-            }
-
-            if (node.Declaration is null)
-            {
-                var seq = node.Specifiers.Select(m => (Ast.Expression)SetExport(ExportKey(m.Exported), AsExpression(m.Local))).ToList();
-                return new Ast.ExpressionStatement(new Ast.SequenceExpression(seq));
-            }
-
-            // Recurse into the exported declaration so nested lowering (JSX,
-            // enums, dynamic imports, …) still applies; the Transpile loop then
-            // splits it into the declaration plus an `exports.x = x` assignment.
-            node.Declaration = (Ast.Statement)Visit(node.Declaration)!;
-            return node;
-        }
-
-        protected override Ast.Node VisitExportDefaultDeclaration(Ast.ExportDefaultDeclaration node)
-        {
-            var payload = Visit(node.Declaration)!;
-            return SetExport(new Ast.Identifier("default"), payload);
-        }
-
-        private static Ast.Expression AsExpression(Ast.Node node)
-            => node as Ast.Expression ?? new Ast.Identifier((node as Ast.Identifier)?.Name ?? string.Empty);
-
-        // A fresh key node for `exports.<name>`. The parser shares a single
-        // Identifier for a specifier's local and exported names (`export { foo }`),
-        // so reusing it as the property key would let the mangler rename the
-        // exported name along with the local reference.
-        private static Ast.Expression ExportKey(Ast.Node node) => node switch
-        {
-            Ast.Identifier id => new Ast.Identifier(id.Name),
-            Ast.StringLiteral s => s,
-            _ => AsExpression(node),
-        };
-
-        private static Ast.AssignmentExpression SetExport(Ast.Expression name, Ast.Expression expr)
-        {
-            var computed = name is Ast.StringLiteral;
-            var left = new Ast.MemberExpression(new Ast.Identifier("exports"), name, computed, false);
-            return new Ast.AssignmentExpression(TokenKind.Equals, left, expr);
-        }
-
-        private static Ast.Statement SetExport(Ast.Expression name, Ast.Node payload)
-        {
-            var computed = name is Ast.StringLiteral;
-
-            switch (payload)
-            {
-                case Ast.Expression expr:
-                    return new Ast.ExpressionStatement(SetExport(name, expr));
-                case Ast.FunctionDeclaration func:
-                {
-                    var left = new Ast.MemberExpression(new Ast.Identifier("exports"), name, computed, false);
-                    var fuxpr = new Ast.FunctionExpression(func.Id, func.Parameters, func.Body, func.Async, func.Generator);
-                    return new Ast.ExpressionStatement(new Ast.AssignmentExpression(TokenKind.Equals, left, fuxpr));
-                }
-                case Ast.ClassDeclaration cls:
-                {
-                    var left = new Ast.MemberExpression(new Ast.Identifier("exports"), name, computed, false);
-                    var cexpr = new Ast.ClassExpression(cls.Id, cls.SuperClass, cls.Body);
-                    return new Ast.ExpressionStatement(new Ast.AssignmentExpression(TokenKind.Equals, left, cexpr));
-                }
-                default:
-                    return payload as Ast.Statement ?? new Ast.EmptyStatement();
-            }
-        }
-
-        private static Ast.CallExpression RequireCall(int id)
-            => new(new Ast.Identifier("require"), new List<Ast.Expression> { IdLiteral(id) }, false);
 
         protected override Ast.Node VisitCallExpression(Ast.CallExpression node)
         {
             if (node.Callee is Ast.Identifier ident && node.Arguments.Count == 1 && ident.Name == "require" &&
-                (_current?.Replacements.TryGetValue(node, out var reference) ?? false))
+                _current.Replacements.TryGetValue(node, out var reference))
             {
-                if (_bundle._context.Assets.TryGetValue(reference, out var asset))
-                {
-                    var inline = _bundle.TryGetInlineDataUri(reference, _options);
-
-                    if (inline is not null)
-                    {
-                        return MakeString(inline);
-                    }
-
-                    var file = asset.GetFileName();
-                    return _format.AutoReference(file);
-                }
-
-                return new Ast.CallExpression(node.Callee, new List<Ast.Expression> { IdLiteral(GetId(reference)) }, false);
+                return Resolve(reference).Load();
             }
 
             return base.VisitCallExpression(node);
@@ -817,7 +739,6 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         protected override Ast.Node VisitJsxElement(Ast.JsxElement node)
         {
-            _currentUsesJsx = true;
             var elementNameArg = GetName(node.OpeningElement.Name);
 
             Ast.Expression attributesArg;
@@ -851,67 +772,10 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         protected override Ast.Node VisitJsxFragment(Ast.JsxFragment node)
         {
-            _currentUsesJsx = true;
             var factory = _current?.JsxFragmentFactory ?? "React.Fragment";
             var fragment = BuildQualifiedName(factory);
             var children = ConvertJsxChildren(node.Children);
             return ReactCreateElement(fragment, new Ast.NullLiteral(), children);
-        }
-
-        private static Ast.SourceFile InjectAutoJsxImport(Ast.SourceFile ast, JsFragment fragment, bool usesJsx)
-        {
-            var module = fragment.AutoJsxImportModule;
-            var identifier = fragment.AutoJsxImportIdentifier;
-
-            if (!usesJsx || string.IsNullOrEmpty(module) || string.IsNullOrEmpty(identifier))
-            {
-                return ast;
-            }
-
-            if (HasTopLevelBinding(ast, identifier))
-            {
-                return ast;
-            }
-
-            var import = new Ast.ImportDeclaration(
-                new List<Ast.ImportSpecifierBase> { new Ast.ImportDefaultSpecifier(new Ast.Identifier(identifier)) },
-                MakeString(module),
-                false);
-
-            var body = new List<Ast.Statement>(ast.Body.Count + 1) { import };
-            body.AddRange(ast.Body);
-            return new Ast.SourceFile(ast.FileName, body, ast.Diagnostics);
-        }
-
-        private static bool HasTopLevelBinding(Ast.SourceFile ast, string identifier)
-        {
-            foreach (var statement in ast.Body)
-            {
-                switch (statement)
-                {
-                    case Ast.ImportDeclaration import:
-                        foreach (var specifier in import.Specifiers)
-                        {
-                            if (specifier.Local.Name == identifier)
-                            {
-                                return true;
-                            }
-                        }
-                        break;
-                    case Ast.VariableStatement variable:
-                        if (variable.Declarations.Any(d => d.Id is Ast.Identifier id && id.Name == identifier))
-                        {
-                            return true;
-                        }
-                        break;
-                    case Ast.FunctionDeclaration { Id: not null } function when function.Id.Name == identifier:
-                        return true;
-                    case Ast.ClassDeclaration { Id: not null } cls when cls.Id.Name == identifier:
-                        return true;
-                }
-            }
-
-            return false;
         }
 
         private Ast.Node ConvertAttribute(Ast.JsxAttribute node)
@@ -924,7 +788,7 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
         private Ast.Expression ConvertJsxAttributeValue(Ast.Node value) => value switch
         {
             Ast.JsxExpressionContainer c => c.Expression is null ? new Ast.NullLiteral() : (Ast.Expression)Visit(c.Expression)!,
-            Ast.StringLiteral s => s,
+            Ast.StringLiteral s => MakeString(JsxLiterals.DecodeEntities(s.Value)),
             _ => (Ast.Expression)Visit(value)!,
         };
 
@@ -948,7 +812,7 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
 
         private Ast.Expression? ConvertJsxChild(Ast.Node child) => child switch
         {
-            Ast.JsxText t => string.IsNullOrWhiteSpace(t.Value) ? null : MakeString(t.Value),
+            Ast.JsxText t => JsxLiterals.NormalizeText(t.Value) is { } text ? MakeString(text) : null,
             Ast.JsxExpressionContainer c => c.Expression is null ? null : (Ast.Expression)Visit(c.Expression)!,
             Ast.JsxElement or Ast.JsxFragment => (Ast.Expression)Visit(child)!,
             _ => null,
@@ -991,7 +855,8 @@ public sealed class JsBundle(BundlerContext context, GraphNode root, BundleFlags
             {
                 return GetReference(member);
             }
-            if (name is Ast.JsxIdentifier ident && !string.IsNullOrEmpty(ident.Name) && char.IsUpper(ident.Name[0]))
+            // Only a lower case name (or that of a custom element) stands for itself.
+            if (name is Ast.JsxIdentifier { Name.Length: > 0 } ident && !char.IsAsciiLetterLower(ident.Name[0]) && !ident.Name.Contains('-'))
             {
                 return GetReference(name);
             }

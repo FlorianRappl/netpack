@@ -48,7 +48,8 @@ public class NodeRequireFallbackTests
             ("main.js", "const name = globalThis.x;\nexport const m = require(name);"));
 
         Assert.DoesNotContain("createRequire", output);
-        Assert.DoesNotContain("in __m", output);
+        // Fails as in Node, for code that can go without the module.
+        Assert.Contains("MODULE_NOT_FOUND", output);
     }
 
     [Fact]

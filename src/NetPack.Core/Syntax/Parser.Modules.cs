@@ -61,6 +61,11 @@ public sealed partial class Parser
         if (Keywords.IsIdentifierName(_current.Kind))
         {
             var local = ParseIdentifierName();
+            if (_options.TypeScript && Check(TokenKind.Equals))
+            {
+                var alias = ParseImportAlias(local, start);
+                return typeOnly ? MakeTypeOnly(start, alias.End, local.Name) : alias;
+            }
             specifiers.Add(new ImportDefaultSpecifier(local) { Start = local.Start, End = local.End });
             Match(TokenKind.Comma);
         }
@@ -93,10 +98,9 @@ public sealed partial class Parser
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
             var specStart = _current.Start;
-            var memberTypeOnly = false;
-            if (Check(TokenKind.TypeKeyword) && _options.TypeScript && Peek().Kind != TokenKind.Comma && Peek().Kind != TokenKind.CloseBrace && Peek().Kind != TokenKind.AsKeyword)
+            var memberTypeOnly = IsTypeOnlySpecifier();
+            if (memberTypeOnly)
             {
-                memberTypeOnly = true;
                 Advance();
             }
 
@@ -155,6 +159,30 @@ public sealed partial class Parser
         var start = _current.Start;
         Advance(); // consume 'export'
 
+        if (Check(TokenKind.At))
+        {
+            decorators = ParseDecorators();
+        }
+
+        // export = x; (the CommonJS export of TypeScript)
+        if (_options.TypeScript && Match(TokenKind.Equals))
+        {
+            var value = ParseExpression();
+            ConsumeSemicolon();
+            var target = new MemberExpression(new Identifier("module"), new Identifier("exports"), computed: false, optional: false);
+            return new ExpressionStatement(new AssignmentExpression(TokenKind.Equals, target, value)) { Start = start, End = value.End };
+        }
+
+        // export as namespace X; (describes the global of a UMD module)
+        if (_options.TypeScript && Check(TokenKind.AsKeyword) && Peek().Kind == TokenKind.NamespaceKeyword)
+        {
+            Advance();
+            Advance();
+            var name = ParseIdentifierName();
+            ConsumeSemicolon();
+            return MakeTypeOnly(start, name.End, name.Name);
+        }
+
         // export default ...
         if (Match(TokenKind.DefaultKeyword))
         {
@@ -163,14 +191,23 @@ public sealed partial class Parser
             {
                 decl = ParseFunctionDeclaration(async: false);
             }
-            else if (Check(TokenKind.AsyncKeyword) && Peek().Kind == TokenKind.FunctionKeyword)
+            else if (Check(TokenKind.AsyncKeyword) && Peek() is { Kind: TokenKind.FunctionKeyword, PrecededByNewLine: false })
             {
                 Advance();
                 decl = ParseFunctionDeclaration(async: true);
             }
-            else if (Check(TokenKind.ClassKeyword))
+            else if (Check(TokenKind.ClassKeyword) || Check(TokenKind.At))
             {
+                decl = ParseClassDeclaration(Check(TokenKind.At) ? ParseDecorators() : decorators);
+            }
+            else if (_options.TypeScript && Check(TokenKind.AbstractKeyword) && Peek().Kind == TokenKind.ClassKeyword)
+            {
+                Advance();
                 decl = ParseClassDeclaration(decorators);
+            }
+            else if (_options.TypeScript && Check(TokenKind.InterfaceKeyword) && Keywords.IsIdentifierName(Peek().Kind))
+            {
+                decl = ParseInterface();
             }
             else
             {
@@ -178,7 +215,7 @@ public sealed partial class Parser
                 ConsumeSemicolon();
                 decl = expr;
             }
-            return new ExportDefaultDeclaration(decl) { Start = start, End = decl.End };
+            return decl is TypeOnlyDeclaration ignored ? ignored : new ExportDefaultDeclaration(decl) { Start = start, End = decl.End };
         }
 
         // export * [as ns] from '...'
@@ -210,8 +247,9 @@ public sealed partial class Parser
                 if (Match(TokenKind.AsKeyword)) exported = ParseIdentifierName();
                 Expect(TokenKind.FromKeyword, "'from'");
                 var source = ExpectStringLiteral();
+                SkipImportAttributes();
                 ConsumeSemicolon();
-                return new ExportAllDeclaration(source, exported) { Start = start, End = source.End };
+                return MakeTypeOnly(start, source.End, exported?.Name);
             }
         }
 
@@ -231,6 +269,11 @@ public sealed partial class Parser
 
         // export <declaration>
         var declaration = ParseExportedDeclaration(decorators);
+        if (declaration is TypeOnlyDeclaration or ExpressionStatement)
+        {
+            // Erased, or it extends something that is already exported (see BuildMergeable).
+            return declaration;
+        }
         return new ExportNamedDeclaration(declaration, new List<ExportSpecifier>(), null, false)
         {
             Start = start,
@@ -261,6 +304,12 @@ public sealed partial class Parser
                 return ParseClassDeclaration(decorators);
             case TokenKind.ClassKeyword:
                 return ParseClassDeclaration(decorators);
+            case TokenKind.ImportKeyword when _options.TypeScript:
+            {
+                var start = _current.Start;
+                Advance();
+                return ParseImportAlias(ParseBindingIdentifier(), start);
+            }
             case TokenKind.InterfaceKeyword:
             case TokenKind.TypeKeyword:
             case TokenKind.EnumKeyword:
@@ -281,10 +330,9 @@ public sealed partial class Parser
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
             var specStart = _current.Start;
-            var memberTypeOnly = false;
-            if (Check(TokenKind.TypeKeyword) && _options.TypeScript && Peek().Kind != TokenKind.Comma && Peek().Kind != TokenKind.CloseBrace && Peek().Kind != TokenKind.AsKeyword)
+            var memberTypeOnly = IsTypeOnlySpecifier();
+            if (memberTypeOnly)
             {
-                memberTypeOnly = true;
                 Advance();
             }
 
@@ -313,7 +361,7 @@ public sealed partial class Parser
             Advance();
             if (Check(TokenKind.OpenBrace))
             {
-                SkipBalancedBraces();
+                SkipBalanced();
             }
         }
     }

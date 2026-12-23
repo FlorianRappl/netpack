@@ -82,6 +82,7 @@ public class BrowserExecutionTests(ITestOutputHelper output)
         "const s = dom.window.document.createElement('script');\n" +
         "s.textContent = code;\n" +
         "dom.window.document.body.appendChild(s);\n" +
+        "s.remove();\n" + // its text is not what the bundle wrote
         "console.log('ATTR:' + dom.window.document.body.getAttribute('data-x'));\n" +
         "console.log('BODY:' + dom.window.document.body.textContent);\n";
 

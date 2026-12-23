@@ -28,6 +28,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - First-party, dependency-free browser polyfill shims for `path`, `process`,
   `events`, and `querystring`, plus a `node-polyfills` preset that aliases those
   builtins to them.
+- Syntax errors are reported with their position and the line in question.
+- `.env` files: `import.meta.env.VITE_*` works in `bundle` and `serve`.
+- The `imports` field of `package.json` (`#name`), packages that refer to themselves by
+  name, and `./util.js` for a `util.ts`.
+- `--no-preload` and `--no-audit`.
 - Test harnesses: a real-npm bundling corpus (`corpus.sh`), Node execution tests,
   and jsdom browser-execution tests.
 
@@ -38,9 +43,38 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the imports of a module are resolved and loaded in parallel, tree shaking runs in
   parallel, images are re-encoded while the bundles render, and the CLI uses the
   server garbage collector.
+- `require('pkg')` uses the `require` condition of `exports` instead of `import`, and
+  `main` instead of `module`, as in Node. If such a package without `exports` is imported
+  elsewhere, too, everyone gets its `main`, so that there is only one instance.
+- `--define` replaces uses of the global in the syntax tree, i.e. no longer within strings,
+  declarations and assignments, and evaluates the conditions it decides.
+- Unused imports in TypeScript files are removed as `tsc` does, unless
+  `verbatimModuleSyntax` is set.
+- A bare name never refers to a neighboring file if it is a built-in module of Node or if
+  it is imported within a package.
+- Library: `CssFragment.Replacements` is keyed by the URL (**breaking**).
 
 ### Fixed
 
+- `--clean` deleted the project if `--outdir` contained it; now this is refused.
+- Options given more than once (`--define A=1 --define B=2`) were rejected, and so were
+  presets with several values. An entry point behind a list (`--external react
+  src/index.html`) was taken for a part of the list.
+- ES module semantics: live bindings, import cycles, evaluation order, top-level await,
+  `export *` with conflicts, re-exports, namespace objects, `this`, and the interplay
+  with CommonJS modules in all output formats.
+- JavaScript, TypeScript and JSX that was parsed or printed incorrectly, among others
+  operator precedence, regular expressions, automatic semicolons, legacy numbers, classes,
+  decorators, enums, namespaces, and JSX text; very deep nesting no longer overflows the
+  stack.
+- `import()` of an external module is no longer loaded up front.
+- `require` used as a value or with an unknown module fails when it is called, not when
+  the bundle is loaded.
+- CSS: `@import` with layers and conditions, `url()` in all places, order and duplicates of
+  shared stylesheets, CSS modules.
+- Names and ids of the emitted files and modules no longer vary between identical builds.
+- `serve`: updates after files were added, removed or renamed, and React Fast Refresh with
+  an HTML entry point.
 - Minified builds with several bundles importing the same external (`--external`, an
   import map) could emit a wrapper referring to an undefined variable.
 - Tree shaking: an unused re-export from a side-effect-free barrel file (e.g.

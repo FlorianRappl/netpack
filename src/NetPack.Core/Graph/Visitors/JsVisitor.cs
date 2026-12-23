@@ -14,13 +14,18 @@ using static NetPack.Helpers;
 /// collect the module's export names. Dead branches guarded by constant string
 /// comparisons (e.g. <c>process.env.NODE_ENV</c> after substitution) are not
 /// traversed, so their dependencies are not pulled into the graph.
+///
+/// As it sees the whole module, it also notes what decides how the module can be
+/// linked later on, e.g. which of its bindings change over time.
 /// </summary>
 class JsVisitor(
     Bundle bundle,
     GraphNode current,
     Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>> report,
-    Func<GraphNode, string, string, IReadOnlyList<(string Key, string Specifier)>>? glob = null) : AstRewriter
+    Func<GraphNode, string, string, IReadOnlyList<(string Key, string Specifier)>>? glob = null,
+    Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>>? reportRequire = null) : AstRewriter
 {
+    private readonly Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>> _reportRequire = reportRequire ?? report;
     private readonly Func<Bundle?, GraphNode, string, (int? Width, int? Height, string? Format), Task<GraphNode?>> _report = report;
     private readonly Func<GraphNode, string, string, IReadOnlyList<(string Key, string Specifier)>>? _glob = glob;
     private readonly Bundle _bundle = bundle;
@@ -28,17 +33,239 @@ class JsVisitor(
     private readonly List<string> _exportNames = [];
     private readonly List<AstNode> _elements = [];
     private readonly List<Task<GraphNode?>> _tasks = [];
+    private readonly HashSet<string> _assigned = new(StringComparer.Ordinal);
+    private HashSet<string>? _initializedVars;
     private bool _hasDynamicRequire;
+    private bool _hasTopLevelAwait;
+    private bool _usesExportsObject;
+    private bool _isEsModule;
+    // Nesting of functions, and of those among them that bind their own `require`.
+    private int _functions;
+    private int _ownRequires;
+
+    /// <summary>Whether the module is a JSON file (see <see cref="JsFragment.IsJson"/>).</summary>
+    public bool IsJson { get; init; }
 
     public async Task<JsFragment> FindChildren(SourceFile ast)
     {
+        foreach (var statement in ast.Body)
+        {
+            _isEsModule |= IsModuleSyntax(statement);
+        }
+
+        if (DeclaresRequire(ast.Body))
+        {
+            // e.g. `const require = createRequire(import.meta.url)`
+            _ownRequires++;
+        }
+
         Visit(ast);
         var nodes = await Task.WhenAll(_tasks);
         var replacements = GetReplacements(nodes, _elements);
         return new JsFragment(_current, ast, replacements, [.. _exportNames])
         {
-            HasDynamicRequire = _hasDynamicRequire,
+            HasDynamicRequire = _hasDynamicRequire || HasUnresolvedRequire(nodes),
+            HasTopLevelAwait = _hasTopLevelAwait,
+            UsesExportsObject = _usesExportsObject,
+            AssignedNames = _assigned,
+            IsJson = IsJson,
         };
+    }
+
+    // Usually for something optional, whose absence is handled by the module.
+    private bool HasUnresolvedRequire(GraphNode?[] nodes)
+    {
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            if (nodes[i] is null && _elements[i] is CallExpression)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True for the statements that make a file an ES module.</summary>
+    internal static bool IsModuleSyntax(Statement statement)
+        => statement is ImportDeclaration or ExportNamedDeclaration or ExportDefaultDeclaration or ExportAllDeclaration;
+
+    private static bool DeclaresRequire(IList<Statement> body)
+    {
+        foreach (var statement in body)
+        {
+            var declares = statement switch
+            {
+                VariableStatement variable => variable.Declarations.Any(d => d.Id is Identifier { Name: "require" }),
+                FunctionDeclaration function => function.Id?.Name == "require",
+                ImportDeclaration import => import.Specifiers.Any(s => s.Local.Name == "require"),
+                _ => false,
+            };
+
+            if (declares)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // -- facts for linking -------------------------------------------------
+
+    private void EnterFunction(IList<Parameter> parameters)
+    {
+        _functions++;
+
+        if (HasRequireParameter(parameters))
+        {
+            _ownRequires++;
+        }
+    }
+
+    private void LeaveFunction(IList<Parameter> parameters)
+    {
+        _functions--;
+
+        if (HasRequireParameter(parameters))
+        {
+            _ownRequires--;
+        }
+    }
+
+    // Packages that ship already bundled come with functions like this one:
+    // `function (require, module, exports) { var a = require("./a"); … }`
+    private static bool HasRequireParameter(IList<Parameter> parameters)
+    {
+        foreach (var parameter in parameters)
+        {
+            if (parameter.Pattern is Identifier { Name: "require" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected override AstNode VisitFunctionDeclaration(FunctionDeclaration node)
+    {
+        EnterFunction(node.Parameters);
+        base.VisitFunctionDeclaration(node);
+        LeaveFunction(node.Parameters);
+        return node;
+    }
+
+    protected override AstNode VisitFunctionExpression(FunctionExpression node)
+    {
+        EnterFunction(node.Parameters);
+        base.VisitFunctionExpression(node);
+        LeaveFunction(node.Parameters);
+        return node;
+    }
+
+    protected override AstNode VisitArrowFunctionExpression(ArrowFunctionExpression node)
+    {
+        EnterFunction(node.Parameters);
+        base.VisitArrowFunctionExpression(node);
+        LeaveFunction(node.Parameters);
+        return node;
+    }
+
+    protected override AstNode VisitAwaitExpression(AwaitExpression node)
+    {
+        _hasTopLevelAwait |= _functions == 0;
+        return base.VisitAwaitExpression(node);
+    }
+
+    protected override AstNode VisitForOfStatement(ForOfStatement node)
+    {
+        _hasTopLevelAwait |= node.Await && _functions == 0;
+        MarkLoopTarget(node.Left);
+        return base.VisitForOfStatement(node);
+    }
+
+    protected override AstNode VisitForInStatement(ForInStatement node)
+    {
+        MarkLoopTarget(node.Left);
+        return base.VisitForInStatement(node);
+    }
+
+    protected override AstNode VisitAssignmentExpression(AssignmentExpression node)
+    {
+        MarkAssigned(node.Left);
+        return base.VisitAssignmentExpression(node);
+    }
+
+    protected override AstNode VisitUpdateExpression(UpdateExpression node)
+    {
+        MarkAssigned(node.Argument);
+        return base.VisitUpdateExpression(node);
+    }
+
+    protected override AstNode VisitVariableStatement(VariableStatement node)
+    {
+        if (_isEsModule && node.DeclarationKind == VariableKind.Var)
+        {
+            foreach (var declarator in node.Declarations)
+            {
+                // `var a = 1; … var a = 2;` is a declaration and an assignment.
+                if (declarator is { Init: not null, Id: Identifier id } && !(_initializedVars ??= new(StringComparer.Ordinal)).Add(id.Name))
+                {
+                    _assigned.Add(id.Name);
+                }
+            }
+        }
+
+        return base.VisitVariableStatement(node);
+    }
+
+    protected override AstNode VisitMemberExpression(MemberExpression node)
+    {
+        if (node.Object is Identifier { Name: "exports" } || node is { Computed: false, Object: Identifier { Name: "module" }, Property: Identifier { Name: "exports" } })
+        {
+            _usesExportsObject = true;
+        }
+
+        // `require.resolve(…)` and `require.cache` belong to the environment.
+        if (_ownRequires == 0 && node is { Computed: false, Object: Identifier { Name: "require" }, Property: Identifier { Name: not "main" } })
+        {
+            _hasDynamicRequire = true;
+        }
+
+        if (node.Computed)
+        {
+            return base.VisitMemberExpression(node);
+        }
+
+        // `require.main` is known, and the others have been noted above.
+        node.Object = node.Object is Identifier ? node.Object : Ex(node.Object);
+        return node;
+    }
+
+    private void MarkLoopTarget(AstNode target)
+    {
+        if (target is VariableStatement { DeclarationKind: VariableKind.Var } variable)
+        {
+            foreach (var declarator in variable.Declarations)
+            {
+                MarkAssigned(declarator.Id);
+            }
+        }
+        else if (target is Expression)
+        {
+            MarkAssigned(target);
+        }
+    }
+
+    // Goes by name alone, i.e. it also takes in local variables that are called the
+    // same. That only makes an import follow a binding which does not change.
+    private void MarkAssigned(AstNode target)
+    {
+        if (_isEsModule)
+        {
+            BindingNames.Collect(target, _assigned);
+        }
     }
 
     protected override AstNode VisitIfStatement(IfStatement node)
@@ -135,6 +362,11 @@ class JsVisitor(
 
         foreach (var specifier in node.Specifiers)
         {
+            if (specifier.TypeOnly)
+            {
+                continue;
+            }
+
             if (specifier.Exported is Identifier ident)
             {
                 _exportNames.Add(ident.Name);
@@ -161,12 +393,14 @@ class JsVisitor(
         switch (declaration)
         {
             case VariableStatement variable:
+                var names = new List<string>();
                 foreach (var d in variable.Declarations)
                 {
-                    if (d.Id is Identifier id)
-                    {
-                        yield return id.Name;
-                    }
+                    BindingNames.Collect(d.Id, names);
+                }
+                foreach (var name in names)
+                {
+                    yield return name;
                 }
                 break;
             case FunctionDeclaration func when func.Id is not null:
@@ -254,7 +488,7 @@ class JsVisitor(
                     new List<Expression> { new StringLiteral(specifier, specifier) },
                     optional: false);
                 _elements.Add(inner);
-                _tasks.Add(_report(_bundle, _current, specifier, default));
+                _tasks.Add(_reportRequire(_bundle, _current, specifier, default));
             }
 
             var loader = new ArrowFunctionExpression(new List<Parameter>(), inner, false);
@@ -268,12 +502,12 @@ class JsVisitor(
 
     protected override AstNode VisitCallExpression(CallExpression node)
     {
-        if (node.Callee is Identifier ident && ident.Name == "require" && node.Arguments.Count == 1)
+        if (_ownRequires == 0 && node.Callee is Identifier ident && ident.Name == "require" && node.Arguments.Count == 1)
         {
             if (StaticString(node.Arguments[0]) is { } specifier)
             {
                 _elements.Add(node);
-                _tasks.Add(_report(_bundle, _current, specifier, default));
+                _tasks.Add(_reportRequire(_bundle, _current, specifier, default));
             }
             else if (TryExpandContext(node.Arguments[0], dynamic: false) is { } expanded)
             {
@@ -288,9 +522,57 @@ class JsVisitor(
                 // fallback so it still works on Node/Deno.
                 _hasDynamicRequire = true;
             }
+
+            RewriteList(node.Arguments);
+            return node;
         }
 
         return base.VisitCallExpression(node);
+    }
+
+    protected override AstNode Dispatch(AstNode node)
+    {
+        // Neither a call nor `typeof`: someone else is going to call it.
+        _hasDynamicRequire |= node is Identifier { Name: "require" } && _ownRequires == 0;
+        return base.Dispatch(node);
+    }
+
+    protected override AstNode VisitUnaryExpression(UnaryExpression node)
+        => node is { Operator: TokenKind.TypeOfKeyword, Argument: Identifier } ? node : base.VisitUnaryExpression(node);
+
+    protected override AstNode VisitProperty(Property node)
+    {
+        if (node.Computed || node.Shorthand)
+        {
+            return base.VisitProperty(node);
+        }
+
+        node.Value = NdOpt(node.Value);
+        return node;
+    }
+
+    protected override AstNode VisitMethodDefinition(MethodDefinition node)
+    {
+        if (node.Computed)
+        {
+            return base.VisitMethodDefinition(node);
+        }
+
+        RewriteList(node.Decorators);
+        node.Value = Ch(node.Value);
+        return node;
+    }
+
+    protected override AstNode VisitPropertyDefinition(PropertyDefinition node)
+    {
+        if (node.Computed)
+        {
+            return base.VisitPropertyDefinition(node);
+        }
+
+        RewriteList(node.Decorators);
+        node.Value = ExOpt(node.Value);
+        return node;
     }
 
     /// <summary>

@@ -33,7 +33,7 @@ public sealed partial class Parser
         if (Check(TokenKind.ImplementsKeyword))
         {
             Advance();
-            do { SkipType(stopAtBrace: true); } while (Match(TokenKind.Comma));
+            do { SkipType(); } while (Match(TokenKind.Comma));
         }
 
         var body = ParseClassBody();
@@ -44,6 +44,8 @@ public sealed partial class Parser
     {
         var start = _current.Start;
         Expect(TokenKind.OpenBrace, "'{'");
+        var outerNoIn = _noIn;
+        _noIn = false;
         var members = new List<Node>();
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
@@ -57,11 +59,18 @@ public sealed partial class Parser
             {
                 members.Add(member);
             }
+            if (member is MethodDefinition { MethodKind: MethodKind.Constructor } constructor && _parameterProperties is { } names)
+            {
+                AssignParameterProperties(constructor.Value.Body, names);
+                members.InsertRange(0, names.ConvertAll(name => new PropertyDefinition(
+                    new Identifier(name), null, computed: false, @static: false, System.Array.Empty<Decorator>())));
+            }
             if (_current.Start == before && !Check(TokenKind.CloseBrace))
             {
                 Advance(); // guarantee progress on malformed input
             }
         }
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseBrace, "'}'");
         return new ClassBody(members) { Start = start, End = end };
@@ -108,6 +117,14 @@ public sealed partial class Parser
             break;
         }
 
+        if (IsIndexSignature())
+        {
+            SkipBalanced();
+            SkipTypeAnnotation();
+            ConsumeSemicolon();
+            return null;
+        }
+
         var async = false;
         var generator = false;
         var methodKind = MethodKind.Method;
@@ -136,7 +153,8 @@ public sealed partial class Parser
         {
             SkipTypeParameters();
             var (parameters, _) = ParseParameterList();
-            SkipReturnType();
+            var properties = _parameterProperties;
+            SkipTypeAnnotation();
 
             if (!Check(TokenKind.OpenBrace))
             {
@@ -147,6 +165,7 @@ public sealed partial class Parser
             }
 
             var body = ParseBlock();
+            _parameterProperties = properties; // those of this method, not of its body
             var fn = new FunctionExpression(null, parameters, body, async, generator) { Start = start, End = body.End };
             var kind = methodKind == MethodKind.Method && !isStatic && !computed
                 && key is Identifier { Name: "constructor" }
@@ -180,7 +199,7 @@ public sealed partial class Parser
         {
             var start = _current.Start;
             Advance();
-            var expression = ParseLeftHandSide();
+            var expression = ParseDecoratorExpression();
             (list ??= new List<Decorator>()).Add(new Decorator(expression) { Start = start, End = expression.End });
         }
         return (IList<Decorator>?)list ?? System.Array.Empty<Decorator>();

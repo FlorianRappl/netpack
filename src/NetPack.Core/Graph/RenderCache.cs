@@ -1,40 +1,45 @@
 namespace NetPack.Graph;
 
 using System.Collections.Concurrent;
+using System.Threading;
 
 /// <summary>
-/// Stores rendered bundle bytes keyed by a hash of all module content hashes
-/// in the bundle, so unchanged chunks skip the entire render pipeline
-/// (printing, mangling, formatting) during warm rebuilds.
+/// Stores the rendered bytes of each bundle, so unchanged chunks skip the entire render
+/// pipeline (printing, formatting) during warm rebuilds. An entry is only valid for the
+/// signature it was stored with, which stands for everything the output depends on. Just
+/// the latest one is kept, as a watcher may run for days.
 /// </summary>
 public class RenderCache
 {
-    private readonly ConcurrentDictionary<string, byte[]> _entries = [];
+    private readonly ConcurrentDictionary<string, (string Signature, byte[] Bytes)> _entries = [];
+    // Modules are processed in parallel.
+    private int _hits;
+    private int _misses;
 
-    public int Hits { get; private set; }
-    public int Misses { get; private set; }
+    public int Hits => _hits;
+    public int Misses => _misses;
     public int Count => _entries.Count;
 
-    public byte[]? Get(string key)
+    public byte[]? Get(string bundle, string signature)
     {
-        if (_entries.TryGetValue(key, out var bytes))
+        if (_entries.TryGetValue(bundle, out var entry) && entry.Signature == signature)
         {
-            Hits++;
-            return bytes;
+            Interlocked.Increment(ref _hits);
+            return entry.Bytes;
         }
 
-        Misses++;
+        Interlocked.Increment(ref _misses);
         return null;
     }
 
-    public void Put(string key, byte[] bytes)
+    public void Put(string bundle, string signature, byte[] bytes)
     {
-        _entries[key] = bytes;
+        _entries[bundle] = (signature, bytes);
     }
 
     public void ResetCounters()
     {
-        Hits = 0;
-        Misses = 0;
+        _hits = 0;
+        _misses = 0;
     }
 }

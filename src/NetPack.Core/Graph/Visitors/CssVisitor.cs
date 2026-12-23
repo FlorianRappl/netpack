@@ -3,46 +3,82 @@ namespace NetPack.Graph.Visitors;
 using AngleSharp.Css.Dom;
 using NetPack.Fragments;
 using NetPack.Graph.Bundles;
-using static NetPack.Helpers;
 
-class CssVisitor(Bundle bundle, Node current, Func<Bundle?, Node, string, (int? Width, int? Height, string? Format), Task<Node?>> report)
+class CssVisitor(
+    Bundle bundle, Node current,
+    Func<Bundle?, Node, string, (int? Width, int? Height, string? Format), Task<Node?>> report,
+    Func<Bundle, Node, string, Task<Node?>> import)
 {
-    private readonly Func<Bundle?, Node, string, (int? Width, int? Height, string? Format), Task<Node?>> _report = report;
-    private readonly Bundle _bundle = bundle;
-    private readonly Node _current = current;
-    private readonly List<ICssProperty> _properties = [];
-    private readonly List<Task<Node?>> _tasks = [];
-
-    public async Task<CssFragment> FindChildren(ICssStyleSheet sheet)
+    public async Task<CssFragment> FindChildren(ICssStyleSheet sheet, IReadOnlyList<CssImport> imports)
     {
-        foreach (var rule in sheet.Rules)
+        MarkSizedImages(sheet.Rules);
+
+        var urls = new HashSet<string>();
+        CssReferences.Rewrite(CssWriter.Print(sheet, true), url =>
         {
-            if (rule is ICssStyleRule style)
+            urls.Add(url);
+            return null;
+        });
+
+        var references = urls.Select(url =>
+        {
+            var (original, width, height) = CssWriter.ReadSizedUrl(url);
+            return (url, Node: report(bundle, current, CssWriter.SplitUrl(original).Path, (width, height, null)));
+        }).ToList();
+        var sheets = imports.Where(m => m.Specifier is not null).Distinct()
+            .Select(m => (Import: m, Node: import(bundle, current, m.Specifier!))).ToList();
+
+        var replacements = new Dictionary<string, Node>();
+        var importedSheets = new Dictionary<CssImport, Node>();
+
+        foreach (var (url, task) in references)
+        {
+            // An `@import` that comes too late has no effect, so leave it.
+            if (await task is { } node && node.Type != ".css")
             {
-                var variant = GetBackgroundSizeVariant(style);
-
-                foreach (var decl in style.Style)
-                {
-                    var path = decl.RawValue.AsUrl();
-
-                    if (path is not null)
-                    {
-                        // Only `background-image`/`background` (the properties a
-                        // sibling `background-size` actually sizes) request a
-                        // variant; other url()-bearing declarations in the same
-                        // rule (e.g. a `cursor` or `list-style-image` that happens
-                        // to share the rule) are left at their original size.
-                        var isBackgroundImage = decl.Name is "background-image" or "background";
-                        _properties.Add(decl);
-                        _tasks.Add(_report(_bundle, _current, path, isBackgroundImage ? variant : default));
-                    }
-                }
+                replacements[url] = node;
             }
         }
 
-        var nodes = await Task.WhenAll(_tasks);
-        var replacements = GetReplacements(nodes, _properties);
-        return new CssFragment(_current, sheet, replacements);
+        foreach (var (statement, task) in sheets)
+        {
+            if (await task is { } node)
+            {
+                importedSheets[statement] = node;
+            }
+        }
+
+        return new CssFragment(current, sheet, replacements, imports, importedSheets);
+    }
+
+    private static void MarkSizedImages(IEnumerable<ICssRule> rules)
+    {
+        foreach (var rule in rules)
+        {
+            if (rule is ICssStyleRule style)
+            {
+                var (width, height, _) = GetBackgroundSizeVariant(style);
+
+                if (width is not null || height is not null)
+                {
+                    // Only `background-image`/`background` (the properties a
+                    // sibling `background-size` actually sizes) request a
+                    // variant; other url()-bearing declarations in the same
+                    // rule (e.g. a `cursor` or `list-style-image` that happens
+                    // to share the rule) are left at their original size.
+                    foreach (var decl in style.Style.Where(m => m.Name is "background-image" or "background").ToList())
+                    {
+                        decl.Value = CssReferences.Rewrite(decl.Value, url => CssReferences.IsForeign(url) ? null : CssWriter.GetSizedUrl(url, width, height));
+                    }
+                }
+
+                MarkSizedImages(style.Rules);
+            }
+            else if (rule is ICssGroupingRule group)
+            {
+                MarkSizedImages(group.Rules);
+            }
+        }
     }
 
     /// <summary>

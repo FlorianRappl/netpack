@@ -47,11 +47,11 @@ runtime execution across builds.
 
 ### How it works
 
-During graph traversal each module receives a **post-order index** after its
-children resolve, and imports are processed **sequentially** in declaration
-order (not in parallel) so indices reflect source position exactly. When a
-JS module imports multiple CSS files the CSS nodes inherit the relative
-order of their importers through these indices.
+Once the graph is complete each module receives a **post-order index**: starting
+at the entry points, imports are followed in the order they are written, and a
+module gets its index after everything it imports. That is the order in which
+modules are evaluated. Files are found and processed in parallel, but this has
+no influence on the indices.
 
 This means:
 
@@ -67,9 +67,16 @@ intended cascade.
 ### Shared CSS chunks
 
 When the same CSS file is imported by multiple entry bundles it is extracted
-into a shared chunk (`common.NNNNN.css`). The order of shared chunks in
+into a shared chunk (`common.NNNN.css`). The order of shared chunks in
 the HTML `<link>` tags follows the post-order of the first importing bundle,
-producing a stable cross-entry cascade.
+producing a stable cross-entry cascade. A page only links the chunks that its
+own scripts need.
+
+This requires a page to link them. For a JS/TS entry point styles are always set
+up by the modules that import them.
+
+A stylesheet that the page links itself (`<link rel="stylesheet">`) and that a
+script imports, too, is not injected a second time.
 
 ### CSS Modules
 
@@ -107,6 +114,28 @@ NETPACK_DEBUG_CSS_ORDER=1 npx netpack bundle src/index.html
   2: a.css
   3: b.css
 ```
+
+## `@import` and `url()`
+
+An `@import` is replaced by the content of the stylesheet. Its conditions are
+kept by wrapping the content accordingly:
+
+```css
+@import "./theme.css" layer(base) screen;
+/* becomes */
+@layer base { @media screen { /* … */ } }
+```
+
+- A name without `./` is relative to the stylesheet, too. Only if there is no such
+  file it refers to a package (`~package` always does), whose `style` field or
+  export condition tells what to use.
+- A stylesheet that is imported repeatedly is part of the output once, at the
+  position of its last import. This is what the browser would do, too.
+- `@import` of another host (`https://…`) stays and moves to the top.
+
+Every `url()` to a local file (also in `image-set()`, `@font-face` and custom
+properties) leads to the emitted asset. Fragments (`#id`), `data:` URLs, and
+files of the [`public/` folder](./images-and-assets.md) are left alone.
 
 ## CSS Modules
 

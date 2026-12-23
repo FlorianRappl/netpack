@@ -34,6 +34,13 @@ public sealed class JsPrinter
     private int _genLine;
     private int _genColumn;
 
+    // Set within the initializer of a `for` statement, where a bare `in` would turn
+    // the head into that of a `for…in`.
+    private bool _noIn;
+
+    // What follows the operands that are being printed, see `PrintBinaryLike`.
+    private readonly Stack<(TokenKind Operator, Expression Right)> _pending = new();
+
     public JsPrinter(PrinterOptions options = default, SourceMapBuilder? map = null)
     {
         _min = options.Minify;
@@ -93,6 +100,28 @@ public sealed class JsPrinter
             if (c == '\n') { _genLine++; _genColumn = 0; }
             else _genColumn++;
         }
+    }
+
+    /// <summary>
+    /// Writes a token that would mean something else right after certain characters,
+    /// and keeps it apart from them: <c>- -x</c> is no decrement, <c>a / /b/</c> no
+    /// comment and <c>a &lt; !--b</c> no (legacy) HTML comment.
+    /// </summary>
+    private void WriteSeparated(string text)
+    {
+        if (_sb.Length > 0 && text.Length > 0)
+        {
+            var last = _sb[^1];
+            var first = text[0];
+
+            if ((last == first && first is '+' or '-' or '/')
+                || (last == '!' && text == "--" && _sb.Length > 1 && _sb[^2] == '<'))
+            {
+                Write(' ');
+            }
+        }
+
+        Write(text);
     }
 
     private void Advance(string text)
@@ -169,8 +198,18 @@ public sealed class JsPrinter
         }
     }
 
+    private void PrintStatementOnNewStack(Statement statement) => StackGuard.Continue(() => PrintStatement(statement));
+
+    private void PrintExpressionOnNewStack(Expression expression) => StackGuard.Continue(() => PrintExpressionCore(expression));
+
     private void PrintStatement(Statement statement)
     {
+        if (StackGuard.IsLow)
+        {
+            PrintStatementOnNewStack(statement);
+            return;
+        }
+
         Mark(statement);
         switch (statement)
         {
@@ -261,7 +300,8 @@ public sealed class JsPrinter
                 Write(s.Label);
                 Write(':');
                 Space();
-                PrintStatement(s.Body);
+                if (s.Body is EmptyStatement) Semicolon();
+                else PrintStatement(s.Body);
                 break;
             case ImportDeclaration s when s.TypeOnly:
                 // `import type ...` — type-only, erased entirely.
@@ -269,7 +309,7 @@ public sealed class JsPrinter
             case ImportDeclaration s:
                 PrintImportDeclaration(s);
                 break;
-            case ExportNamedDeclaration s when s.TypeOnly:
+            case ExportNamedDeclaration s when s.TypeOnly || s.Declaration is TypeOnlyDeclaration:
                 // `export type { ... }` — type-only, erased entirely.
                 break;
             case ExportNamedDeclaration s:
@@ -305,26 +345,40 @@ public sealed class JsPrinter
     // which would make an expression statement be misparsed as a block or a
     // (nameless) declaration. This must follow the left spine of the expression,
     // e.g. the callee of an IIFE `(function(){})()` or the object of `{}.foo`.
-    private static bool StartsWithProblematicToken(Expression e) => e switch
+    private static bool StartsWithProblematicToken(Expression e)
+        => FirstOperand(e) is ObjectExpression or FunctionExpression or ClassExpression;
+
+    /// <summary>Follows the left spine of an expression to the operand whose text comes
+    /// first. The spine of generated code can be very long, hence the loop.</summary>
+    private static Expression FirstOperand(Expression e)
     {
-        ObjectExpression => true,
-        FunctionExpression => true,
-        ClassExpression => true,
-        // The printer strips parentheses and relies on precedence to re-add them,
-        // so a parenthesized function/object/class is still leftmost here.
-        ParenthesizedExpression p => StartsWithProblematicToken(p.Expression),
-        CallExpression c => StartsWithProblematicToken(c.Callee),
-        NewExpression => false, // begins with the `new` keyword
-        MemberExpression m => StartsWithProblematicToken(m.Object),
-        BinaryExpression b => StartsWithProblematicToken(b.Left),
-        LogicalExpression l => StartsWithProblematicToken(l.Left),
-        AssignmentExpression a => StartsWithProblematicToken(a.Left),
-        ConditionalExpression c => StartsWithProblematicToken(c.Test),
-        SequenceExpression s => s.Expressions.Count > 0 && StartsWithProblematicToken(s.Expressions[0]),
-        TaggedTemplateExpression t => StartsWithProblematicToken(t.Tag),
-        UpdateExpression u => !u.Prefix && StartsWithProblematicToken(u.Argument),
-        _ => false,
-    };
+        while (true)
+        {
+            var next = e switch
+            {
+                // The printer strips parentheses and relies on precedence to re-add them,
+                // so a parenthesized function/object/class is still leftmost here.
+                ParenthesizedExpression p => p.Expression,
+                CallExpression c => c.Callee,
+                MemberExpression m => m.Object,
+                BinaryExpression b => b.Left,
+                LogicalExpression l => l.Left,
+                AssignmentExpression a => a.Left as Expression,
+                ConditionalExpression c => c.Test,
+                SequenceExpression s => s.Expressions.Count > 0 ? s.Expressions[0] : null,
+                TaggedTemplateExpression t => t.Tag,
+                UpdateExpression u => u.Prefix ? null : u.Argument,
+                _ => null, // e.g. `new`, which begins with the keyword
+            };
+
+            if (next is null)
+            {
+                return e;
+            }
+
+            e = next;
+        }
+    }
 
     private void PrintBlock(BlockStatement block)
     {
@@ -418,7 +472,15 @@ public sealed class JsPrinter
         Write('(');
         PrintExpression(s.Test, Prec.Sequence);
         Write(')');
-        PrintBody(s.Consequent);
+        if (s.Alternate is not null && EndsWithOpenIf(s.Consequent))
+        {
+            // Without the braces the `else` would belong to the inner `if`.
+            PrintBody(new BlockStatement(new List<Statement> { s.Consequent }));
+        }
+        else
+        {
+            PrintBody(s.Consequent);
+        }
         if (s.Alternate is not null)
         {
             SpaceOrNewLine();
@@ -435,13 +497,34 @@ public sealed class JsPrinter
         }
     }
 
+    private static bool EndsWithOpenIf(Statement? statement)
+    {
+        while (true)
+        {
+            switch (statement)
+            {
+                case IfStatement { Alternate: null }: return true;
+                case IfStatement s: statement = s.Alternate; break;
+                case ForStatement s: statement = s.Body; break;
+                case ForInStatement s: statement = s.Body; break;
+                case ForOfStatement s: statement = s.Body; break;
+                case WhileStatement s: statement = s.Body; break;
+                case LabeledStatement s: statement = s.Body; break;
+                default: return false;
+            }
+        }
+    }
+
     private void PrintFor(ForStatement s)
     {
         Write("for");
         Space();
         Write('(');
+        var outerNoIn = _noIn;
+        _noIn = true;
         if (s.Init is VariableStatement vs) PrintVariableStatement(vs);
         else if (s.Init is Expression e) PrintExpression(e, Prec.Sequence);
+        _noIn = outerNoIn;
         Semicolon();
         if (s.Test is not null) { Space(); PrintExpression(s.Test, Prec.Sequence); }
         Semicolon();
@@ -468,7 +551,9 @@ public sealed class JsPrinter
         if (s.Await) Write(" await");
         Space();
         Write('(');
-        PrintForTarget(s.Left);
+        // `for (async of …` is reserved for the start of an arrow function.
+        if (!s.Await && s.Left is Expression left && Unwrap(left) is Identifier { Name: "async" }) Write("(async)");
+        else PrintForTarget(s.Left);
         Write(" of ");
         PrintExpression(s.Right, Prec.Assignment);
         Write(')');
@@ -567,6 +652,8 @@ public sealed class JsPrinter
         {
             switch (spec)
             {
+                case ImportSpecifier { TypeOnly: true }:
+                    break;
                 case ImportDefaultSpecifier def:
                     if (!first) Write(", ");
                     Write(def.Local.Name);
@@ -603,6 +690,10 @@ public sealed class JsPrinter
             Space();
             Write('}');
         }
+        else if (first)
+        {
+            Write("{}"); // only types were imported by name
+        }
         Write(" from ");
         PrintString(s.Source.Value);
         Semicolon();
@@ -619,10 +710,12 @@ public sealed class JsPrinter
         Write("export ");
         Write('{');
         Space();
-        for (var i = 0; i < s.Specifiers.Count; i++)
+        var first = true;
+        foreach (var spec in s.Specifiers)
         {
-            if (i > 0) Write(", ");
-            var spec = s.Specifiers[i];
+            if (spec.TypeOnly) continue;
+            if (!first) Write(", ");
+            first = false;
             PrintModuleName(spec.Local);
             if (!SameName(spec.Local, spec.Exported))
             {
@@ -649,7 +742,11 @@ public sealed class JsPrinter
         }
         else if (s.Declaration is Expression expression)
         {
+            // Starting with one of these keywords it would be read as a declaration.
+            var needsParens = FirstOperand(expression) is FunctionExpression or ClassExpression;
+            if (needsParens) Write('(');
             PrintExpression(expression, Prec.Assignment);
+            if (needsParens) Write(')');
             Semicolon();
         }
     }
@@ -679,18 +776,26 @@ public sealed class JsPrinter
 
     // -- expressions -------------------------------------------------------
 
+    private static Expression Unwrap(Expression expression)
+    {
+        while (expression is ParenthesizedExpression paren)
+        {
+            expression = paren.Expression;
+        }
+
+        return expression;
+    }
+
     private void PrintExpression(Expression expression, Prec minPrecedence)
     {
         // Drop explicit parenthesis nodes; precedence re-inserts the minimal
         // parentheses required, which keeps synthetic (bundler-built) trees
         // correct too.
-        while (expression is ParenthesizedExpression paren)
-        {
-            expression = paren.Expression;
-        }
+        expression = Unwrap(expression);
         Mark(expression);
         var precedence = ExpressionPrecedence(expression);
-        var wrap = precedence < minPrecedence;
+        var wrap = precedence < minPrecedence
+            || (_noIn && expression is BinaryExpression { Operator: TokenKind.InKeyword });
         if (wrap) Write('(');
         PrintExpressionCore(expression);
         if (wrap) Write(')');
@@ -698,22 +803,28 @@ public sealed class JsPrinter
 
     private void PrintExpressionCore(Expression expression)
     {
+        if (StackGuard.IsLow)
+        {
+            PrintExpressionOnNewStack(expression);
+            return;
+        }
+
         switch (expression)
         {
             case Identifier e: Write(e.Name); break;
             case PrivateIdentifier e: Write(e.Name); break;
-            case NumericLiteral e: Write(e.Raw); break;
+            case NumericLiteral e: WriteSeparated(GetNumber(e.Raw)); break;
             case BigIntLiteral e: Write(e.Raw); break;
             case StringLiteral e: PrintString(e.Value); break;
             case BooleanLiteral e: Write(e.Value ? "true" : "false"); break;
             case NullLiteral: Write("null"); break;
-            case RegExpLiteral e: Write(e.Raw); break;
+            case RegExpLiteral e: WriteSeparated(e.Raw); break;
             case ThisExpression: Write("this"); break;
             case SuperExpression: Write("super"); break;
-            case Raw e: Write(e.Text); break;
+            case Raw e: WriteSeparated(e.Text); break;
             case MetaProperty e: Write(e.Meta); Write('.'); Write(e.Property); break;
             case TemplateLiteral e: PrintTemplate(e); break;
-            case TaggedTemplateExpression e: PrintExpression(e.Tag, Prec.Call); PrintTemplate(e.Quasi); break;
+            case TaggedTemplateExpression e: PrintChainHead(e.Tag); PrintTemplate(e.Quasi, tagged: true); break;
             case ArrayExpression e: PrintArray(e); break;
             case ObjectExpression e: PrintObject(e); break;
             case SpreadElement e: Write("..."); PrintExpression(e.Argument, Prec.Assignment); break;
@@ -776,20 +887,73 @@ public sealed class JsPrinter
 
     private void PrintBinaryLike(TokenKind op, Expression left, Expression right)
     {
-        var (precedence, rightAssociative) = BinaryInfo(op);
-        PrintExpression(left, rightAssociative ? precedence + 1 : precedence);
-        var text = OperatorText(op);
-        var word = IsWordOperator(op);
-        if (word) Write(' '); else Space();
-        Write(text);
-        if (word) Write(' '); else Space();
-        PrintExpression(right, rightAssociative ? precedence : precedence + 1);
+        // A chain such as `a + b + c + …` nests to the left and can be thousands of
+        // operators deep in generated code, so it is unrolled rather than recursed.
+        var outer = _pending.Count;
+
+        while (true)
+        {
+            var operand = Unwrap(left);
+            var (nestedOp, nestedLeft, nestedRight) = operand switch
+            {
+                BinaryExpression b => (b.Operator, b.Left, b.Right),
+                LogicalExpression l => (l.Operator, l.Left, l.Right),
+                _ => (TokenKind.Unknown, null, null),
+            };
+
+            if (nestedLeft is null || nestedRight is null
+                || BinaryInfo(nestedOp).Precedence < OperandPrecedence(op, operand, isLeft: true)
+                || (_noIn && nestedOp == TokenKind.InKeyword))
+            {
+                break;
+            }
+
+            Mark(operand);
+            _pending.Push((op, right));
+            (op, left, right) = (nestedOp, nestedLeft, nestedRight);
+        }
+
+        PrintExpression(left, OperandPrecedence(op, Unwrap(left), isLeft: true));
+
+        while (true)
+        {
+            var text = OperatorText(op);
+            var word = IsWordOperator(op);
+            if (word) Write(' '); else Space();
+            Write(text);
+            if (word) Write(' '); else Space();
+            PrintExpression(right, OperandPrecedence(op, Unwrap(right), isLeft: false));
+
+            if (_pending.Count == outer)
+            {
+                break;
+            }
+
+            (op, right) = _pending.Pop();
+        }
+    }
+
+    /// <summary>The precedence that an operand of <paramref name="op"/> needs to go
+    /// without parentheses.</summary>
+    private static Prec OperandPrecedence(TokenKind op, Expression operand, bool isLeft)
+    {
+        switch (op)
+        {
+            case TokenKind.AsteriskAsterisk:
+                // Right-associative; and `-a ** b` is not allowed at all.
+                return isLeft ? Prec.Postfix : Prec.Exponent;
+            case TokenKind.QuestionQuestion:
+                // May not be mixed with `||` and `&&`.
+                return isLeft && operand is LogicalExpression { Operator: TokenKind.QuestionQuestion } ? Prec.Coalesce : Prec.BitOr;
+            default:
+                var precedence = BinaryInfo(op).Precedence;
+                return isLeft ? precedence : precedence + 1;
+        }
     }
 
     private void PrintUnary(UnaryExpression e)
     {
-        var text = OperatorText(e.Operator);
-        Write(text);
+        WriteSeparated(OperatorText(e.Operator));
         if (IsWordOperator(e.Operator)) Write(' ');
         PrintExpression(e.Argument, Prec.Unary);
     }
@@ -798,7 +962,7 @@ public sealed class JsPrinter
     {
         if (e.Prefix)
         {
-            Write(OperatorText(e.Operator));
+            WriteSeparated(OperatorText(e.Operator));
             PrintExpression(e.Argument, Prec.Unary);
         }
         else
@@ -808,9 +972,39 @@ public sealed class JsPrinter
         }
     }
 
+    /// <summary>
+    /// Prints what a member access or a call applies to. Parentheses are significant
+    /// after an optional chain: in <c>(a?.b).c</c> they end the part that is skipped
+    /// when <c>a</c> is missing.
+    /// </summary>
+    private void PrintChainHead(Expression head)
+    {
+        var needsParens = head is ParenthesizedExpression && IsOptionalChain(Unwrap(head));
+        if (needsParens) Write('(');
+        PrintExpression(head, Prec.Call);
+        if (needsParens) Write(')');
+    }
+
+    private static bool IsOptionalChain(Expression expression)
+    {
+        while (true)
+        {
+            switch (expression)
+            {
+                case MemberExpression m when !m.Optional: expression = m.Object; break;
+                case CallExpression c when !c.Optional: expression = c.Callee; break;
+                default: return expression is MemberExpression or CallExpression;
+            }
+        }
+    }
+
     private void PrintMember(MemberExpression e)
     {
-        PrintExpression(e.Object, Prec.Call);
+        // `1.x` would be read as a number with a fraction.
+        var needsParens = !e.Computed && Unwrap(e.Object) is NumericLiteral number && IsPlainInteger(number.Raw);
+        if (needsParens) Write('(');
+        PrintChainHead(e.Object);
+        if (needsParens) Write(')');
         if (e.Computed)
         {
             if (e.Optional) Write("?.");
@@ -826,9 +1020,40 @@ public sealed class JsPrinter
         }
     }
 
+    /// <summary>
+    /// Provides the text of a number. Those with a leading zero (<c>010</c> is 8, and
+    /// <c>09</c> is 9) are only allowed in a script, but the module they come from may
+    /// become a part of an ES module.
+    /// </summary>
+    private static string GetNumber(string raw)
+    {
+        if (raw.Length < 2 || raw[0] != '0' || !CharUtil.IsDecimalDigit(raw[1]))
+        {
+            return raw;
+        }
+
+        if (raw.AsSpan().ContainsAnyExceptInRange('0', '7'))
+        {
+            return raw.TrimStart('0');
+        }
+
+        var value = raw.Aggregate(0.0, (sum, digit) => (sum * 8) + (digit - '0'));
+        return value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static bool IsPlainInteger(string text)
+    {
+        foreach (var c in text)
+        {
+            if (!CharUtil.IsDecimalDigit(c) && c != '_') return false;
+        }
+
+        return true;
+    }
+
     private void PrintCall(CallExpression e)
     {
-        PrintExpression(e.Callee, Prec.Call);
+        PrintChainHead(e.Callee);
         if (e.Optional) Write("?.");
         PrintArguments(e.Arguments);
     }
@@ -836,10 +1061,28 @@ public sealed class JsPrinter
     private void PrintNew(NewExpression e)
     {
         Write("new ");
-        // A call-expression callee must be parenthesized to bind `new` correctly.
-        var calleePrec = e.Callee is CallExpression ? Prec.Primary : Prec.Call;
-        PrintExpression(e.Callee, calleePrec);
+        // `new` takes the first argument list it finds, so a callee that contains a call
+        // must be parenthesized: `new (f().x)()`.
+        var needsParens = ContainsCall(e.Callee);
+        if (needsParens) Write('(');
+        PrintExpression(e.Callee, needsParens ? Prec.Sequence : Prec.Call);
+        if (needsParens) Write(')');
         PrintArguments(e.Arguments);
+    }
+
+    private static bool ContainsCall(Expression callee)
+    {
+        while (true)
+        {
+            switch (callee)
+            {
+                case ParenthesizedExpression p: callee = p.Expression; break;
+                case MemberExpression { Optional: false } m: callee = m.Object; break;
+                case TaggedTemplateExpression t: callee = t.Tag; break;
+                case Raw raw: return raw.Text.Contains('(');
+                default: return callee is CallExpression or ImportExpression or MemberExpression;
+            }
+        }
     }
 
     private void PrintArguments(IList<Expression> args)
@@ -875,6 +1118,8 @@ public sealed class JsPrinter
             if (i > 0) { Write(','); Space(); }
             if (e.Elements[i] is Expression el) PrintExpression(el, Prec.Assignment);
         }
+        // A trailing comma is ignored, i.e. a hole at the end needs one of its own.
+        if (e.Elements.Count > 0 && e.Elements[^1] is null) Write(',');
         Write(']');
     }
 
@@ -938,7 +1183,7 @@ public sealed class JsPrinter
             // `{ a = 1 }` or `{ a = b }`, which must keep the `= value` form —
             // printing it as `{ a: 1 }` (or dropping it) is invalid pattern syntax.
             PrintPropertyKey(p.Key, p.Computed);
-            if (p.Value is Expression shorthandValue && !IsSameIdentifier(p.Key, shorthandValue))
+            if (p.Value is Expression shorthandValue && !ReferenceEquals(p.Key, shorthandValue))
             {
                 Space();
                 Write('=');
@@ -954,9 +1199,6 @@ public sealed class JsPrinter
         if (p.Value is Expression value) PrintExpression(value, Prec.Assignment);
     }
 
-    private static bool IsSameIdentifier(Node key, Expression value)
-        => key is Identifier k && value is Identifier v && k.Name == v.Name;
-
     private void PrintPropertyKey(Node key, bool computed)
     {
         if (computed)
@@ -971,7 +1213,7 @@ public sealed class JsPrinter
             case Identifier id: Write(id.Name); break;
             case PrivateIdentifier pid: Write(pid.Name); break;
             case StringLiteral str: PrintString(str.Value); break;
-            case NumericLiteral num: Write(num.Raw); break;
+            case NumericLiteral num: Write(GetNumber(num.Raw)); break;
             default:
                 if (key is Expression e) PrintExpression(e, Prec.Assignment);
                 break;
@@ -1054,13 +1296,34 @@ public sealed class JsPrinter
         }
     }
 
+    private void PrintDecorator(Decorator decorator)
+    {
+        // Apart from names and one call at the end everything has to be in parentheses.
+        var target = Unwrap(decorator.Expression);
+
+        if (target is CallExpression { Optional: false } call)
+        {
+            target = Unwrap(call.Callee);
+        }
+
+        while (target is MemberExpression { Computed: false, Optional: false } member)
+        {
+            target = Unwrap(member.Object);
+        }
+
+        var isSimple = target is Identifier;
+        Write('@');
+        if (!isSimple) Write('(');
+        PrintExpression(decorator.Expression, isSimple ? Prec.Call : Prec.Sequence);
+        if (!isSimple) Write(')');
+    }
+
     private void PrintClass(IList<Decorator> decorators, Identifier? id, Expression? superClass, ClassBody body)
     {
         foreach (var d in decorators)
         {
-            Write('@');
-            PrintExpression(d.Expression, Prec.Call);
-            SpaceOrNewLine();
+            PrintDecorator(d);
+            if (_min) Write(' '); else NewLine();
         }
         Write("class");
         if (id is not null) { Write(' '); Write(id.Name); }
@@ -1112,7 +1375,7 @@ public sealed class JsPrinter
                 Write('}');
                 break;
             case MethodDefinition m:
-                foreach (var d in m.Decorators) { Write('@'); PrintExpression(d.Expression, Prec.Call); Space(); }
+                foreach (var d in m.Decorators) { PrintDecorator(d); Write(' '); }
                 if (m.Static) Write("static ");
                 if (m.Value.Async) Write("async ");
                 if (m.Value.Generator) Write('*');
@@ -1122,7 +1385,7 @@ public sealed class JsPrinter
                 PrintFunctionTail(m.Value.Parameters, m.Value.Body);
                 break;
             case PropertyDefinition f:
-                foreach (var d in f.Decorators) { Write('@'); PrintExpression(d.Expression, Prec.Call); Space(); }
+                foreach (var d in f.Decorators) { PrintDecorator(d); Write(' '); }
                 if (f.Static) Write("static ");
                 PrintPropertyKey(f.Key, f.Computed);
                 if (f.Value is not null)
@@ -1155,12 +1418,13 @@ public sealed class JsPrinter
 
     // -- templates / strings ----------------------------------------------
 
-    private void PrintTemplate(TemplateLiteral e)
+    private void PrintTemplate(TemplateLiteral e, bool tagged = false)
     {
         Write('`');
         for (var i = 0; i < e.Quasis.Count; i++)
         {
-            Write(e.Quasis[i].Cooked is { } cooked ? EscapeTemplateChunk(cooked) : string.Empty);
+            // A tag function also gets to see the text as it was written.
+            Write(tagged ? e.Quasis[i].Raw : EscapeTemplateChunk(e.Quasis[i].Cooked));
             if (i < e.Expressions.Count)
             {
                 Write("${");
@@ -1174,26 +1438,47 @@ public sealed class JsPrinter
     private static string EscapeTemplateChunk(string text)
     {
         var sb = new StringBuilder(text.Length);
-        foreach (var c in text)
+        for (var i = 0; i < text.Length; i++)
         {
+            var c = text[i];
             switch (c)
             {
                 case '`': sb.Append("\\`"); break;
                 case '\\': sb.Append("\\\\"); break;
-                case '$': sb.Append("\\$"); break;
-                default: sb.Append(c); break;
+                case '$' when i + 1 < text.Length && text[i + 1] == '{': sb.Append("\\$"); break;
+                case '\r': sb.Append("\\r"); break; // a raw one is normalized to \n
+                default: AppendCharacter(sb, text, i); break;
             }
         }
         return sb.ToString();
+    }
+
+    // Writes a character as it is, unless it has no representation in the output: half
+    // of a surrogate pair cannot be encoded and would end up as a replacement character.
+    private static void AppendCharacter(StringBuilder sb, string text, int index)
+    {
+        var c = text[index];
+        var isLoneSurrogate = char.IsHighSurrogate(c)
+            ? index + 1 >= text.Length || !char.IsLowSurrogate(text[index + 1])
+            : char.IsLowSurrogate(c) && (index == 0 || !char.IsHighSurrogate(text[index - 1]));
+
+        if (isLoneSurrogate || (c < 0x20 && c != '\n'))
+        {
+            sb.Append("\\u").Append(((int)c).ToString("x4"));
+        }
+        else
+        {
+            sb.Append(c);
+        }
     }
 
     private void PrintString(string value)
     {
         var sb = new StringBuilder(value.Length + 2);
         sb.Append('"');
-        foreach (var c in value)
+        for (var i = 0; i < value.Length; i++)
         {
-            switch (c)
+            switch (value[i])
             {
                 case '"': sb.Append("\\\""); break;
                 case '\\': sb.Append("\\\\"); break;
@@ -1202,16 +1487,7 @@ public sealed class JsPrinter
                 case '\t': sb.Append("\\t"); break;
                 case '\b': sb.Append("\\b"); break;
                 case '\f': sb.Append("\\f"); break;
-                default:
-                    if (c < 0x20)
-                    {
-                        sb.Append("\\u").Append(((int)c).ToString("x4"));
-                    }
-                    else
-                    {
-                        sb.Append(c);
-                    }
-                    break;
+                default: AppendCharacter(sb, value, i); break;
             }
         }
         sb.Append('"');

@@ -1,6 +1,7 @@
 namespace NetPack;
 
 using System.Collections.Concurrent;
+using System.Threading;
 using System.Security.Cryptography;
 
 /// <summary>
@@ -10,16 +11,19 @@ using System.Security.Cryptography;
 public class BuildCache
 {
     private readonly ConcurrentDictionary<string, CachedEntry> _entries = [];
+    // Modules are processed in parallel.
+    private int _hits;
+    private int _misses;
 
     /// <summary>
     /// Number of cache hits since the cache was created or reset.
     /// </summary>
-    public int Hits { get; private set; }
+    public int Hits => _hits;
 
     /// <summary>
     /// Number of cache misses (files that were not found or had changed content).
     /// </summary>
-    public int Misses { get; private set; }
+    public int Misses => _misses;
 
     /// <summary>
     /// Number of stored entries.
@@ -44,11 +48,11 @@ public class BuildCache
     {
         if (_entries.TryGetValue(filePath, out var entry) && entry.Hash == currentHash)
         {
-            Hits++;
+            Interlocked.Increment(ref _hits);
             return entry;
         }
 
-        Misses++;
+        Interlocked.Increment(ref _misses);
         return null;
     }
 
@@ -65,8 +69,8 @@ public class BuildCache
     /// </summary>
     public void ResetCounters()
     {
-        Hits = 0;
-        Misses = 0;
+        _hits = 0;
+        _misses = 0;
     }
 }
 

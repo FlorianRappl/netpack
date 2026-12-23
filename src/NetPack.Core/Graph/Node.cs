@@ -1,9 +1,21 @@
 namespace NetPack.Graph;
 
 using System.Collections.Concurrent;
+using NetPack.Graph.Bundles;
 
 public class Node(string fileName, int bytes, int? variantWidth = null, int? variantHeight = null, string? variantFormat = null, int? inlineLimitOverride = null)
 {
+    private static int _count;
+
+    private readonly int _number = Interlocked.Increment(ref _count);
+
+    /// <summary>
+    /// Nodes are the keys of about everything, from many threads at once. The default
+    /// implementation has to keep its result in the header of the object, which is slow
+    /// for the first time.
+    /// </summary>
+    public override int GetHashCode() => _number;
+
     public string FileName => fileName;
 
     public string ParentDir => Path.GetDirectoryName(fileName)!;
@@ -58,6 +70,9 @@ public class Node(string fileName, int bytes, int? variantWidth = null, int? var
     public ConcurrentBag<Node> Children = [];
 
     public ConcurrentBag<Node> References = [];
+
+    /// <summary>The bundle in which the module has been found, for those that contain code.</summary>
+    internal Bundle? Host { get; set; }
 
     /// <summary>
     /// Content hash of this module's source (after define/env substitution).

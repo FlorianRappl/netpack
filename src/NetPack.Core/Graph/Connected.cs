@@ -1,13 +1,24 @@
 namespace NetPack.Graph;
 
+/// <summary>
+/// Distributes the modules to bundles. Each entry point (and each target of an
+/// <c>import()</c>) gets everything it can reach by static imports. Whatever more than one
+/// of them can reach is moved to a chunk that they share.
+///
+/// That includes the entry points themselves. A module that is loaded on demand in one
+/// place and imported in another one, or an entry point that is imported by something it
+/// loads on demand, still has to exist only once. Its bundle then just refers to the chunk.
+/// </summary>
 public class Connected(Func<int, IEnumerable<Node>, string> getCommonName)
 {
     private readonly Dictionary<Node, HashSet<Node>> allGraphs = [];
     private readonly Dictionary<Node, HashSet<Node>> allNodes = [];
-    private readonly HashSet<Node> processedNodes = [];
     private readonly Func<int, IEnumerable<Node>, string> GetCommonName = getCommonName;
 
     public IDictionary<Node, HashSet<Node>> AllGraphs => allGraphs;
+
+    /// <summary>The entry points from which each module can be reached.</summary>
+    internal IReadOnlyDictionary<Node, HashSet<Node>> Parents => allNodes;
 
     public IDictionary<Node, HashSet<Node>> Apply(IEnumerable<Node> nodes)
     {
@@ -24,14 +35,15 @@ public class Connected(Func<int, IEnumerable<Node>, string> getCommonName)
 
     private void Identify(IEnumerable<Node> nodes)
     {
-        foreach (var node in nodes)
+        var pending = new Queue<Node>(nodes);
+
+        while (pending.TryDequeue(out var root))
         {
-            if (processedNodes.Add(node) && !node.IsAsset)
+            if (!root.IsAsset && !allGraphs.ContainsKey(root))
             {
-                var currentGraph = new HashSet<Node>();
-                Traverse(node, currentGraph);
-                Assign(node, currentGraph);
-                allGraphs[node] = currentGraph;
+                var graph = Traverse(root, pending);
+                Assign(root, graph);
+                allGraphs[root] = graph;
             }
         }
     }
@@ -40,11 +52,7 @@ public class Connected(Func<int, IEnumerable<Node>, string> getCommonName)
     {
         foreach (var node in nodes)
         {
-            if (node.IsEmpty || node.IsAsset)
-            {
-                // Ignore empty nodes
-            }
-            else if (allNodes.TryGetValue(node, out var parents))
+            if (allNodes.TryGetValue(node, out var parents))
             {
                 parents.Add(parent);
             }
@@ -57,56 +65,95 @@ public class Connected(Func<int, IEnumerable<Node>, string> getCommonName)
 
     private void Optimize()
     {
-        var shared = new Dictionary<string, Node>();
+        var shared = new Dictionary<string, (HashSet<Node> Parents, List<Node> Nodes)>();
 
-        foreach (var nodeRel in allNodes)
+        foreach (var (node, parents) in allNodes)
         {
-            var parents = nodeRel.Value;
-            var node = nodeRel.Key;
-
-            if (parents.Count > 1 && !processedNodes.Contains(node))
+            if (parents.Count > 1 && CanBeShared(node, parents))
             {
                 var key = GetKey(parents);
 
-                if (!shared.TryGetValue(key, out var sharedNode))
+                if (!shared.TryGetValue(key, out var chunk))
                 {
-                    var name = GetCommonName(shared.Count + 1, parents);
-                    sharedNode = new Node(name, 0);
-                    shared.Add(key, sharedNode);
-
-                    foreach (var parent in parents)
-                    {
-                        allGraphs[parent].Add(sharedNode);
-                    }
+                    shared[key] = chunk = (parents, []);
                 }
 
-                sharedNode.Children.Add(node);
-
-                foreach (var parent in parents)
-                {
-                    allGraphs[parent].Remove(node);
-                }
+                chunk.Nodes.Add(node);
             }
         }
 
-        foreach (var common in shared.Values)
+        // The graph is built concurrently, so nothing in it has a reliable order. The names
+        // of the chunks must not change from build to build though.
+        var chunks = shared
+            .OrderBy(m => m.Value.Nodes.Min(node => node.PostOrderIndex))
+            .ThenBy(m => m.Key, StringComparer.Ordinal)
+            .Select(m => m.Value)
+            .ToList();
+
+        for (var i = 0; i < chunks.Count; i++)
         {
-            allGraphs[common] = [.. common.Children];
+            var (parents, nodes) = chunks[i];
+            var name = GetCommonName(i + 1, parents.OrderBy(m => m.FileName, StringComparer.Ordinal));
+            var sharedNode = new Node(name, 0);
+
+            foreach (var node in nodes)
+            {
+                sharedNode.Children.Add(node);
+            }
+
+            foreach (var parent in parents)
+            {
+                allGraphs[parent].ExceptWith(nodes);
+                allGraphs[parent].Add(sharedNode);
+            }
+
+            allGraphs[sharedNode] = [.. nodes];
         }
     }
 
-    private string GetKey(HashSet<Node> nodes) => string.Join("|", nodes.Select(m => m.FileName).Order());
-
-    private void Traverse(Node current, HashSet<Node> currentGraph)
+    private bool CanBeShared(Node node, HashSet<Node> parents)
     {
-        if (currentGraph.Add(current))
+        if (node.IsEmpty)
         {
-            foreach (var node in current.Children)
-            {
-                Traverse(node, currentGraph);
-            }
-
-            Identify(current.References);
+            return false; // has no content, e.g. an external
         }
+
+        // Page and stylesheet are always on their own, even if a script refers to them.
+        var isCode = node.Type == ".js";
+
+        if (allGraphs.ContainsKey(node))
+        {
+            return isCode && parents.All(m => m.Type == ".js");
+        }
+
+        // What JSON yields is a module (unless it is just a file that a page refers to).
+        return !node.IsAsset || (node.Type == ".json" && parents.All(m => m.Type == ".js"));
+    }
+
+    private static string GetKey(HashSet<Node> nodes) => string.Join("|", nodes.Select(m => m.FileName).Order(StringComparer.Ordinal));
+
+    private static HashSet<Node> Traverse(Node root, Queue<Node> references)
+    {
+        var graph = new HashSet<Node>();
+        var pending = new Stack<Node>();
+        pending.Push(root);
+
+        while (pending.TryPop(out var current))
+        {
+            if (graph.Add(current))
+            {
+                foreach (var node in current.Children)
+                {
+                    pending.Push(node);
+                }
+
+                foreach (var node in current.References)
+                {
+                    references.Enqueue(node);
+                }
+            }
+        }
+
+        return graph;
     }
 }

@@ -18,11 +18,17 @@ internal sealed class ReferenceCollector
     // name that matters, which most scopes never do.
     private readonly List<HashSet<string>?> _scopes = new();
 
-    private ReferenceCollector(HashSet<string> top) => _top = top;
+    private readonly IReadOnlyList<string> _jsxNames;
 
-    public static HashSet<string> Collect(Node root, HashSet<string> topNames)
+    private ReferenceCollector(HashSet<string> top, IReadOnlyList<string> jsxNames)
     {
-        var collector = new ReferenceCollector(topNames);
+        _top = top;
+        _jsxNames = jsxNames;
+    }
+
+    public static HashSet<string> Collect(Node root, HashSet<string> topNames, IReadOnlyList<string>? jsxNames = null)
+    {
+        var collector = new ReferenceCollector(topNames, jsxNames ?? []);
         if (root is Statement statement)
         {
             collector.VisitStatement(statement);
@@ -78,7 +84,13 @@ internal sealed class ReferenceCollector
                     else if (member is Property property)
                     {
                         if (property.Computed && property.Key is Expression key) Visit(key);
-                        if (property.Value is not null) DeclarePattern(property.Value);
+                        if (property.Shorthand)
+                        {
+                            DeclarePattern(property.Key);
+                            // `{ a = fallback }`
+                            if (!ReferenceEquals(property.Key, property.Value)) Visit(property.Value);
+                        }
+                        else if (property.Value is not null) DeclarePattern(property.Value);
                     }
                 }
                 break;
@@ -119,6 +131,12 @@ internal sealed class ReferenceCollector
 
     private void VisitStatement(Statement? statement)
     {
+        if (StackGuard.IsLow)
+        {
+            VisitStatementOnNewStack(statement);
+            return;
+        }
+
         switch (statement)
         {
             case null:
@@ -143,6 +161,7 @@ internal sealed class ReferenceCollector
                 EnterFunction(func.Parameters, func.Body);
                 break;
             case ClassDeclaration cls:
+                foreach (var d in cls.Decorators) Visit(d.Expression);
                 if (cls.Id is not null) Declare(cls.Id.Name);
                 if (cls.SuperClass is not null) Visit(cls.SuperClass);
                 VisitClassBody(cls.Body);
@@ -270,8 +289,18 @@ internal sealed class ReferenceCollector
 
     // -- expressions -------------------------------------------------------
 
+    private void VisitStatementOnNewStack(Statement? statement) => StackGuard.Continue(() => VisitStatement(statement));
+
+    private void VisitOnNewStack(Node? node) => StackGuard.Continue(() => Visit(node));
+
     private void Visit(Node? node)
     {
+        if (StackGuard.IsLow)
+        {
+            VisitOnNewStack(node);
+            return;
+        }
+
         switch (node)
         {
             case null:
@@ -306,6 +335,8 @@ internal sealed class ReferenceCollector
                     if (member is SpreadElement spread) { Visit(spread.Argument); continue; }
                     if (member is not Property property) continue;
                     if (property.Computed && property.Key is Expression key) Visit(key);
+                    // `({ a = 1 } = value)` assigns to `a`.
+                    else if (property.Shorthand) Visit(property.Key);
                     if (property.Method && property.Value is FunctionExpression method) EnterFunction(method.Parameters, method.Body);
                     else if (property.Value is Expression value) Visit(value);
                 }
@@ -378,8 +409,11 @@ internal sealed class ReferenceCollector
                 VisitJsx(jsx);
                 break;
             case JsxFragment frag:
+                foreach (var name in _jsxNames) Use(name);
                 foreach (var c in frag.Children) VisitJsxChild(c);
                 break;
+            default:
+                throw new System.NotSupportedException($"No references known for '{node.Kind}'.");
         }
     }
 
@@ -389,11 +423,12 @@ internal sealed class ReferenceCollector
         // the `App` / `React` bindings. Without this, tree-shaking would delete a
         // component that is only ever used from JSX.
         VisitJsxName(jsx.OpeningElement.Name);
+        foreach (var name in _jsxNames) Use(name);
 
         foreach (var attribute in jsx.OpeningElement.Attributes)
         {
             if (attribute is JsxSpreadAttribute spread) Visit(spread.Argument);
-            else if (attribute is JsxAttribute { Value: JsxExpressionContainer { Expression: { } e } }) Visit(e);
+            else if (attribute is JsxAttribute { Value: { } value }) VisitJsxChild(value);
         }
         foreach (var child in jsx.Children) VisitJsxChild(child);
     }
@@ -412,6 +447,6 @@ internal sealed class ReferenceCollector
     {
         if (child is JsxExpressionContainer { Expression: { } e }) Visit(e);
         else if (child is JsxElement el) VisitJsx(el);
-        else if (child is JsxFragment fr) foreach (var c in fr.Children) VisitJsxChild(c);
+        else if (child is JsxFragment) Visit(child);
     }
 }

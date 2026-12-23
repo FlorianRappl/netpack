@@ -38,11 +38,12 @@ recognised. A bare core name is emitted under the canonical `node:` scheme
 (`path` → `node:path`); an already-prefixed specifier is left as-is (never
 `node:node:`).
 
-A bare name is resolved **locally first**, so a local module or an installed
-package that shares a core module's name wins — `import 'test'` picks up your
-`node_modules/test` if it exists, and only falls back to `node:test` when nothing
-resolves. (This differs slightly from Node, where the core module always wins; it
-lets you deliberately shadow a built-in.)
+A bare name is resolved **locally first**, so an installed package that shares a
+core module's name wins — `import 'test'` picks up your `node_modules/test` if it
+exists, and only falls back to `node:test` when nothing resolves. (This differs
+slightly from Node, where the core module always wins; it lets you deliberately
+shadow a built-in.) A file next to the importing one needs a `./` as everywhere
+else: `import 'stream'` never refers to a neighboring `stream.js`.
 
 Under `--platform deno`, Deno's URL-like schemes (`node:`, `npm:`, `jsr:`) are kept
 external for the Deno runtime to resolve.
@@ -69,10 +70,10 @@ target from the active conditions, which vary by platform:
 - **`node`** — `import`, `module`, `node`, `default`.
 - **`deno`** — `import`, `module`, `deno`, `node`, `default`.
 
-netpack is ESM-first, so `import` / `module` lead and `require` is deliberately
-omitted: a dual package resolves to its ESM entry (better tree-shaking), while a
-CJS-only package still resolves through the always-matched `default` condition or
-the legacy fallback below.
+netpack is ESM-first, so `import` / `module` lead: a dual package resolves to its
+ESM entry (better tree-shaking). Only a `require('pkg')` uses the `require`
+condition in place of `import`, as in Node. The caller counts on what the CommonJS
+file exports, e.g. a function, where the ESM one has a `default`.
 
 Packages **without** an `exports` field fall back to top-level field selection,
 which the platform also governs:
@@ -81,6 +82,27 @@ which the platform also governs:
   ships a browser-specific build is used on the web.
 - **`node` / `deno`** ignore `browser` and prefer `module`, then `main` — so the
   same package resolves to its Node/universal build instead.
+
+Here, too, a `require('pkg')` gets `main` instead of `module`. If the package is
+imported elsewhere in the project, all of them use `main`, so that there is only one
+instance of it.
+
+## Files and folders
+
+A path refers to the first match of
+
+1. the file itself,
+2. the file with one of the known extensions (`.js`, `.ts`, `.tsx`, …, `.json`),
+3. the `package.json` in the folder with that name, and
+4. the `index` file in that folder.
+
+A path that ends with `/`, `.` or `..` always is a folder. In TypeScript projects
+the name of the output works as well: `./util.js` finds `util.ts` if there is no
+such `util.js` (likewise `.jsx` → `.tsx`, `.mjs` → `.mts`, `.cjs` → `.cts`).
+
+A package can refer to its own files via its name (if it has `exports`) or via the
+`#names` in the [`imports` field](https://nodejs.org/api/packages.html#subpath-imports)
+of its `package.json`.
 
 ## The `browser` object-map (web)
 

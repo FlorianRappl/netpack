@@ -11,6 +11,13 @@ sealed class DiskResultWriter(BundlerContext context, string target) : ResultWri
     protected override Stream OpenWrite(string name)
     {
         var fileName = Path.Combine(_target, name);
+
+        if (name.Contains('/'))
+        {
+            // Only the files of `public/` keep their directories.
+            Directory.CreateDirectory(Path.GetDirectoryName(fileName)!);
+        }
+
         // File.Create truncates an existing file to zero length first. File.OpenWrite
         // (FileMode.OpenOrCreate) would leave any trailing bytes from a previous,
         // longer build in place — corrupting a bundle whenever a rebuild produces a

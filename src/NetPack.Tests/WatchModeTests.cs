@@ -3,6 +3,7 @@ namespace NetPack.Tests;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NetPack.Graph;
 using NetPack.Graph.Writers;
@@ -192,5 +193,114 @@ public class WatchModeTests : IDisposable
 
         Assert.True(Volatile.Read(ref rebuildCount) >= 2,
             $"Expected ≥2 rebuild attempts (1 fail + 1 success), got {Volatile.Read(ref rebuildCount)}");
+    }
+
+    /// <summary>Installs a trigger that reports the text of the latest result.</summary>
+    private async Task<Func<string, Task>> InstallObserver(int buildMs = 0)
+    {
+        var latest = "";
+        var running = 0;
+        var directories = new DirectoryListingCache();
+        _watcher!.Dispose();
+        _watcher = new FileWatcher<MemoryResultWriter>(_writer!, 50, _dir, directories.Invalidate);
+
+        InstallWatcher(async () =>
+        {
+            Assert.Equal(1, Interlocked.Increment(ref running)); // never two at a time
+            var g = await Traverse.From(MainJs, [], [], directoryFiles: directories, quiet: true);
+            await Task.Delay(buildMs);
+            var w = new MemoryResultWriter(g.Context);
+            await w.WriteOut(new OutputOptions { IsOptimizing = false, IsReloading = false });
+            Volatile.Write(ref latest, System.Text.Encoding.UTF8.GetString(w.GetFile("main.js")!));
+            Interlocked.Decrement(ref running);
+            return w;
+        });
+        await Task.Delay(100);
+
+        return async expected =>
+        {
+            for (var i = 0; i < 100 && !Volatile.Read(ref latest).Contains(expected); i++)
+            {
+                await Task.Delay(50);
+            }
+
+            Assert.Contains(expected, Volatile.Read(ref latest));
+        };
+    }
+
+    [Fact]
+    public async Task A_change_during_a_build_is_not_lost()
+    {
+        await Setup();
+        var expect = await InstallObserver(buildMs: 300);
+
+        await File.WriteAllTextAsync(MainJs, "console.log('first');");
+        await Task.Delay(200); // the build is running by now
+        await File.WriteAllTextAsync(MainJs, "console.log('second');");
+        await expect("second");
+    }
+
+    [Fact]
+    public async Task A_file_that_replaces_another_one_is_noticed()
+    {
+        await Setup();
+        var expect = await InstallObserver();
+
+        // The way in which many editors save.
+        await File.WriteAllTextAsync(MainJs + ".tmp", "console.log('replaced');");
+        File.Move(MainJs + ".tmp", MainJs, overwrite: true);
+        await expect("replaced");
+    }
+
+    [Fact]
+    public async Task A_file_that_was_missing_is_noticed()
+    {
+        await Setup();
+        var expect = await InstallObserver();
+
+        await File.WriteAllTextAsync(MainJs, "import { late } from './late'; console.log('main', late);");
+        await expect("main");
+        await File.WriteAllTextAsync(Path.Combine(_dir!, "late.js"), "export const late = 'it is here';");
+        await expect("it is here");
+
+        // The same name now leads to something else.
+        File.Delete(Path.Combine(_dir!, "late.js"));
+        Directory.CreateDirectory(Path.Combine(_dir!, "late"));
+        await File.WriteAllTextAsync(Path.Combine(_dir!, "late", "index.js"), "export const late = 'moved to a folder';");
+        await expect("moved to a folder");
+    }
+
+    [Fact]
+    public void Listings_are_forgotten_along_with_what_is_below()
+    {
+        var root = Directory.CreateTempSubdirectory("netpack-list-").FullName;
+
+        try
+        {
+            var inner = Directory.CreateDirectory(Path.Combine(root, "a", "b")).FullName;
+            var sibling = Directory.CreateDirectory(Path.Combine(root, "ab")).FullName;
+
+            foreach (var directory in new[] { root, inner, sibling })
+            {
+                File.WriteAllText(Path.Combine(directory, "file.js"), "");
+            }
+
+            var cache = new DirectoryListingCache();
+            var before = new[] { root, inner, sibling }.Select(m => cache.GetFiles(m)).ToArray();
+
+            cache.Invalidate(Path.Combine(root, "a"));
+
+            Assert.NotSame(before[0], cache.GetFiles(root));
+            Assert.NotSame(before[1], cache.GetFiles(inner));
+            Assert.Same(before[2], cache.GetFiles(sibling));
+
+            File.WriteAllText(Path.Combine(inner, "x.js"), "");
+            cache.Invalidate(Path.Combine(inner, "x.js"));
+            Assert.Equal(2, cache.GetFiles(inner).Length);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 }

@@ -38,10 +38,18 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// </summary>
     public bool ExternalPackages { get; set; }
 
-    /// <summary>The condition names used when resolving a package's <c>exports</c>
-    /// map: the user's (highest priority) followed by the platform defaults.</summary>
-    internal IReadOnlyList<string> ActiveConditions =>
-        UserConditions.Count == 0 ? Platform.Conditions : [.. UserConditions, .. Platform.Conditions];
+    private IReadOnlyList<string>? _importConditions;
+    private IReadOnlyList<string>? _requireConditions;
+
+    /// <summary>
+    /// Gets the condition names used when resolving a package's <c>exports</c> map: the
+    /// user's (highest priority) followed by the platform defaults. As in Node, a package
+    /// can have another file for <c>require</c>, which is what its callers count on: the
+    /// one for <c>import</c> would provide them <c>{ default }</c>.
+    /// </summary>
+    internal IReadOnlyList<string> GetConditions(bool isRequire) => isRequire
+        ? _requireConditions ??= [.. UserConditions, .. Platform.Conditions.Select(m => m == "import" ? "require" : m)]
+        : _importConditions ??= [.. UserConditions, .. Platform.Conditions];
 
     /// <summary>
     /// True when React Fast Refresh instrumentation is enabled for this build
@@ -52,6 +60,12 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// <summary>The bundled <c>react-refresh/runtime</c> module, when Fast Refresh
     /// is enabled.</summary>
     public Node? ReactRefreshRuntime { get; set; }
+
+    /// <summary>
+    /// Whether an import in TypeScript stays although nothing makes use of it, as requested
+    /// by <c>verbatimModuleSyntax</c>. Otherwise it is taken for one of a type.
+    /// </summary>
+    internal bool KeepUnusedImports { get; set; }
 
     /// <summary>
     /// Project-wide JSX factory from <c>tsconfig.json</c>
@@ -180,17 +194,16 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     public ConcurrentDictionary<Node, HashSet<Bundle>> CssImportedByBundles = [];
 
     /// <summary>
-    /// Maps a CSS node to the post-order index of the JS module that first
-    /// imported it. Used for deterministic CSS ordering: CSS files are sorted
-    /// by their importer's position in the JS evaluation order so that the
-    /// cascade matches runtime execution.
+    /// Maps a CSS node to its post-order index. Used for deterministic CSS
+    /// ordering: CSS files are sorted by their position in the JS evaluation
+    /// order so that the cascade matches runtime execution.
     /// </summary>
     public ConcurrentDictionary<Node, int> CssImporterOrder = [];
 
     /// <summary>
-    /// Per-bundle ordered lists of CSS node file names, built during graph
-    /// traversal as CSS imports are resolved sequentially. Each bundle's list
-    /// reflects the order CSS files were imported within that entry.
+    /// Per-bundle ordered lists of the CSS files that are imported by the modules
+    /// reachable from the bundle's entry point. Each bundle's list reflects the
+    /// order of evaluation within that entry.
     /// </summary>
     public ConcurrentDictionary<Bundle, List<Node>> CssPerBundleOrder = [];
 
@@ -201,6 +214,31 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     internal HashSet<Bundle>? CssImportingBundles(Node cssNode)
         => CssImportedByBundles.TryGetValue(cssNode, out var bundles) ? bundles : null;
 
+    private readonly ConcurrentDictionary<Node, HashSet<Node>> _pageModules = [];
+
+    /// <summary>
+    /// Returns everything that a page may load, i.e. its scripts with all that they import
+    /// or load on demand, but not what is behind a link to another page.
+    /// </summary>
+    internal IReadOnlySet<Node> GetPageModules(Node page) => _pageModules.GetOrAdd(page, _ =>
+    {
+        var modules = new HashSet<Node>();
+        var pending = new Stack<Node>(page.References.Concat(page.Children));
+
+        while (pending.TryPop(out var node))
+        {
+            if (node.Type != ".html" && modules.Add(node))
+            {
+                foreach (var next in node.References.Concat(node.Children))
+                {
+                    pending.Push(next);
+                }
+            }
+        }
+
+        return modules;
+    });
+
     /// <summary>
     /// The printed (pre-mangle) source of each module's factory, keyed by module
     /// id. Populated during a reloading build so the dev server can diff modules
@@ -210,16 +248,15 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
 
     /// <summary>
     /// Optional codegen cache. When set, the <c>JsxToJavaScriptTranspiler</c>
-    /// caches lowered module bodies keyed by content hash, skipping the
-    /// <c>Visit()</c> traversal for unchanged modules during warm rebuilds.
+    /// caches lowered module bodies, skipping the <c>Visit()</c> traversal for
+    /// unchanged modules during warm rebuilds.
     /// Requires a stable <see cref="ModuleIdMap"/> across rebuilds.
     /// </summary>
     public CodegenCache? CodegenCache { get; set; }
 
     /// <summary>
-    /// Optional render cache. When set, the final rendered bundle bytes are
-    /// cached keyed by a hash of all module content hashes in the bundle,
-    /// skipping the render pipeline for unchanged chunks.
+    /// Optional render cache. When set, the final rendered bytes of a JavaScript
+    /// bundle are kept, skipping the render pipeline for unchanged chunks.
     /// </summary>
     public RenderCache? RenderCache { get; set; }
 
@@ -265,6 +302,26 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
             ? used
             : NetPack.Syntax.Optimizer.UsedExports.Everything();
     }
+
+    /// <summary>
+    /// How the modules refer to each other, which decides how their imports and exports
+    /// are written. Computed when the first bundle is rendered.
+    /// </summary>
+    internal NetPack.Graph.Bundles.ModuleLinks Links
+    {
+        get
+        {
+            lock (_usageLock)
+            {
+                return _links ??= NetPack.Graph.Bundles.ModuleLinks.Compute(this);
+            }
+        }
+    }
+
+    /// <summary>To be called when modules were changed (e.g. by tree shaking).</summary>
+    internal void ResetLinks() => _links = null;
+
+    private NetPack.Graph.Bundles.ModuleLinks? _links;
 
     /// <summary>
     /// Returns a compact, stable integer id for a module node, keyed by file

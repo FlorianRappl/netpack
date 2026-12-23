@@ -59,8 +59,8 @@ public class BundleRuntimeTests
         // Cache-before-run is what makes circular dependencies observe the
         // in-progress exports rather than undefined.
         var source = JsRuntime.Build(isShared: false, Array.Empty<string>(), reloading: false);
-        var cacheAssign = source.IndexOf("__c[id] = { exports: {} }", StringComparison.Ordinal);
-        var factoryCall = source.IndexOf("__m[id](mod", StringComparison.Ordinal);
+        var cacheAssign = source.IndexOf("factory.m = { exports: {} }", StringComparison.Ordinal);
+        var factoryCall = source.IndexOf("factory(mod", StringComparison.Ordinal);
         Assert.True(cacheAssign >= 0 && factoryCall >= 0);
         Assert.True(cacheAssign < factoryCall, "the cache entry must be created before the factory runs");
     }

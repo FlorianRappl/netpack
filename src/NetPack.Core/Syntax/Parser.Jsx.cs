@@ -14,40 +14,76 @@ public sealed partial class Parser
 {
     private Expression ParseJsxElementOrFragment()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseJsxElementOrFragment);
+        }
+
+        var expression = ParseJsxTree();
+        _tokenizer.RepositionAfter(_current); // the final '>'
+        _current = _tokenizer.Next();
+        return expression;
+    }
+
+    /// <summary>
+    /// Parses an element up to its final <c>&gt;</c>, which is left as the current token:
+    /// what comes next is text for a nested element, but code for the outermost one.
+    /// </summary>
+    private Expression ParseJsxTree()
+    {
         var start = _current.Start;
         Advance(); // consume '<' (scanner is now positioned just past it)
 
         // Fragment: <> ... </>
-        if (Check(TokenKind.GreaterThan))
+        if (IsJsxTagEnd())
         {
-            Advance(); // '>'
             var fragChildren = ParseJsxChildren();
             // Closing </>
             Expect(TokenKind.LessThan, "'<'");
             Expect(TokenKind.Slash, "'/'");
-            var end = _current.End;
-            Expect(TokenKind.GreaterThan, "'>'");
-            return new JsxFragment(fragChildren) { Start = start, End = end };
+            return new JsxFragment(fragChildren) { Start = start, End = CloseJsxTag() };
         }
 
         var name = ParseJsxName();
         SkipTypeArguments(); // <Generic<T> ...>
+        if (Check(TokenKind.RegExpLiteral))
+        {
+            // The slash of `<Generic<T> />` comes after a `>`, which usually is an operator.
+            _tokenizer.RepositionAfter(_current);
+            _current = new Token(TokenKind.Slash, _current.Start, _current.Start + 1, _current.Line, _current.Column, TokenFlags.None, null);
+        }
         var attributes = ParseJsxAttributes();
 
         if (Check(TokenKind.Slash))
         {
             Advance();
-            var end = _current.End;
-            Expect(TokenKind.GreaterThan, "'>'");
+            var end = CloseJsxTag();
             var selfClosing = new JsxOpeningElement(name, attributes, selfClosing: true) { Start = start, End = end };
             return new JsxElement(selfClosing, new List<Node>(), null) { Start = start, End = end };
         }
 
-        Expect(TokenKind.GreaterThan, "'>'");
-        var opening = new JsxOpeningElement(name, attributes, selfClosing: false) { Start = start, End = _current.Start };
+        var opening = new JsxOpeningElement(name, attributes, selfClosing: false) { Start = start, End = CloseJsxTag() };
         var children = ParseJsxChildren();
         var closing = ParseJsxClosingElement();
         return new JsxElement(opening, children, closing) { Start = start, End = closing.End };
+    }
+
+    // A `>` also ends the tag if it was read as part of an operator: `<b>= 5</b>`.
+    private bool IsJsxTagEnd() => _current.Kind is TokenKind.GreaterThan or TokenKind.GreaterThanEquals
+        or TokenKind.GreaterThanGreaterThan or TokenKind.GreaterThanGreaterThanEquals
+        or TokenKind.GreaterThanGreaterThanGreaterThan or TokenKind.GreaterThanGreaterThanGreaterThanEquals;
+
+    /// <summary>Checks for the <c>&gt;</c> of a tag without moving past it. Returns the
+    /// position behind it.</summary>
+    private int CloseJsxTag()
+    {
+        if (!IsJsxTagEnd())
+        {
+            Error("Expected '>'.");
+            return _current.Start;
+        }
+
+        return _current.Start + 1;
     }
 
     private JsxName ParseJsxName()
@@ -87,8 +123,10 @@ public sealed partial class Parser
     private List<Node> ParseJsxAttributes()
     {
         var attributes = new List<Node>();
-        while (!Check(TokenKind.GreaterThan) && !Check(TokenKind.Slash) && !Check(TokenKind.EndOfFile))
+        while (!IsJsxTagEnd() && !Check(TokenKind.Slash) && !Check(TokenKind.EndOfFile))
         {
+            var before = _current.Start;
+
             if (Check(TokenKind.OpenBrace))
             {
                 var s = _current.Start;
@@ -105,7 +143,7 @@ public sealed partial class Parser
             Node? value = null;
             if (Check(TokenKind.Equals))
             {
-                Advance();
+                _current = _tokenizer.ScanJsxAttributeValue(); // follows the '='
                 if (Check(TokenKind.StringLiteral))
                 {
                     value = MakeStringLiteralAndAdvance();
@@ -123,19 +161,26 @@ public sealed partial class Parser
                 }
             }
             attributes.Add(new JsxAttribute(name, value) { Start = name.Start, End = value?.End ?? name.End });
+
+            if (_current.Start == before)
+            {
+                Advance(); // guarantee progress on malformed input
+            }
         }
         return attributes;
     }
 
+    /// <summary>Parses the children of an element, starting behind the current token
+    /// (the end of a tag). Stops at the <c>&lt;</c> of the closing tag.</summary>
     private List<Node> ParseJsxChildren()
     {
         var children = new List<Node>();
-        while (true)
+        while (!Check(TokenKind.EndOfFile))
         {
             // Scan the run of text up to the next '<' or '{'.
-            _tokenizer.RepositionTo(_current);
+            _tokenizer.RepositionAfter(_current);
             var text = _tokenizer.ScanJsxText();
-            if (!string.IsNullOrWhiteSpace(text.Value))
+            if (!string.IsNullOrEmpty(text.Value))
             {
                 children.Add(new JsxText(text.Value ?? string.Empty) { Start = text.Start, End = text.End });
             }
@@ -152,7 +197,7 @@ public sealed partial class Parser
                 {
                     break; // closing tag — leave '<' as current
                 }
-                children.Add(ParseJsxElementOrFragment());
+                children.Add(ParseJsxTree());
             }
             else if (Check(TokenKind.OpenBrace))
             {
@@ -160,18 +205,24 @@ public sealed partial class Parser
                 Advance();
                 if (Check(TokenKind.CloseBrace))
                 {
-                    var end0 = _current.End;
-                    Advance();
-                    children.Add(new JsxExpressionContainer(null) { Start = s, End = end0 });
+                    children.Add(new JsxExpressionContainer(null) { Start = s, End = _current.End });
                 }
                 else
                 {
                     // Spread child `{...items}` or a plain expression container.
-                    Match(TokenKind.DotDotDot);
-                    var expr = ParseExpression();
-                    var end = _current.End;
-                    Expect(TokenKind.CloseBrace, "'}'");
-                    children.Add(new JsxExpressionContainer(expr) { Start = s, End = end });
+                    var isSpread = Match(TokenKind.DotDotDot);
+                    var expr = ParseNested();
+                    if (isSpread)
+                    {
+                        expr = new SpreadElement(expr) { Start = s, End = expr.End };
+                    }
+                    children.Add(new JsxExpressionContainer(expr) { Start = s, End = _current.End });
+
+                    if (!Check(TokenKind.CloseBrace))
+                    {
+                        Error("Expected '}'.");
+                        SkipToBrace();
+                    }
                 }
             }
             else
@@ -182,14 +233,28 @@ public sealed partial class Parser
         return children;
     }
 
+    // Recovers from an error within `{ … }`, as text can only go on behind it.
+    private void SkipToBrace()
+    {
+        while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
+        {
+            if (Check(TokenKind.OpenBrace))
+            {
+                SkipBalanced();
+            }
+            else
+            {
+                SkipToken();
+            }
+        }
+    }
+
     private JsxClosingElement ParseJsxClosingElement()
     {
         var start = _current.Start;
         Expect(TokenKind.LessThan, "'<'");
         Expect(TokenKind.Slash, "'/'");
         var name = ParseJsxName();
-        var end = _current.End;
-        Expect(TokenKind.GreaterThan, "'>'");
-        return new JsxClosingElement(name) { Start = start, End = end };
+        return new JsxClosingElement(name) { Start = start, End = CloseJsxTag() };
     }
 }

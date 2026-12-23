@@ -141,7 +141,8 @@ public class JsxFactoryTests
             ("package.json", "{ \"dependencies\": { \"preact\": \"^10.0.0\" } }"),
             ("app.jsx", "export const a = <div />;"));
 
-        Assert.Contains("import Preact from \"preact\";", output);
+        // It has no default export, so the import has to be one of the namespace.
+        Assert.Matches("import \\* as \\w+ from \"preact\";", output);
         Assert.Contains("Preact.h(\"div\"", output);
         Assert.DoesNotContain("React.createElement", output);
     }

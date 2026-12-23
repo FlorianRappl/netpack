@@ -1,0 +1,89 @@
+function f(){return {a:1};}after();
+function f(x){return x;}after();
+export function f(x){return x;}after();
+export default function f(x){return x;}
+function f(a){return this.x+a;}
+function f(){return this.x;}
+const f=function (...rest){return this;};
+class P{x;y;constructor(x,y=2,z){this.x=x;this.y=y;this.z=z;}}
+class P extends Q{x;constructor(x){super(x);this.x=x;this.w=1;}}
+class P extends Q{x;constructor(x){"use strict";log();super();this.x=x;after();}}
+class C{a=1;b(){}}
+class C{baz;q;static z=1;}
+class C{n(a){}}
+class C extends D{x;}
+class C{async *gen(x){yield x;}get v(){return this.#v;}set v(x){}#v;}
+class C{static async s(){}o(){}}
+class C{type=1;declare=2;readonly=3;abstract=4;private=5;get=6;static static=7;}
+const a=(x)=>x;const b=(x,y)=>[x,y];const c=async (x)=>x;
+const a=(x)=>x;const b=(x)=>x;
+const a=(x)=>x===1;function g(x){}function h(x){}
+const a=(x)=>(y)=>{};const b=()=>()=>{};
+const a=(x)=>x;const b=(x)=>[x];const c=()=>1;
+const r=cond?a:(x)=>y;const q=cond?a:b;const s=cond?(a,b):c;
+const r=cond?a:(x)=>y;const t=cond?(x)=>"a":z;const u=cond?(x)=>x:(y)=>y;
+const r=cond?a.b:c;const s=cond?f(a):b;const t=a?b:c?d:e;
+let x=y;let z=y;let w=y.x;let v=y;const c=[1,2];
+let x=y||z;let n=a+1;let m=a<2;let o=a<2;const i=x===1;
+let x=y;let q=1;let z=y+1;
+let x=y+z.a.b;y[0];f();a=1;if(x){}new y();new y.z();
+let x=y;let z=y;let w={a:1};let q=["a"];f(a,(x)=>x);
+foo();bar();
+foo();
+foo();
+foo();
+foo();
+foo();
+foo();
+foo();foo();
+foo();
+foo();
+foo();
+foo();
+foo();
+foo();
+foo();
+foo();
+foo();
+export class A{}export default class B{}
+foo();
+import {E} from "d";import type, {H} from "h";E;H;type;
+import {type} from "a";import {type as as} from "b";import {} from "c";import {type as x} from "d";
+export {B} from "x";export {type, type as t} from "y";
+for(const x of y){}for(let i=0;i<1;i++){}for(const [k,v] of Object.entries(m)){}
+try{}catch(e){}try{}catch(e){throw e;}
+f(x);f(x);new Foo();new Foo(1);new Map();f`a`;a?.b(c);a?.(c);
+a(c);a<b||c>d;f(a<b,c>d);a<b&&c>=d;if(a<b.length){}x=a<b?1:2;i<a>>1;
+const g=f;const h=f;foo();[f,g];x=f??1;
+const {a,b}=c;function f({a,b}={},[c]){}
+let x=[];let y=z;let w=v;
+let x=1,y=z;let q=null;let t;
+let a=[],b=[],c;let d=1;
+const E=(()=>{const E={};E[E["A"]=0]="A";E[E["B"]=2]="B";E[E["C"]=3]="C";E["D"]="x";E[E["F"]=4]="F";E[E["G"]=2]="G";E[E["H-I"]=5]="H-I";return E;})();foo(E.A);
+const E=(()=>{const E={};E[E["A"]=1]="A";return E;})();export const F=(()=>{const F={};F["X"]="x";return F;})();
+const N=(()=>{const N={};const a=1;N.a=a;function f(){return a;}N.f=f;return N;})();foo(N.a);
+foo();
+export const util=(()=>{const util={};const assertEqual=(x)=>x;util.assertEqual=assertEqual;const b=assertEqual(1);util.b=b;return util;})();
+const A=(()=>{const A={};const B=(()=>{const B={};const C=(()=>{const C={};const x=1;C.x=x;return C;})();B.C=C;return B;})();A.B=B;return A;})();foo(A.B.C.x);
+const fs=require("fs");fs.x();
+const X=N.Y;X.z();
+let as=1;as;let type=2;type=3;let of=1,is=2,from=3,namespace=4,module=5,declare=6,abstract=7;module.exports=declare;abstract;namespace;type(x);
+type;Foo=1;declare;foo;namespace;Bar;{}
+({a(x){return x;},async b(){},get d(){return "";},e:(x)=>x,f:function (){}});
+const x={a:1,b:2,c:y,d:z};const fn=(a,b=1,...c)=>{};
+label:for(const a of b){continue label;}const x=a?{b:1}:c;const y=a?[b]:c;
+class A{static{foo();}z=1;constructor(a){}}
+class A{"a-b"="x";1=2;[c]="y";[d.e](){}}
+@dec class A{@prop() x="a";@m({a:1}) method(a){}}
+export @dec() class A{}@a.b class C{}
+function f(x){return x;}after();
+let v=a;let w=b;let u=c;
+const x=y;const o={...a,...c};
+if(a.c){}while(x=f()){}return_(a);a.b=1;[a,b]=[1,2];a.b=2;
+export const X=(()=>{const X={};X[X["A"]=0]="A";return X;})();module.exports=foo;
+let f=(a,b=(c)=>"x")=>{};let g=({a})=>a;let h=([a])=>a;let i=(...a)=>a;
+class A extends B{a;constructor(a){super();this.a=a;}}
+let x=a<b,y=c>d;let z=[a(d)];let w=f(a(d));
+async function f(){return [];}function* g(){}after();
+let u;let k="a";let t=x;let n=-1;let r=[];
+@(a[0]) class A{@(b().c()) x;@(c?.d) static y(){}@e.f.g(1) [z](){}@h() @i j=1;}@(new K()) class B{}

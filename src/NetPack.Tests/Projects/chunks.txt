@@ -1,0 +1,70 @@
+##### shared-by-lazy
+=== main.js
+const log = [];
+const [a, b] = await Promise.all([import('./a.js'), import('./b.js')]);
+a.inc(); b.inc(); console.log(a.read(), b.read(), a.shared === b.shared, a.vendor === b.vendor);
+=== a.js
+import * as shared from './shared.js'; import { vendor } from './vendor.js'; export { shared, vendor }; export const inc = () => shared.inc(); export const read = () => shared.count;
+=== b.js
+import * as shared from './shared.js'; import { vendor } from './vendor.js'; export { shared, vendor }; export const inc = () => shared.inc(); export const read = () => shared.count;
+=== shared.js
+import { vendor } from './vendor.js'; console.log('shared', vendor.name); export let count = 0; export const inc = () => ++count;
+=== vendor.js
+console.log('vendor'); export const vendor = { name: 'v' };
+##### lazy-within-shared
+=== main.js
+const load = await Promise.all([import('./a.js'), import('./b.js')]); console.log((await load[0].go()).default, (await load[1].go()).default, (await load[0].go()) === (await load[1].go()));
+=== a.js
+export { go } from './shared.js';
+=== b.js
+export { go } from './shared.js';
+=== shared.js
+export const go = () => import('./deep.js');
+=== deep.js
+console.log('deep'); export default 'deep value';
+##### lazy-cycle
+=== main.js
+export const main = 'main'; const a = await import('./a.js'); console.log(a.name, (await a.next()).name, (await (await a.next()).back()) === a);
+=== a.js
+export const name = 'a'; export const next = () => import('./b.js');
+=== b.js
+import { name as other } from './a.js'; export const name = `b after ${other}`; export const back = () => import('./a.js');
+##### lazy-commonjs cjs
+=== main.js
+import('./a.js').then(m => { console.log(m.default.value, m.default === require('./a.js'), m.value); return import('./esm.mjs'); }).then(m => console.log(m.default, m.x, Object.keys(m)));
+=== a.js
+exports.value = 1; exports.again = require('./b.js');
+=== b.js
+module.exports = { again: () => require('./a.js').value };
+=== esm.mjs
+export default 'd'; export const x = 'x';
+##### same-file-names
+=== main.js
+import a from './a/index.js'; import b from './b/index.js'; const [x, y, z] = await Promise.all([import('./c/index.js'), import('./d/index.js'), import('./d/main.js')]); console.log(a, b, x.default, y.default, z.default);
+=== a/index.js
+export default 'a';
+=== b/index.js
+export default 'b';
+=== c/index.js
+export default 'c';
+=== d/index.js
+export default 'd';
+=== d/main.js
+export default 'other main';
+##### lazy-with-expression
+=== main.js
+for (const name of ['one', 'two']) { const m = await import(`./parts/${name}.js`); console.log(m.default); }
+=== parts/one.js
+export default 1;
+=== parts/two.js
+export default 2;
+##### lazy-destructured
+=== main.js
+const { a, b: { c }, ...rest } = await import('./m.js'); console.log(a, c, Object.keys(rest).sort(), rest.late()); import('./m.js').then(({ a, late }) => console.log(a, late()));
+=== m.js
+export const a = 1; export const b = { c: 2 }; export const other = 'kept'; export function late() { return 'late'; }
+##### lazy-error-is-retried
+=== main.js
+globalThis.fail = true; for (let i = 0; i < 2; i++) { try { const m = await import('./bad.js'); console.log(m.ok); } catch (e) { console.log(e.message); } }
+=== bad.js
+throw new Error('broken');

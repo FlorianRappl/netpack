@@ -78,7 +78,7 @@ npx netpack bundle src/index.html
 | `--outdir <dir>` | `dist` | Where to write the output. |
 | `--minify` | off | Minify the emitted JS/CSS/HTML. |
 | `--sourcemap` | off | Emit a `.js.map` next to each JS bundle. |
-| `--clean` | off | Delete `--outdir` before writing. |
+| `--clean` | off | Delete `--outdir` before writing (refused if it contains the sources). |
 | `--banner <text>` | — | Text placed on top of the entry JS bundle, followed by a newline. Empty banners are discarded. See [Banner](./other-features.md#banner---banner). |
 | `--licenses <mode>` | `skip` | Third-party license handling: `skip`, `preamble`, `json`, or `spdx`. See [Licenses](./other-features.md#licenses---licenses). |
 | `--external <name>` | — | Repeatable. Don't bundle this import; leave it as a real `import` for the browser/import map to resolve. |
@@ -126,7 +126,7 @@ failing the run.
 | --- | --- |
 | `--outfile <file>` | Write the metadata as JSON instead of printing it. |
 | `--interactive` | Start a small local server (default port `8080`) with a visual explorer of the bundle graph, and keep recompiling on change. |
-| `--audit` | Audit dependencies for known vulnerabilities (default on; `--audit false` to disable). |
+| `--audit` | Audit dependencies for known vulnerabilities (default on; `--no-audit` to disable). |
 | `--external`, `--shared` | Same meaning as in `bundle`. |
 
 ### `graph` / `inspect`
@@ -153,6 +153,20 @@ For an HTML entry point, netpack writes:
 
 `bundle` prints a summary table of every emitted file, its size, and (for
 JS/CSS bundles) how many modules went into it.
+
+### Mistakes in the source
+
+A syntax error is reported with its position and the line in question. Everything
+netpack could make sense of is still emitted, so that one file does not break a whole
+dev session:
+
+```
+[netpack] error: Unexpected token ';'.
+   --> src/app.ts:2:11
+       1 | const a = 1;
+  >    2 | const b = ;
+         |           ^
+```
 
 ## Metafile JSON
 

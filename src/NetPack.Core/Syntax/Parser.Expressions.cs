@@ -9,6 +9,13 @@ public sealed partial class Parser
     // that `for (x in y)` is recognized as a for-in head, not a comparison.
     private bool _noIn;
 
+    // Set when the next expression is the first branch of a conditional, where the
+    // colon after `(b)` in `a ? (b) : c => d` does not introduce a return type.
+    private bool _inConsequent;
+
+    // The parameters with an accessibility modifier of the list that was read last.
+    private List<string>? _parameterProperties;
+
     // -- expression entry points ------------------------------------------
 
     private Expression ParseExpression()
@@ -28,13 +35,37 @@ public sealed partial class Parser
 
     private Expression ParseAssignment()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseAssignment);
+        }
+
         if (Check(TokenKind.YieldKeyword))
         {
             return ParseYield();
         }
 
-        var (isArrow, async) = DetectArrow();
-        if (isArrow)
+        var inConsequent = _inConsequent;
+        _inConsequent = false;
+        var (isArrow, async) = DetectArrow(out var hasReturnType);
+        if (isArrow && inConsequent && hasReturnType)
+        {
+            // Only an arrow function if there is still a colon left for the conditional.
+            var state = _tokenizer.Snapshot();
+            var current = _current;
+            var errors = _diagnostics.Count;
+            var arrow = ParseArrowFunction(async);
+
+            if (Check(TokenKind.Colon))
+            {
+                return arrow;
+            }
+
+            _tokenizer.Reset(state);
+            _current = current;
+            _diagnostics.RemoveRange(errors, _diagnostics.Count - errors);
+        }
+        else if (isArrow)
         {
             return ParseArrowFunction(async);
         }
@@ -69,7 +100,12 @@ public sealed partial class Parser
         var test = ParseBinary(0);
         if (Match(TokenKind.Question))
         {
+            var outerNoIn = _noIn;
+            _noIn = false;
+            _inConsequent = _options.TypeScript;
             var consequent = ParseAssignment();
+            _inConsequent = false;
+            _noIn = outerNoIn;
             Expect(TokenKind.Colon, "':'");
             var alternate = ParseAssignment();
             return new ConditionalExpression(test, consequent, alternate) { Start = test.Start, End = alternate.End };
@@ -133,10 +169,15 @@ public sealed partial class Parser
 
     private Expression ParseUnary()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseUnary);
+        }
+
         var token = _current;
         switch (token.Kind)
         {
-            case TokenKind.AwaitKeyword:
+            case TokenKind.AwaitKeyword when IsExpressionStart(Peek().Kind):
             {
                 Advance();
                 var arg = ParseUnary();
@@ -164,7 +205,7 @@ public sealed partial class Parser
             case TokenKind.LessThan when _options.TypeScript && !_options.Jsx:
             {
                 // TypeScript type assertion `<T>expr` (not valid in .tsx).
-                SkipAngleBrackets();
+                SkipTypeArguments();
                 return ParseUnary();
             }
             default:
@@ -191,7 +232,10 @@ public sealed partial class Parser
         return ParseCallMemberChain(expr);
     }
 
-    private Expression ParseCallMemberChain(Expression expr)
+    // `@a [b]() {}` is a decorator for a method with a computed name.
+    private Expression ParseDecoratorExpression() => ParseCallMemberChain(ParsePrimary(), isDecorator: true);
+
+    private Expression ParseCallMemberChain(Expression expr, bool isDecorator = false)
     {
         while (true)
         {
@@ -204,6 +248,7 @@ public sealed partial class Parser
             else if (Check(TokenKind.QuestionDot))
             {
                 Advance();
+                SkipTypeArguments(); // `f?.<T>(x)`
                 if (Check(TokenKind.OpenParen))
                 {
                     var (args, end) = ParseArguments();
@@ -212,7 +257,7 @@ public sealed partial class Parser
                 else if (Check(TokenKind.OpenBracket))
                 {
                     Advance();
-                    var index = ParseExpression();
+                    var index = ParseNested();
                     var end = _current.End;
                     Expect(TokenKind.CloseBracket, "']'");
                     expr = new MemberExpression(expr, index, computed: true, optional: true) { Start = expr.Start, End = end };
@@ -223,10 +268,10 @@ public sealed partial class Parser
                     expr = new MemberExpression(expr, property, computed: false, optional: true) { Start = expr.Start, End = property.End };
                 }
             }
-            else if (Check(TokenKind.OpenBracket))
+            else if (Check(TokenKind.OpenBracket) && !isDecorator)
             {
                 Advance();
-                var index = ParseExpression();
+                var index = ParseNested();
                 var end = _current.End;
                 Expect(TokenKind.CloseBracket, "']'");
                 expr = new MemberExpression(expr, index, computed: true, optional: false) { Start = expr.Start, End = end };
@@ -238,7 +283,7 @@ public sealed partial class Parser
             }
             else if (Check(TokenKind.NoSubstitutionTemplate) || Check(TokenKind.TemplateHead))
             {
-                var quasi = ParseTemplateLiteral();
+                var quasi = ParseTemplateLiteral(tagged: true);
                 expr = new TaggedTemplateExpression(expr, quasi) { Start = expr.Start, End = quasi.End };
             }
             else if (_options.TypeScript && Check(TokenKind.Exclamation) && !_current.PrecededByNewLine)
@@ -259,7 +304,7 @@ public sealed partial class Parser
                 }
                 else if (Check(TokenKind.NoSubstitutionTemplate) || Check(TokenKind.TemplateHead))
                 {
-                    var quasi = ParseTemplateLiteral();
+                    var quasi = ParseTemplateLiteral(tagged: true);
                     expr = new TaggedTemplateExpression(expr, quasi) { Start = expr.Start, End = quasi.End };
                 }
                 else
@@ -273,6 +318,17 @@ public sealed partial class Parser
             }
         }
         return expr;
+    }
+
+    /// <summary>Parses an expression within brackets, where <c>in</c> is an operator
+    /// even if the brackets are part of the head of a <c>for</c> statement.</summary>
+    private Expression ParseNested()
+    {
+        var outerNoIn = _noIn;
+        _noIn = false;
+        var expression = ParseExpression();
+        _noIn = outerNoIn;
+        return expression;
     }
 
     private Node ParseMemberName()
@@ -292,6 +348,8 @@ public sealed partial class Parser
     private (List<Expression> Arguments, int End) ParseArguments()
     {
         Expect(TokenKind.OpenParen, "'('");
+        var outerNoIn = _noIn;
+        _noIn = false;
         var list = new List<Expression>();
         while (!Check(TokenKind.CloseParen) && !Check(TokenKind.EndOfFile))
         {
@@ -311,6 +369,7 @@ public sealed partial class Parser
                 break;
             }
         }
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseParen, "')'");
         return (list, end);
@@ -333,8 +392,18 @@ public sealed partial class Parser
                 Advance();
                 return MakeStringLiteral(token);
             case TokenKind.RegExpLiteral:
+                token = _current;
                 Advance();
                 return new RegExpLiteral(_tokenizer.GetText(token)) { Start = token.Start, End = token.End };
+            case TokenKind.Slash:
+            case TokenKind.SlashEquals:
+                // The tokenizer guesses from the previous token, which is not enough for
+                // `if (x) /re/.test(y)`. Here only a regular expression is possible.
+                _current = _tokenizer.ReScanAsRegex(token);
+                goto case TokenKind.RegExpLiteral;
+            case TokenKind.PrivateIdentifier:
+                Advance(); // `#x in obj`
+                return new PrivateIdentifier(token.Value ?? "#") { Start = token.Start, End = token.End };
             case TokenKind.TrueKeyword:
             case TokenKind.FalseKeyword:
                 Advance();
@@ -366,7 +435,7 @@ public sealed partial class Parser
             case TokenKind.ImportKeyword:
                 return ParseImportExpression();
             case TokenKind.AsyncKeyword:
-                if (Peek().Kind == TokenKind.FunctionKeyword)
+                if (Peek() is { Kind: TokenKind.FunctionKeyword, PrecededByNewLine: false })
                 {
                     Advance();
                     return ParseFunctionExpression(async: true);
@@ -457,10 +526,19 @@ public sealed partial class Parser
             else if (Check(TokenKind.OpenBracket))
             {
                 Advance();
-                var index = ParseExpression();
+                var index = ParseNested();
                 var end = _current.End;
                 Expect(TokenKind.CloseBracket, "']'");
                 expr = new MemberExpression(expr, index, computed: true, optional: false) { Start = expr.Start, End = end };
+            }
+            else if (Check(TokenKind.NoSubstitutionTemplate) || Check(TokenKind.TemplateHead))
+            {
+                var quasi = ParseTemplateLiteral(tagged: true);
+                expr = new TaggedTemplateExpression(expr, quasi) { Start = expr.Start, End = quasi.End };
+            }
+            else if (_options.TypeScript && Check(TokenKind.Exclamation) && !_current.PrecededByNewLine)
+            {
+                Advance(); // non-null assertion
             }
             else
             {
@@ -474,7 +552,7 @@ public sealed partial class Parser
     {
         var start = _current.Start;
         Expect(TokenKind.OpenParen, "'('");
-        var expression = ParseExpression();
+        var expression = ParseNested();
         var end = _current.End;
         Expect(TokenKind.CloseParen, "')'");
         return new ParenthesizedExpression(expression) { Start = start, End = end };
@@ -484,6 +562,8 @@ public sealed partial class Parser
     {
         var start = _current.Start;
         Expect(TokenKind.OpenBracket, "'['");
+        var outerNoIn = _noIn;
+        _noIn = false;
         var elements = new List<Expression?>();
         while (!Check(TokenKind.CloseBracket) && !Check(TokenKind.EndOfFile))
         {
@@ -509,6 +589,7 @@ public sealed partial class Parser
                 break;
             }
         }
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseBracket, "']'");
         return new ArrayExpression(elements) { Start = start, End = end };
@@ -518,6 +599,8 @@ public sealed partial class Parser
     {
         var start = _current.Start;
         Expect(TokenKind.OpenBrace, "'{'");
+        var outerNoIn = _noIn;
+        _noIn = false;
         var properties = new List<Node>();
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
@@ -537,6 +620,7 @@ public sealed partial class Parser
                 break;
             }
         }
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseBrace, "'}'");
         return new ObjectExpression(properties) { Start = start, End = end };
@@ -554,7 +638,7 @@ public sealed partial class Parser
             propertyKind = Check(TokenKind.GetKeyword) ? PropertyKind.Get : PropertyKind.Set;
             Advance();
         }
-        else if (Check(TokenKind.AsyncKeyword) && !IsPropertyValueFollows() && !_current.PrecededByNewLine)
+        else if (Check(TokenKind.AsyncKeyword) && !IsPropertyValueFollows() && !Peek().PrecededByNewLine)
         {
             async = true;
             Advance();
@@ -576,7 +660,7 @@ public sealed partial class Parser
         {
             SkipTypeParameters();
             var (parameters, _) = ParseParameterList();
-            SkipReturnType();
+            SkipTypeAnnotation();
             var body = ParseBlock();
             var fn = new FunctionExpression(null, parameters, body, async, generator) { Start = start, End = body.End };
             var methodKind = propertyKind == PropertyKind.Init ? PropertyKind.Init : propertyKind;
@@ -621,7 +705,10 @@ public sealed partial class Parser
         {
             computed = true;
             Advance();
+            var outerNoIn = _noIn;
+            _noIn = false;
             var expr = ParseAssignment();
+            _noIn = outerNoIn;
             Expect(TokenKind.CloseBracket, "']'");
             return expr;
         }
@@ -663,7 +750,7 @@ public sealed partial class Parser
             : null;
         SkipTypeParameters();
         var (parameters, _) = ParseParameterList();
-        SkipReturnType();
+        SkipTypeAnnotation();
         var body = ParseBlock();
         return new FunctionExpression(id, parameters, body, async, generator) { Start = start, End = body.End };
     }
@@ -678,22 +765,31 @@ public sealed partial class Parser
     private Expression ParseYield()
     {
         var start = _current.Start;
+        var end = _current.End;
         Advance();
-        var delegated = Match(TokenKind.Asterisk);
+        var delegated = !_current.PrecededByNewLine && Match(TokenKind.Asterisk);
         Expression? argument = null;
-        if (!_current.PrecededByNewLine && CanStartExpression(_current.Kind))
+        if (delegated || (!_current.PrecededByNewLine && IsExpressionStart(_current.Kind)))
         {
             argument = ParseAssignment();
         }
-        return new YieldExpression(argument, delegated) { Start = start, End = argument?.End ?? start };
+        return new YieldExpression(argument, delegated) { Start = start, End = argument?.End ?? end };
     }
 
-    private static bool CanStartExpression(TokenKind kind) => kind switch
+    private static bool IsExpressionStart(TokenKind kind) => kind switch
     {
-        TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace
-            or TokenKind.Comma or TokenKind.Semicolon or TokenKind.Colon
-            or TokenKind.EndOfFile => false,
-        _ => true,
+        TokenKind.NumericLiteral or TokenKind.BigIntLiteral or TokenKind.StringLiteral
+            or TokenKind.RegExpLiteral or TokenKind.NoSubstitutionTemplate or TokenKind.TemplateHead
+            or TokenKind.TrueKeyword or TokenKind.FalseKeyword or TokenKind.NullKeyword
+            or TokenKind.ThisKeyword or TokenKind.SuperKeyword or TokenKind.PrivateIdentifier
+            or TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace
+            or TokenKind.FunctionKeyword or TokenKind.ClassKeyword or TokenKind.NewKeyword or TokenKind.ImportKeyword
+            or TokenKind.Plus or TokenKind.Minus or TokenKind.PlusPlus or TokenKind.MinusMinus
+            or TokenKind.Exclamation or TokenKind.Tilde or TokenKind.TypeOfKeyword
+            or TokenKind.VoidKeyword or TokenKind.DeleteKeyword
+            or TokenKind.Slash or TokenKind.SlashEquals or TokenKind.LessThan or TokenKind.At => true,
+        TokenKind.OfKeyword => false,
+        _ => Keywords.IsIdentifierName(kind),
     };
 
     // -- parameters --------------------------------------------------------
@@ -707,6 +803,9 @@ public sealed partial class Parser
     private (List<Parameter> Parameters, int End) ParseParameterList()
     {
         Expect(TokenKind.OpenParen, "'('");
+        var outerNoIn = _noIn;
+        _noIn = false;
+        List<string>? properties = null;
         var list = new List<Parameter>();
         while (!Check(TokenKind.CloseParen) && !Check(TokenKind.EndOfFile))
         {
@@ -716,9 +815,19 @@ public sealed partial class Parser
                 Advance();
                 ParseLeftHandSide();
             }
+            // The type of `this` is declared like a parameter, but is not one.
+            if (_options.TypeScript && Match(TokenKind.ThisKeyword))
+            {
+                SkipTypeAnnotation();
+                Match(TokenKind.Comma);
+                continue;
+            }
+
             // Parameter property modifiers (TS): public / private / protected / readonly / override.
+            var isProperty = false;
             while (_options.TypeScript && IsParameterModifier(_current.Kind))
             {
+                isProperty = true;
                 Advance();
             }
 
@@ -734,11 +843,18 @@ public sealed partial class Parser
             }
             list.Add(new Parameter(pattern, initializer, rest) { Start = start, End = initializer?.End ?? pattern.End });
 
+            if (isProperty && pattern is Identifier property)
+            {
+                (properties ??= []).Add(property.Name);
+            }
+
             if (!Match(TokenKind.Comma))
             {
                 break;
             }
         }
+        _parameterProperties = properties;
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseParen, "')'");
         return (list, end);
@@ -759,77 +875,92 @@ public sealed partial class Parser
 
     // -- templates ---------------------------------------------------------
 
-    private TemplateLiteral ParseTemplateLiteral()
+    private TemplateLiteral ParseTemplateLiteral(bool tagged = false)
     {
         var start = _current.Start;
-        var quasis = new List<TemplateElement>();
+        var quasis = new List<TemplateElement> { MakeTemplateElement(tagged) };
         var expressions = new List<Expression>();
+        var isTail = Check(TokenKind.NoSubstitutionTemplate);
+        Advance(); // load first token of the first substitution (or past the literal)
 
-        var head = _current;
-        if (head.Kind == TokenKind.NoSubstitutionTemplate)
+        while (!isTail)
         {
-            Advance();
-            quasis.Add(new TemplateElement(head.Value ?? string.Empty, _tokenizer.GetText(head), tail: true) { Start = head.Start, End = head.End });
-            return new TemplateLiteral(quasis, expressions) { Start = start, End = head.End };
-        }
-
-        // TemplateHead
-        quasis.Add(new TemplateElement(head.Value ?? string.Empty, string.Empty, tail: false) { Start = head.Start, End = head.End });
-        Advance(); // load first token of the first substitution
-
-        while (true)
-        {
-            var expr = ParseExpression();
-            expressions.Add(expr);
+            expressions.Add(ParseNested());
 
             if (!Check(TokenKind.CloseBrace))
             {
                 Error("Expected '}' in template literal.");
+                // The printer expects one more chunk than there are expressions.
+                quasis.Add(new TemplateElement(string.Empty, string.Empty, tail: true) { Start = _current.Start, End = _current.Start });
                 break;
             }
 
-            var continuation = _tokenizer.ReScanTemplateContinuationAt(_current);
-            var tail = continuation.Kind == TokenKind.TemplateTail;
-            quasis.Add(new TemplateElement(continuation.Value ?? string.Empty, string.Empty, tail) { Start = continuation.Start, End = continuation.End });
-            _current = continuation;
+            _current = _tokenizer.ReScanTemplateContinuationAt(_current);
+            isTail = Check(TokenKind.TemplateTail);
+            quasis.Add(MakeTemplateElement(tagged));
             Advance(); // load the token following this template chunk
-
-            if (tail)
-            {
-                break;
-            }
         }
 
         return new TemplateLiteral(quasis, expressions) { Start = start, End = quasis[^1].End };
     }
 
+    private TemplateElement MakeTemplateElement(bool tagged)
+    {
+        var token = _current;
+
+        if (!tagged && token.HasFlag(TokenFlags.ContainsInvalidEscape))
+        {
+            Error("Invalid escape sequence in template literal.");
+        }
+
+        // Strip the delimiters: ` or } in front and ` or ${ at the end.
+        var isTail = token.Kind is TokenKind.NoSubstitutionTemplate or TokenKind.TemplateTail;
+        var end = token.IsUnterminated ? token.End : token.End - (isTail ? 1 : 2);
+        var raw = _source.Substring(token.Start + 1, System.Math.Max(0, end - token.Start - 1));
+
+        if (raw.Contains('\r'))
+        {
+            raw = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+        }
+
+        return new TemplateElement(token.Value ?? string.Empty, raw, isTail) { Start = token.Start, End = token.End };
+    }
+
     // -- arrow detection ---------------------------------------------------
 
-    private (bool IsArrow, bool Async) DetectArrow()
+    private (bool IsArrow, bool Async) DetectArrow(out bool hasReturnType)
     {
         var kind = _current.Kind;
+        hasReturnType = false;
 
         if (kind == TokenKind.AsyncKeyword)
         {
             var next = Peek();
+
             if (next.PrecededByNewLine)
             {
                 return (false, false);
             }
-            if (next.Kind == TokenKind.OpenParen)
+
+            if (next.Kind == TokenKind.Arrow)
             {
-                return (ScanParenIsArrow(afterAsync: true), true);
+                return (true, false); // a parameter named `async`
             }
-            if (Keywords.IsIdentifierName(next.Kind) && next.Kind != TokenKind.AsyncKeyword)
-            {
-                return (ScanAsyncIdentifierIsArrow(), true);
-            }
-            return (false, false);
+
+            return (next.Kind == TokenKind.OpenParen || Keywords.IsIdentifierName(next.Kind)
+                || (next.Kind == TokenKind.LessThan && _options.TypeScript)
+                ? ScanIsArrow(afterAsync: true, out hasReturnType)
+                : false, true);
         }
 
         if (kind == TokenKind.OpenParen)
         {
-            return (ScanParenIsArrow(afterAsync: false), false);
+            return (ScanIsArrow(afterAsync: false, out hasReturnType), false);
+        }
+
+        if (kind == TokenKind.LessThan && _options.TypeScript && (!_options.Jsx || IsGenericArrowInJsx()))
+        {
+            return (ScanIsArrow(afterAsync: false, out hasReturnType), false);
         }
 
         if (Keywords.IsIdentifierName(kind) && Peek().Kind == TokenKind.Arrow)
@@ -840,107 +971,83 @@ public sealed partial class Parser
         return (false, false);
     }
 
-    private bool ScanAsyncIdentifierIsArrow()
+    // In .tsx files `<T>(x) …` is an element. The type parameters of an arrow function
+    // have to be written as `<T,>` or `<T extends U>`.
+    private bool IsGenericArrowInJsx()
     {
-        var snapshot = _tokenizer.Snapshot();
+        var state = _tokenizer.Snapshot();
         var current = _current;
-        Advance(); // async
-        Advance(); // identifier
-        var result = _current.Kind == TokenKind.Arrow;
-        _tokenizer.Reset(snapshot.Position, snapshot.Line, snapshot.LineStart, snapshot.PreviousKind);
+        Advance(); // <
+        Match(TokenKind.ConstKeyword);
+        var result = Keywords.IsIdentifierName(_current.Kind);
+        Advance();
+
+        if (Match(TokenKind.ExtendsKeyword))
+        {
+            result = result && _current.Kind is not (TokenKind.Equals or TokenKind.GreaterThan or TokenKind.Slash);
+        }
+        else
+        {
+            result = result && (Check(TokenKind.Comma) || Check(TokenKind.Equals));
+        }
+
+        _tokenizer.Reset(state);
         _current = current;
         return result;
     }
 
-    private bool ScanParenIsArrow(bool afterAsync)
+    /// <summary>
+    /// Looks ahead to find out if an arrow function starts at the current token.
+    /// <paramref name="hasReturnType"/> tells that this is due to an <c>=&gt;</c>
+    /// after a type, i.e. that the code also has another reading in a conditional.
+    /// </summary>
+    private bool ScanIsArrow(bool afterAsync, out bool hasReturnType)
     {
-        var snapshot = _tokenizer.Snapshot();
+        var state = _tokenizer.Snapshot();
         var current = _current;
         var result = false;
+        hasReturnType = false;
 
         if (afterAsync)
         {
-            Advance(); // consume async -> current should be '('
+            Advance(); // consume async -> current should be '(', '<' or the parameter
         }
 
-        if (_current.Kind == TokenKind.OpenParen)
+        if (Keywords.IsIdentifierName(_current.Kind))
         {
-            var depth = 0;
-            do
-            {
-                if (_current.Kind == TokenKind.OpenParen) depth++;
-                else if (_current.Kind == TokenKind.CloseParen) depth--;
-                else if (_current.Kind == TokenKind.EndOfFile) break;
-                Advance();
-            }
-            while (depth > 0);
+            Advance();
+            result = Check(TokenKind.Arrow);
+        }
+        else if ((!Check(TokenKind.LessThan) || TrySkipTypeParameters()) && Check(TokenKind.OpenParen) && CanStartParameters())
+        {
+            SkipBalanced();
 
             // After ')', a `=>` marks the parenthesized list as arrow parameters.
             // A `:` can introduce a TypeScript return type (`(x): T => y`) — but
             // ONLY when a `=>` actually follows the type. Otherwise the `:` belongs
             // to an enclosing ternary (`cond ? (x) : y`), which must not be treated
             // as an arrow.
-            if (_current.Kind == TokenKind.Arrow)
+            result = Check(TokenKind.Arrow);
+
+            if (!result && _options.TypeScript && Match(TokenKind.Colon))
             {
-                result = true;
-            }
-            else if (_current.Kind == TokenKind.Colon && _options.TypeScript)
-            {
-                result = ScanReturnTypeArrow();
+                result = hasReturnType = TrySkipType() && Check(TokenKind.Arrow);
             }
         }
 
-        _tokenizer.Reset(snapshot.Position, snapshot.Line, snapshot.LineStart, snapshot.PreviousKind);
+        _tokenizer.Reset(state);
         _current = current;
         return result;
     }
 
-    /// <summary>
-    /// With <c>_current</c> at the <c>:</c> following an arrow's parameter list,
-    /// scans the (TypeScript) return type and reports whether a depth-0 <c>=&gt;</c>
-    /// follows it. This disambiguates <c>(x): T =&gt; y</c> (arrow) from
-    /// <c>cond ? (x) : y</c> (ternary). Runs inside the caller's tokenizer
-    /// snapshot, so its scanning is rolled back afterwards.
-    /// </summary>
-    private bool ScanReturnTypeArrow()
+    // Most parentheses can be ruled out by their first token already, which saves
+    // scanning them to the end (they may well contain a whole program).
+    private bool CanStartParameters()
     {
-        Advance(); // consume ':'
-        var depth = 0;
-
-        for (var guard = 0; guard < 2048; guard++)
-        {
-            switch (_current.Kind)
-            {
-                case TokenKind.EndOfFile:
-                    return false;
-                case TokenKind.OpenParen:
-                case TokenKind.OpenBracket:
-                case TokenKind.OpenBrace:
-                case TokenKind.LessThan:
-                    depth++;
-                    break;
-                case TokenKind.CloseParen:
-                case TokenKind.CloseBracket:
-                case TokenKind.CloseBrace:
-                case TokenKind.GreaterThan:
-                    if (depth == 0) return false; // exited the enclosing context
-                    depth--;
-                    break;
-                case TokenKind.Arrow:
-                    if (depth == 0) return true;
-                    break;
-                case TokenKind.Semicolon:
-                case TokenKind.Comma:
-                case TokenKind.Colon:
-                case TokenKind.Question:
-                    if (depth == 0) return false; // ternary / statement terminator
-                    break;
-            }
-
-            Advance();
-        }
-
-        return false;
+        var next = Peek().Kind;
+        return next is TokenKind.CloseParen or TokenKind.OpenBrace or TokenKind.OpenBracket
+            or TokenKind.DotDotDot or TokenKind.At
+            || Keywords.IsIdentifierName(next);
     }
 
     private Expression ParseArrowFunction(bool async)
@@ -952,9 +1059,9 @@ public sealed partial class Parser
         }
 
         List<Parameter> parameters;
+        SkipTypeParameters();
         if (Check(TokenKind.OpenParen))
         {
-            SkipTypeParameters();
             parameters = ParseParameters();
         }
         else
@@ -963,7 +1070,7 @@ public sealed partial class Parser
             parameters = new List<Parameter> { new Parameter(id, null, rest: false) { Start = id.Start, End = id.End } };
         }
 
-        SkipReturnType(); // `: T` before `=>`
+        SkipTypeAnnotation(); // `: T` before `=>`
         Expect(TokenKind.Arrow, "'=>'");
 
         Node body = Check(TokenKind.OpenBrace) ? ParseBlock() : ParseAssignment();

@@ -27,21 +27,11 @@ public sealed class DirectoryListingCache
         => _files.GetOrAdd(directory, static dir => new Listing(Directory.GetFiles(dir))).Files;
 
     /// <summary>
-    /// Returns the set of files in <paramref name="directory"/> for membership tests.
-    /// <paramref name="cached"/> tells whether it was served from an earlier listing,
-    /// i.e. whether a miss may be due to a file that was created since then.
+    /// Returns the set of files in <paramref name="directory"/> for membership tests, if
+    /// it has been listed before. So a miss may be due to a file that was created since then.
     /// </summary>
-    internal IReadOnlySet<string> GetLookup(string directory, out bool cached)
-    {
-        if (_files.TryGetValue(directory, out var listing))
-        {
-            cached = true;
-            return listing.Lookup;
-        }
-
-        cached = false;
-        return Refresh(directory);
-    }
+    internal IReadOnlySet<string>? FindLookup(string directory)
+        => _files.TryGetValue(directory, out var listing) ? listing.Lookup : null;
 
     /// <summary>Lists <paramref name="directory"/> anew, replacing any cached listing.</summary>
     internal IReadOnlySet<string> Refresh(string directory)
@@ -51,6 +41,10 @@ public sealed class DirectoryListingCache
         return listing.Lookup;
     }
 
+    /// <summary>
+    /// Forgets what a file or directory that appeared, disappeared or got renamed has an
+    /// effect on: the listing it is part of as well as (for a directory) all below it.
+    /// </summary>
     public void Invalidate(string path)
     {
         if (string.IsNullOrEmpty(path))
@@ -58,13 +52,22 @@ public sealed class DirectoryListingCache
             return;
         }
 
-        var directory = Directory.Exists(path)
-            ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path))
-            : Path.GetDirectoryName(path);
+        path = Path.TrimEndingDirectorySeparator(path);
+        var directory = Path.GetDirectoryName(path);
 
         if (!string.IsNullOrEmpty(directory))
         {
             _files.TryRemove(directory, out _);
+        }
+
+        var prefix = path + Path.DirectorySeparatorChar;
+
+        foreach (var known in _files.Keys)
+        {
+            if (known == path || known.StartsWith(prefix, System.StringComparison.Ordinal))
+            {
+                _files.TryRemove(known, out _);
+            }
         }
     }
 

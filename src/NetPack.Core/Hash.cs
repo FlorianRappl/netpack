@@ -17,8 +17,9 @@ public static class Hash
     }
 
     /// <summary>
-    /// The same digest as <see cref="ComputeHash"/> over the UTF-8 bytes of
-    /// <c>{name}:{content}</c>, without materializing that combined text.
+    /// A digest over the UTF-8 bytes of <c>{name}:{content}</c>, without materializing
+    /// that combined text. It decides whether something cached is still valid, so it is
+    /// longer than what is used in file names.
     /// </summary>
     public static string OfContent(string name, string content)
     {
@@ -33,7 +34,7 @@ public static class Hash
 
             Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
             SHA256.HashData(buffer.AsSpan(0, length), hash);
-            return ToKey(hash);
+            return Convert.ToHexString(hash[..16]).ToLowerInvariant();
         }
         finally
         {

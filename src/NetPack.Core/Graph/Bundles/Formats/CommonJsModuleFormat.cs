@@ -1,48 +1,39 @@
 namespace NetPack.Graph.Bundles;
 
+using System;
 using System.Collections.Generic;
 using NetPack.Syntax;
 using Ast = NetPack.Syntax.Ast;
 
 /// <summary>
 /// CommonJS output: sibling bundles and externals are loaded with
-/// <c>require(…)</c>, the bundle is exposed through <c>module.exports</c>, dynamic
-/// imports use native <c>import()</c> (supported in Node CJS), and module-relative
-/// references resolve against a <c>__filename</c>-derived base URL. Targets Node.
+/// <c>require(…)</c>, the bundle is exposed through <c>module.exports</c>, and
+/// module-relative references resolve against a <c>__filename</c>-derived base URL.
+/// Targets Node. Chunks are CommonJS as well, so they are also loaded with
+/// <c>require(…)</c> on demand; a native <c>import()</c> would only give access to
+/// <c>module.exports</c> as a whole. For anything else it is used (supported in Node CJS).
 /// </summary>
 sealed class CommonJsModuleFormat : JsModuleFormat
 {
     private const string BaseUrl = "__nurl";
-    private const string Interop = "__cjsInterop";
+    private const string Load = "__load";
 
-    private bool _needsInterop;
     private bool _needsBaseUrl;
+    private bool _needsLoad;
 
-    public override Ast.Statement ImportSharedBundle(Ast.Identifier local, string fileName)
-        => new Ast.VariableStatement(Ast.VariableKind.Const, new List<Ast.VariableDeclarator>
-        {
-            new Ast.VariableDeclarator(local, Require(Ref(fileName))),
-        });
+    public override bool HasRawExternals => true;
 
-    public override Ast.Statement RewriteExternalImport(Ast.ImportDeclaration declaration)
-    {
-        var required = Require(declaration.Source.Value);
+    public override Ast.Statement ImportSharedBundle(Ast.Identifier local, Bundle bundle)
+        => Bind(local, Require(RequireRef(bundle.GetFileName())));
 
-        if (declaration.Specifiers.Count == 0)
-        {
-            return new Ast.ExpressionStatement(required);
-        }
-
-        _needsInterop = true;
-        var interop = new Ast.CallExpression(new Ast.Identifier(Interop), new List<Ast.Expression> { required }, false);
-        return FormatSupport.BindImport(declaration, interop);
-    }
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
+        => Bind(local, Require(specifier));
 
     public override IReadOnlyList<Ast.Statement> ExportRegistry(Ast.Identifier registry)
-        => new List<Ast.Statement> { ModuleExports(registry) };
+        => [ModuleExports(registry)];
 
-    public override IReadOnlyList<Ast.Statement> ExportRoot(Ast.Expression rootRequire, IReadOnlyList<string> exportNames)
-        => new List<Ast.Statement> { ModuleExports(rootRequire) };
+    public override IReadOnlyList<Ast.Statement> ExportRoot(Ast.Expression rootRequire, RootExports exports)
+        => [ModuleExports(rootRequire)];
 
     public override Ast.Expression AutoReference(string fileName)
     {
@@ -52,19 +43,43 @@ sealed class CommonJsModuleFormat : JsModuleFormat
         return new Ast.MemberExpression(url, new Ast.Identifier("href"), false, false);
     }
 
+    public override Ast.Expression? ImportMeta(string? property)
+    {
+        switch (property)
+        {
+            case null:
+                return new Ast.ObjectExpression([new Ast.Property(new Ast.Identifier("url"), ImportMeta("url"), Ast.PropertyKind.Init, false, false, false)]);
+            case "url":
+                _needsBaseUrl = true;
+                return new Ast.Identifier(BaseUrl);
+            case "dirname" or "filename":
+                return new Ast.Identifier($"__{property}");
+            default:
+                return null;
+        }
+    }
+
+    public override Ast.Expression DynamicImport(Bundle bundle, Func<Ast.Expression, Ast.Expression>? convert)
+    {
+        _needsLoad = true;
+        var chunk = new Ast.CallExpression(new Ast.Identifier(Load), [MakeString(RequireRef(bundle.GetFileName()))], false);
+        return convert is null ? chunk : Then(chunk, convert);
+    }
+
     public override Ast.SourceFile Wrap(Ast.SourceFile module)
     {
-        if (!_needsInterop && !_needsBaseUrl)
+        if (!_needsLoad && !_needsBaseUrl)
         {
             return module;
         }
 
         var body = new List<Ast.Statement>();
 
-        if (_needsInterop)
+        if (_needsLoad)
         {
+            // Within the modules, `require` is something else.
             body.AddRange(FormatSupport.Parse(
-                $"function {Interop}(m) {{ return m && m.__esModule ? m : Object.assign({{ default: m }}, m); }}"));
+                $"const {Load} = (file) => Promise.resolve().then(() => require(file));"));
         }
 
         if (_needsBaseUrl)
@@ -79,6 +94,9 @@ sealed class CommonJsModuleFormat : JsModuleFormat
 
     private static Ast.CallExpression Require(string specifier)
         => new(new Ast.Identifier("require"), new List<Ast.Expression> { MakeString(specifier) }, false);
+
+    private static Ast.VariableStatement Bind(Ast.Identifier local, Ast.Expression value)
+        => new(Ast.VariableKind.Const, [new Ast.VariableDeclarator(local, value)]);
 
     private static Ast.Statement ModuleExports(Ast.Expression value)
     {

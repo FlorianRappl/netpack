@@ -158,4 +158,6 @@ Imported directly as a parsed module — no plugin required.
 For an HTML entry point, a `public/` folder next to it is copied verbatim
 into the output directory — the same convention as Vite/Parcel/CRA, useful
 for a `favicon.ico`, `robots.txt`, or anything else that shouldn't go
-through the bundler (and shouldn't get a content hash) at all.
+through the bundler (and shouldn't get a content hash) at all. Subfolders are kept,
+i.e. `public/img/a.png` is available as `/img/a.png`. A file that has the same name
+as one that netpack emits (such as `main.js`) is skipped with a message.

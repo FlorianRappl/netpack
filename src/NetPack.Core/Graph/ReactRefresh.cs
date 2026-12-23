@@ -2,6 +2,7 @@ namespace NetPack.Graph;
 
 using NetPack.Graph.Bundles;
 using NetPack.Syntax;
+using NetPack.Syntax.Printer;
 using Ast = NetPack.Syntax.Ast;
 
 /// <summary>
@@ -15,6 +16,10 @@ using Ast = NetPack.Syntax.Ast;
 /// re-registers its (new) component functions under the same family id, and asks
 /// the runtime to reconcile — preserving component state across edits.
 ///
+/// State can only be preserved as long as a component uses the same hooks in the same
+/// order. Therefore, components and custom hooks also get a signature, made from the
+/// calls of hooks in them. Once it differs, the component is mounted anew.
+///
 /// The runtime itself is the official <c>react-refresh/runtime</c> package,
 /// resolved from the project's <c>node_modules</c> and exposed through the
 /// <c>globalThis.__netpackRefresh</c> shim built by <see cref="BuildSetup"/>.
@@ -27,15 +32,29 @@ public static class ReactRefresh
     /// <summary>
     /// Instruments a module factory body: registers each top-level component and
     /// installs a refresh boundary. Returns the body unchanged when the module
-    /// declares no components.
+    /// declares no components. <paramref name="module"/> and <paramref name="exports"/>
+    /// are what the parameters of the factory are called.
     /// </summary>
-    public static List<Ast.Statement> Instrument(IReadOnlyList<Ast.Statement> body, int moduleId)
+    public static List<Ast.Statement> Instrument(IReadOnlyList<Ast.Statement> body, int moduleId, string module = "module", string exports = "exports")
     {
         var hasComponents = body.Any(s => ComponentName(s) is not null);
 
         if (!hasComponents)
         {
-            return body as List<Ast.Statement> ?? [.. body];
+            if (!body.Any(s => FindFunction(s) is { Name: { } name } && IsHookName(name)))
+            {
+                return body as List<Ast.Statement> ?? [.. body];
+            }
+
+            var signed = new List<Ast.Statement>(body.Count + 1);
+
+            foreach (var statement in body)
+            {
+                signed.Add(statement);
+                AddSignature(signed, statement);
+            }
+
+            return signed;
         }
 
         var result = new List<Ast.Statement>(body.Count + 4);
@@ -53,12 +72,14 @@ public static class ReactRefresh
             {
                 result.AddRange(Parse($"{RefreshVar}({name}, \"{name}\");"));
             }
+
+            AddSignature(result, statement);
         }
 
         // Self-accepting boundary when every export is a component.
         result.AddRange(Parse(
-            $"if (module.hot && {Global} && {Global}.isBoundary(exports)) {{ " +
-            $"module.hot.accept(function () {{ {Global}.perform(); }}); }}"));
+            $"if ({module}.hot && {Global} && {Global}.isBoundary({exports})) {{ " +
+            $"{module}.hot.accept(function () {{ {Global}.perform(); }}); }}"));
 
         return result;
     }
@@ -73,13 +94,17 @@ public static class ReactRefresh
     {
         var js =
             "(function () {\n" +
+            "  if (globalThis.__netpackRefresh) return;\n" +
             $"  var RR = {JsRuntime.Require}({runtimeId});\n" +
             "  if (!RR || !RR.injectIntoGlobalHook) return;\n" +
             "  RR.injectIntoGlobalHook(globalThis);\n" +
             "  var __t;\n" +
             "  globalThis.__netpackRefresh = {\n" +
             "    register: function (type, id) { RR.register(type, id); },\n" +
-            "    sign: RR.createSignatureFunctionForTransform,\n" +
+            "    sign: function (type, key, hooks) {\n" +
+            // A hook that is not accessible from the outside has an unknown signature.
+            "      if (type) RR.setSignature(type, key, false, function () { try { return hooks(); } catch (err) { return [null]; } });\n" +
+            "    },\n" +
             "    perform: function () { clearTimeout(__t); __t = setTimeout(RR.performReactRefresh, 30); },\n" +
             "    isBoundary: function (exp) {\n" +
             "      if (exp == null || (typeof exp !== \"object\" && typeof exp !== \"function\")) return false;\n" +
@@ -91,6 +116,110 @@ public static class ReactRefresh
             "})();";
 
         return Parse(js);
+    }
+
+    private static void AddSignature(List<Ast.Statement> result, Ast.Statement statement)
+    {
+        if (FindFunction(statement) is { Name: { } name, Function: { } function })
+        {
+            var finder = new HookFinder();
+            finder.Visit(function);
+
+            if (finder.Key.Length > 0)
+            {
+                result.AddRange(Parse(
+                    $"if ({Global}) {Global}.sign({name}, {CssModules.JsString(Hash.Short(finder.Key, 12))}, function () {{ return [{string.Join(", ", finder.CustomHooks)}]; }});"));
+            }
+        }
+    }
+
+    /// <summary>Gets the function that a component or a hook is declared with.</summary>
+    private static (string? Name, Ast.Node? Function) FindFunction(Ast.Statement statement)
+    {
+        var (name, function) = statement switch
+        {
+            Ast.FunctionDeclaration f => (f.Id?.Name, (Ast.Node?)f),
+            Ast.VariableStatement { Declarations: [{ Id: Ast.Identifier id, Init: { } init }] } => (id.Name, GetInnerFunction(init)),
+            _ => (null, null),
+        };
+
+        return function is not null && (IsComponentName(name) || IsHookName(name)) ? (name, function) : default;
+    }
+
+    private static Ast.Expression? GetInnerFunction(Ast.Expression init) => init switch
+    {
+        Ast.ArrowFunctionExpression or Ast.FunctionExpression => init,
+        // The runtime finds the signature of a wrapped function by the wrapper.
+        Ast.CallExpression { Arguments: [Ast.Expression inner, ..] } when IsHocCall(init) => GetInnerFunction(inner),
+        _ => null,
+    };
+
+    private static bool IsHookName(string? name)
+        => name is { Length: > 3 } && name.StartsWith("use", StringComparison.Ordinal) && !char.IsLower(name[3]);
+
+    /// <summary>Collects the calls of hooks that belong to a function itself.</summary>
+    private sealed class HookFinder : Ast.AstRewriter
+    {
+        private static readonly HashSet<string> BuiltIn =
+        [
+            "useState", "useReducer", "useEffect", "useLayoutEffect", "useMemo", "useCallback", "useRef", "useContext",
+            "useImperativeHandle", "useDebugValue", "useId", "useDeferredValue", "useTransition", "useInsertionEffect",
+            "useSyncExternalStore", "useOptimistic", "useFormStatus", "useFormState", "useActionState", "useEffectEvent",
+        ];
+
+        private readonly System.Text.StringBuilder _key = new();
+        private bool _entered;
+
+        public string Key => _key.ToString();
+
+        public List<string> CustomHooks { get; } = [];
+
+        protected override Ast.Node Dispatch(Ast.Node node)
+        {
+            switch (node)
+            {
+                case Ast.FunctionDeclaration or Ast.FunctionExpression or Ast.ArrowFunctionExpression when _entered:
+                case Ast.ClassDeclaration or Ast.ClassExpression:
+                    return node;
+                case Ast.FunctionDeclaration or Ast.FunctionExpression or Ast.ArrowFunctionExpression:
+                    _entered = true;
+                    break;
+                case Ast.VariableDeclarator { Init: Ast.CallExpression call } declarator when GetHookName(call.Callee) is not null:
+                    _key.Append(JsPrinter.Print(declarator.Id, PrinterOptions.Compact)).Append('=');
+                    break;
+                case Ast.CallExpression call when GetHookName(call.Callee) is { } name:
+                    _key.Append(name);
+
+                    if (BuiltIn.Contains(name))
+                    {
+                        // A different initial state is only visible if there is a new state.
+                        var initial = name switch { "useState" => 0, "useReducer" => 1, _ => -1 };
+
+                        if (initial >= 0 && call.Arguments.Count > initial)
+                        {
+                            _key.Append('(').Append(JsPrinter.Print(call.Arguments[initial], PrinterOptions.Compact)).Append(')');
+                        }
+                    }
+                    else
+                    {
+                        CustomHooks.Add(JsPrinter.Print(call.Callee, PrinterOptions.Compact));
+                    }
+
+                    _key.Append(';');
+                    break;
+            }
+
+            return base.Dispatch(node);
+        }
+
+        private static string? GetHookName(Ast.Expression callee) => callee switch
+        {
+            Ast.Identifier identifier when IsHookName(identifier.Name) => identifier.Name,
+            Ast.MemberExpression { Property: Ast.Identifier property } when IsHookName(property.Name) => property.Name,
+            // `(0, __i0.useStore)()`, a hook that was imported.
+            Ast.SequenceExpression { Expressions: [_, var last] } => GetHookName(last),
+            _ => null,
+        };
     }
 
     private static List<Ast.Statement> Parse(string js)

@@ -25,24 +25,39 @@ Everything below assumes a shared mental model: each module becomes a factory
 `(module, exports, require) => { … }` in a registry `__m`, and a tiny `__r`
 runtime instantiates them lazily. Only the code *around* that registry differs.
 
+Within the registry the semantics are those of ES modules, whatever the format:
+
+- **Order** — modules run once, in the order in which they are imported.
+- **Live bindings** — an export that is reassigned later on (`export let count`)
+  is read at the time of use, so importers always see the current value. An
+  export that never changes is a plain property.
+- **Cycles** — exports of a module that is still being evaluated are available
+  as soon as they are initialized; functions are from the beginning.
+- **One instance** — a chunk shares the modules it has in common with the bundle
+  that loads it, and so do several scripts on one page.
+- **CommonJS interop** — the default import of a CommonJS module is its
+  `module.exports`, unless that is a transpiled ES module (`__esModule`) with a
+  `default` of its own.
+
 ## ESM — `--format esm` (default, recommended)
 
 The native ECMAScript module format, and what netpack is built around.
 
 ```js
-import __s0 from "./common.4f2a.js";       // shared sibling bundle
-import { render } from "react-dom";         // external, left bare
+import __s0 from "./common.0001.js";       // shared sibling bundle
+import * as _1b2c3d from "react-dom";       // external, left bare
 const __m = { /* … module factories … */ };
 Object.assign(__m, __s0);
 // … __r runtime …
-export default __r(0);
-export { value };
+const { value: __e0, default: __e1 } = __r(0);
+export { __e0 as value, __e1 as default };
 ```
 
 - **Imports** — externals and shared chunks are real `import` statements the
   platform resolves (a browser, an import map, or Node).
 - **Exports** — the entry's exports are real `export` / `export default`, so
-  consumers get live, statically-analysable named bindings.
+  consumers get statically-analysable named bindings. They have the values from
+  when the entry module was done.
 - **Dynamic imports** — `import(new URL("./chunk.js", import.meta.url).href)`:
   the spec-standard dynamic import, resolved relative to the module via
   `import.meta.url`. The same expression gives asset URLs.
@@ -71,33 +86,34 @@ Reach for another format only when a specific consumer *cannot* load ESM.
 For Node consumers that use `require()`.
 
 ```js
-function __cjsInterop(m) { return m && m.__esModule ? m : Object.assign({ default: m }, m); }
+const __load = (file) => Promise.resolve().then(() => require(file));
 const __nurl = require("url").pathToFileURL(__filename).href;
-const __s0 = require("./common.4f2a.js");
-const { default: React } = __cjsInterop(require("react"));
+const __s0 = require("./common.0001.js");
+const _1b2c3d = require("react");
 const __m = { /* … */ };
+Object.assign(__m, __s0);
 // … __r runtime …
 module.exports = __r(0);
 ```
 
-- **Imports** — `require(…)`. Externals are wrapped in `__cjsInterop` so a
-  default import (`import React from "react"`) still works against a CommonJS
-  package that has no `.default`.
+- **Imports** — `require(…)`. A default import (`import React from "react"`) of an
+  external works against a CommonJS package that has no `.default`, too.
 - **Exports** — `module.exports = <entry>`. All named exports and `default`
   become properties of `module.exports`.
-- **Dynamic imports** — native `import()` (supported in Node CommonJS), targeting
-  a `file:` URL built from `__filename`.
+- **Dynamic imports** — `require(…)` within a promise for the chunks of the build,
+  which are CommonJS as well, and native `import()` for everything else. Chunks are
+  always looked up next to the bundle, also with a `--public-path`.
 - **Asset URLs** — resolved against `__filename` (a `file:` URL).
 
 **Limitations.**
 
 - **Node-only.** It relies on `require`, `module`, `__filename` and
   `require("url")`; it does not run in a browser as-is.
-- **Interop is heuristic.** `__cjsInterop` reconstructs a default export by
-  convention (`__esModule` or "the module *is* the default"). This matches how
-  bundlers generally interop, but pathological packages can still surprise it.
-- **No live bindings.** Exports are a plain snapshot object, not ESM live
-  bindings.
+- **Interop is heuristic.** A default export is reconstructed by convention
+  (`__esModule` or "the module *is* the default"). This matches how bundlers
+  generally interop, but pathological packages can still surprise it.
+- **No top-level `await`.** `require` is synchronous. If a module awaits something,
+  `module.exports` is a promise for the exports.
 
 ## UMD — `--format umd`
 
@@ -110,8 +126,6 @@ library consumed by unknown/legacy toolchains.
   else if (typeof define === "function" && define.amd) define(["react"], factory);
   else root["main"] = factory(root["react"]);
 })(typeof self !== "undefined" ? self : this, function (__dep_0) {
-  function __umdInterop(m) { return m && m.__esModule ? m : Object.assign({ default: m }, m); }
-  const { default: React } = __umdInterop(__dep_0);
   const __m = { /* … */ };
   // … __r runtime …
   return __r(0);
@@ -121,12 +135,14 @@ library consumed by unknown/legacy toolchains.
 - **Imports** — externals and shared chunks become **factory parameters**,
   resolved three ways: `require(spec)` (CommonJS), a `define([spec], …)`
   dependency (AMD), or `root[spec]` (browser global). Default interop is applied,
-  as in CommonJS.
+  as in CommonJS. A shared chunk is a UMD bundle itself, so as a browser global it
+  has the name of its file, and needs a `<script>` before the ones that use it.
 - **Exports** — the factory `return`s the entry; the header assigns it to
   `module.exports`, the AMD module, or `root[<global>]`.
 - **Global name** — derived from the entry file name (e.g. `main.js` → `main`).
 - **Dynamic imports / assets** — best-effort base URL: the running script's URL
-  (`document.currentScript.src`) in the browser, else `__filename`.
+  (`document.currentScript.src`) in the browser, else `__filename`. A chunk is
+  loaded by means of the module system that the bundle itself was loaded with.
 
 **Limitations.**
 
@@ -138,8 +154,7 @@ library consumed by unknown/legacy toolchains.
 - **Base-URL resolution is best-effort.** Dynamic imports and asset URLs assume a
   browser `document.currentScript` or a Node `__filename`; other loaders (bare
   AMD) may not resolve them.
-- **Largest envelope.** The three-way adapter and interop helper add overhead
-  ESM/CJS don't have.
+- **Largest envelope.** The three-way adapter adds overhead ESM/CJS don't have.
 
 ## SystemJS — `--format systemjs`
 
@@ -147,7 +162,7 @@ For apps loaded through the [SystemJS](https://github.com/systemjs/systemjs)
 loader, which polyfills modules (and import maps) on older browsers.
 
 ```js
-System.register(["./common.4f2a.js", "react"], function (_export, _context) {
+System.register(["./common.0001.js", "react"], function (_export, _context) {
   var __dep_0, __dep_1;
   return {
     setters: [
@@ -156,7 +171,7 @@ System.register(["./common.4f2a.js", "react"], function (_export, _context) {
     ],
     execute: function () {
       const __s0 = __dep_0.default;          // shared registry (default export)
-      const { default: React } = __dep_1;    // external
+      const _1b2c3d = __dep_1;               // external
       const __m = { /* … */ };
       // … __r runtime …
       _export(__r(0));

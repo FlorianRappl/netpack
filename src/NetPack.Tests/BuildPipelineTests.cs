@@ -191,19 +191,21 @@ public class BuildPipelineTests
 
         foreach (var bundle in bundles)
         {
-            // (<module>,…)=>{<module>.exports=_hash.__esModule?…
-            var wrapper = Regex.Match(bundle.Stringify(Minified), @"\((\w+),\w+,\w+\)=>\{(\w+)\.exports=_\w+\.__esModule");
+            // (<module>,<exports>,<require>)=>{<module>.exports=<require>.x(_hash)
+            var wrapper = Regex.Match(bundle.Stringify(Minified), @"\((\w+),\w+,(\w+)\)=>\{(\w+)\.exports=(\w+)\.x\(_\w+\)");
             Assert.True(wrapper.Success);
-            Assert.Equal(wrapper.Groups[1].Value, wrapper.Groups[2].Value);
+            Assert.Equal(wrapper.Groups[1].Value, wrapper.Groups[3].Value);
+            Assert.Equal(wrapper.Groups[2].Value, wrapper.Groups[4].Value);
         }
     });
 
     [Fact]
-    public async Task Content_hash_equals_the_stream_hash_of_name_and_content()
+    public async Task Content_hash_covers_name_and_content()
     {
         const string content = "const ü = '日本';";
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes($"/a/b.js:{content}"));
 
-        Assert.Equal(await Hash.ComputeHash(stream), Hash.OfContent("/a/b.js", content));
+        Assert.StartsWith(await Hash.ComputeHash(stream), Hash.OfContent("/a/b.js", content));
+        Assert.NotEqual(Hash.OfContent("/a/b.js", content), Hash.OfContent("/a/c.js", content));
     }
 }

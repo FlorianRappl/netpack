@@ -17,6 +17,7 @@ public class BundleCommand : ICommand
     private static readonly CodegenCache _codegenCache = new();
     private static readonly RenderCache _renderCache = new();
     private static readonly PassContext _passContext = new();
+    private static readonly ModuleIdMap _moduleIds = new();
 
     [Value(0, HelpText = "The entry point file where the bundler should start.")]
     public string FilePath { get; set; } = "";
@@ -86,6 +87,9 @@ public class BundleCommand : ICommand
 
     [Option("preload", Default = true, HelpText = "Emit <link rel=\"modulepreload\"> for shared JS bundles (use --no-preload to disable).")]
     public bool Preload { get; set; } = true;
+
+    [Option("no-preload", HelpText = "Do not emit <link rel=\"modulepreload\">.")]
+    public bool NoPreload { get; set; } = false;
 
     [Option("inline-limit", Default = 0, HelpText = "Maximum size in bytes to inline assets as data URIs instead of emitting files (0 = disabled).")]
     public int InlineLimit { get; set; } = 0;
@@ -187,16 +191,6 @@ public class BundleCommand : ICommand
         var loaders = ParseKeyValues(Loader, "loader");
         var externalPackages = ParsePackages(Packages);
 
-        // Load .env files and merge with --define overrides
-        var envDefines = EnvLoader.LoadFromDirectory(Environment.CurrentDirectory);
-        var mergedDefines = new Dictionary<string, string>(envDefines);
-
-        // --define overrides .env values
-        foreach (var (key, value) in defines)
-        {
-            mergedDefines[key] = value;
-        }
-
         var options = new OutputOptions
         {
             IsOptimizing = Minify,
@@ -207,20 +201,20 @@ public class BundleCommand : ICommand
             PublicPath = PublicPath,
             Banner = Banner,
             Licenses = ParseLicenses(Licenses),
-            EnableModulePreload = Preload,
+            EnableModulePreload = Preload && !NoPreload,
             InlineLimit = InlineLimit,
         };
 
         var platform = ParsePlatform(Platform);
 
-        if (Clean && Directory.Exists(outdir))
+        if (Clean)
         {
-            Directory.Delete(outdir, true);
+            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
         }
 
         Directory.CreateDirectory(outdir);
 
-        var writer = await BuildOnce(file, outdir, options, mergedDefines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
+        var writer = await BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
 
         if (Watch)
         {
@@ -232,7 +226,7 @@ public class BundleCommand : ICommand
                     Console.Clear();
                 }
 
-                return BuildOnce(file, outdir, options, mergedDefines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
+                return BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
             });
             Console.WriteLine();
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
@@ -251,9 +245,12 @@ public class BundleCommand : ICommand
         Log.Debug($"[netpack] options: minify={Minify}, sourcemap={SourceMap}, format={Format}, packages={Packages}, outdir={outdir}");
         using var graph = await Traverse.From(
             file, Externals, Shared, platform: platform,
-            defines: defines, aliases: aliases, loaders: loaders,
-            conditions: Conditions, externalPackages: externalPackages, directoryFiles: Watch ? _resolutionCache : null,
-            buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext,
+            defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders,
+            conditions: Conditions, externalPackages: externalPackages,
+            moduleIds: Watch ? _moduleIds : null, directoryFiles: Watch ? _resolutionCache : null,
+            // Filling these is only worth it if there is going to be another build.
+            buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
+            renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css));
         var result = new DiskResultWriter(graph.Context, outdir);
         var emitted = await result.WriteOut(options);
@@ -272,9 +269,8 @@ public class BundleCommand : ICommand
         }
 
         var nameWidth = Math.Max(files.Max(f => f.Name.Length), "total".Length);
-        var sizeStrings = files.ToDictionary(f => f.Name, f => SizeFormatter.Human(f.Size));
         var totalHuman = SizeFormatter.Human(files.Sum(f => f.Size));
-        var sizeWidth = Math.Max(sizeStrings.Values.Max(s => s.Length), totalHuman.Length);
+        var sizeWidth = Math.Max(files.Max(f => SizeFormatter.Human(f.Size).Length), totalHuman.Length);
 
         Console.WriteLine();
         Console.WriteLine("[netpack] Emitted {0} file{1} to '{2}' in {3} ms (minify: {4}, sourcemap: {5}):",
@@ -289,7 +285,7 @@ public class BundleCommand : ICommand
                 : "";
             Console.WriteLine("  {0}   {1}{2}",
                 f.Name.PadRight(nameWidth),
-                sizeStrings[f.Name].PadLeft(sizeWidth),
+                SizeFormatter.Human(f.Size).PadLeft(sizeWidth),
                 modules);
         }
 

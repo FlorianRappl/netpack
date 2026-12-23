@@ -10,7 +10,7 @@ using NetPack.Syntax.Ast;
 ///
 /// It is deliberately conservative: side-effecting top-level statements are
 /// always kept, and a declaration is only removed when it is provably pure (a
-/// function, a class without a super-class, or a <c>const/let/var</c> whose
+/// function, a class that does nothing when it is defined, or a <c>const/let/var</c> whose
 /// initializer is side-effect-free) and neither a used export nor referenced —
 /// directly or transitively — by any code that is kept.
 ///
@@ -28,26 +28,32 @@ public static class TreeShaker
     /// module reachability over the surviving edges to drop whole dead modules.
     /// <paramref name="isTargetPure"/> reports whether the module an
     /// <c>import</c> or <c>export … from</c> statement targets is side-effect-free.
+    /// <paramref name="jsxNames"/> are the names that JSX refers to without mentioning
+    /// them, e.g. <c>React</c>.
     /// </summary>
-    public static List<Node> Shake(SourceFile file, UsedExports used, Func<Node, bool>? isTargetPure = null)
+    public static List<Node> Shake(SourceFile file, UsedExports used, Func<Node, bool>? isTargetPure = null, IReadOnlyList<string>? jsxNames = null)
     {
         var removed = new List<Node>();
         var statements = file.Body;
         var infos = new List<StatementInfo>(statements.Count);
         var topNames = new HashSet<string>(StringComparer.Ordinal);
-        var declarers = new Dictionary<string, StatementInfo>(StringComparer.Ordinal);
+        // Several statements can declare the same name, as in `var a = 1; var a = 2;`.
+        var declarers = new Dictionary<string, List<StatementInfo>>(StringComparer.Ordinal);
 
         foreach (var statement in statements)
         {
             var info = Classify(statement, isTargetPure);
             infos.Add(info);
-            foreach (var name in info.Declares) topNames.Add(name);
-            foreach (var name in info.Declares) declarers[name] = info;
+            foreach (var name in info.Declares)
+            {
+                if (topNames.Add(name)) declarers[name] = [];
+                declarers[name].Add(info);
+            }
         }
 
         foreach (var info in infos)
         {
-            info.Uses = ReferenceCollector.Collect(info.Statement, topNames);
+            info.Uses = ReferenceCollector.Collect(info.Statement, topNames, jsxNames);
         }
 
         var live = new HashSet<string>(StringComparer.Ordinal);
@@ -82,9 +88,9 @@ public static class TreeShaker
         while (worklist.Count > 0)
         {
             var name = worklist.Dequeue();
-            if (declarers.TryGetValue(name, out var decl))
+            foreach (var declarer in declarers[name])
             {
-                foreach (var use in decl.Uses) MarkLive(use);
+                foreach (var use in declarer.Uses) MarkLive(use);
             }
         }
 
@@ -118,7 +124,8 @@ public static class TreeShaker
                     }
                     break;
                 case StatementKind.ExportDefault:
-                    if (info.ForceKeep || used.Contains("default")) kept.Add(info.Statement);
+                    // `export default function f() {}` may be used by the module itself.
+                    if (info.ForceKeep || used.Contains("default") || AnyLive(info.Declares, live)) kept.Add(info.Statement);
                     break;
                 default:
                     if (info.ForceKeep || info.Declares.Count == 0 || AnyLive(info.Declares, live))
@@ -208,11 +215,12 @@ public static class TreeShaker
     {
         ImportDeclaration or ExportAllDeclaration or TypeOnlyDeclaration
             or EmptyStatement or FunctionDeclaration => true,
-        ClassDeclaration cls => cls.SuperClass is null || IsPure(cls.SuperClass),
+        ClassDeclaration cls => IsPureClass(cls),
         VariableStatement variable => IsPureVariableStatement(variable),
         ExportNamedDeclaration { Declaration: { } declaration } => IsPureStatement(declaration),
         ExportNamedDeclaration => true,
         ExportDefaultDeclaration { Declaration: Expression expr } => IsPure(expr),
+        ExportDefaultDeclaration { Declaration: ClassDeclaration cls } => IsPureClass(cls),
         ExportDefaultDeclaration => true,
         _ => false,
     };
@@ -261,12 +269,12 @@ public static class TreeShaker
             case ClassDeclaration cls:
                 info.Kind = StatementKind.Declaration;
                 if (cls.Id is not null) info.Declares.Add(cls.Id.Name);
-                if (cls.SuperClass is not null && !IsPure(cls.SuperClass)) info.ForceKeep = true;
+                if (!IsPureClass(cls)) info.ForceKeep = true;
                 break;
 
             case VariableStatement variable:
                 info.Kind = StatementKind.Declaration;
-                CollectPatternNames(variable, info.Declares);
+                foreach (var declarator in variable.Declarations) BindingNames.Collect(declarator.Id, info.Declares);
                 if (!IsPureVariableStatement(variable)) info.ForceKeep = true;
                 break;
 
@@ -307,6 +315,11 @@ public static class TreeShaker
                     info.Declares.Add(cid.Name);
                     info.Exports["default"] = cid.Name;
                 }
+
+                if (def.Declaration is ClassDeclaration cd)
+                {
+                    info.ForceKeep = !IsPureClass(cd);
+                }
                 else if (def.Declaration is Expression expr && !IsPure(expr))
                 {
                     info.ForceKeep = true;
@@ -346,60 +359,60 @@ public static class TreeShaker
         _ => string.Empty,
     };
 
-    private static void CollectPatternNames(VariableStatement variable, List<string> names)
-    {
-        foreach (var declarator in variable.Declarations)
-        {
-            CollectPatternNames(declarator.Id, names);
-        }
-    }
-
-    private static void CollectPatternNames(Node pattern, List<string> names)
-    {
-        switch (pattern)
-        {
-            case Identifier id:
-                names.Add(id.Name);
-                break;
-            case ObjectExpression obj:
-                foreach (var member in obj.Properties)
-                {
-                    if (member is SpreadElement spread) CollectPatternNames(spread.Argument, names);
-                    else if (member is Property property && property.Value is not null) CollectPatternNames(property.Value, names);
-                }
-                break;
-            case ArrayExpression arr:
-                foreach (var element in arr.Elements)
-                {
-                    if (element is SpreadElement spread) CollectPatternNames(spread.Argument, names);
-                    else if (element is not null) CollectPatternNames(element, names);
-                }
-                break;
-            case AssignmentExpression assign:
-                CollectPatternNames(assign.Left, names);
-                break;
-        }
-    }
-
     private static bool IsPureVariableStatement(VariableStatement variable)
     {
         foreach (var declarator in variable.Declarations)
         {
-            if (declarator.Init is not null && !IsPure(declarator.Init)) return false;
+            // Taking a value apart runs getters or iterators, and fails for `undefined`.
+            if (declarator.Init is not null && (declarator.Id is not Identifier || !IsPure(declarator.Init))) return false;
         }
         return true;
     }
+
+    private static bool IsPureClass(ClassDeclaration cls)
+        => cls.Decorators.Count == 0 && IsPureClass(cls.SuperClass, cls.Body);
+
+    /// <summary>Tells whether nothing happens when a class is defined. Static fields and
+    /// blocks run at that time, and so does what computes the names of members.</summary>
+    private static bool IsPureClass(Expression? superClass, ClassBody body)
+    {
+        if (superClass is not null && !IsPure(superClass)) return false;
+
+        foreach (var member in body.Members)
+        {
+            var isPure = member switch
+            {
+                MethodDefinition method => method.Decorators.Count == 0 && (!method.Computed || IsPureKey(method.Key)),
+                PropertyDefinition field => field.Decorators.Count == 0
+                    && (!field.Computed || IsPureKey(field.Key))
+                    && (!field.Static || field.Value is null || IsPure(field.Value)),
+                StaticBlock block => block.Body.Count == 0,
+                _ => true,
+            };
+
+            if (!isPure) return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsPureKey(Node key) => key is not Expression expression || IsPure(expression);
 
     /// <summary>
     /// A conservative purity check: only expressions that clearly cannot run
     /// user code or trigger getters are treated as pure.
     /// </summary>
-    internal static bool IsPure(Expression expression) => expression switch
+    internal static bool IsPure(Expression expression)
+        => StackGuard.IsLow ? IsPureOnNewStack(expression) : IsPureExpression(expression);
+
+    private static bool IsPureOnNewStack(Expression expression) => StackGuard.Continue(() => IsPureExpression(expression));
+
+    private static bool IsPureExpression(Expression expression) => expression switch
     {
         Identifier or NumericLiteral or BigIntLiteral or StringLiteral or BooleanLiteral
             or NullLiteral or RegExpLiteral or ThisExpression or SuperExpression
             or FunctionExpression or ArrowFunctionExpression => true,
-        ClassExpression cls => cls.SuperClass is null || IsPure(cls.SuperClass),
+        ClassExpression cls => IsPureClass(cls.SuperClass, cls.Body),
         ParenthesizedExpression paren => IsPure(paren.Expression),
         UnaryExpression { Operator: TokenKind.DeleteKeyword } => false,
         UnaryExpression unary => IsPure(unary.Argument),

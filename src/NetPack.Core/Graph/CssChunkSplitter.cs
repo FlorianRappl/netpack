@@ -1,5 +1,6 @@
 namespace NetPack.Graph;
 
+using NetPack.Fragments;
 using NetPack.Graph.Bundles;
 
 /// <summary>
@@ -18,20 +19,27 @@ public class CssChunkSplitter
     /// <summary>
     /// Computes shared CSS files that are imported by multiple entry bundles.
     /// Returns a mapping of CSS nodes to the shared chunk names, sorted by the
-    /// post-order index of their first importing JS module so that shared chunks
-    /// retain deterministic ordering across builds.
+    /// post-order index of the CSS file so that shared chunks retain deterministic
+    /// ordering across builds.
     /// </summary>
     public IDictionary<Node, string> ComputeSharedCss()
     {
         var sharedCss = new Dictionary<Node, string>();
 
-        // Find CSS files imported by multiple bundles, ordered by the post-order
-        // index of their first importer for deterministic output.
+        // A chunk has to be linked by a page. Without one, all styles are set up by the
+        // modules that import them.
+        if (_context.HtmlFragments.IsEmpty)
+        {
+            return sharedCss;
+        }
+
+        // Find CSS files imported by multiple bundles, in the order of evaluation. Those
+        // that a page links on its own are not in need of a chunk.
         var chunkIndex = 1;
         foreach (var (cssNode, bundles) in _context.CssImportedByBundles
                      .OrderBy(kv => _context.CssImporterOrder.TryGetValue(kv.Key, out var order) ? order : 0))
         {
-            if (bundles.Count > 1)
+            if (bundles.Count > 1 && !_context.Bundles.ContainsKey(cssNode))
             {
                 var chunkName = $"common.{chunkIndex:0000}.css";
                 sharedCss[cssNode] = chunkName;
@@ -49,7 +57,7 @@ public class CssChunkSplitter
     {
         foreach (var (cssNode, chunkName) in sharedCss)
         {
-            if (!_context.CssFragments.ContainsKey(cssNode))
+            if (!_context.CssFragments.TryGetValue(cssNode, out var fragment))
             {
                 continue;
             }
@@ -57,18 +65,18 @@ public class CssChunkSplitter
             // Create a new node for the shared chunk
             var chunkNode = new Node(
                 Path.Combine(Path.GetDirectoryName(cssNode.FileName)!, chunkName),
-                cssNode.Bytes);
+                cssNode.Bytes) { PostOrderIndex = cssNode.PostOrderIndex };
 
-            // Create a CssBundle for the shared chunk
+            // Create a CssBundle for the shared chunk, which only consists of the import
+            // of the original stylesheet.
             var bundle = new CssBundle(_context, chunkNode, BundleFlags.Shared);
-
-            // Copy the CSS fragment to the chunk
-            if (_context.CssFragments.TryGetValue(cssNode, out var fragment))
+            var import = new CssImport("", cssNode.FileName);
+            var chunk = new CssFragment(chunkNode, CssWriter.Empty, new Dictionary<string, Node>(), [import], new Dictionary<CssImport, Node> { [import] = cssNode })
             {
-                _context.CssFragments.TryAdd(chunkNode, fragment);
-            }
+                ContentHash = fragment.ContentHash,
+            };
 
-            // Add the bundle to the context
+            _context.CssFragments.TryAdd(chunkNode, chunk);
             _context.Bundles.TryAdd(chunkNode, bundle);
 
             // Update the CSS imports to point to the shared chunk

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using NetPack.Graph;
+using NetPack.Syntax;
 using Xunit;
 
 /// <summary>
@@ -67,5 +68,52 @@ public class DeepExpressionTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    public static TheoryData<string, string> DeepSources()
+    {
+        const int size = 20_000;
+        string Join(string separator, string item, int count = size) => string.Join(separator, Enumerable.Repeat(item, count));
+
+        return new()
+        {
+            { "plus", $"const a = 1; export const x = {Join("+", "a")};" },
+            { "and", $"const a = 1; export const x = {Join("&&", "a")};" },
+            { "nullish", $"const a = null; export const x = {Join("??", "a")};" },
+            { "comma", $"let a = 1; {Join(",", "a++")}; export {{ a }};" },
+            { "calls", $"const o = {{ f() {{ return o; }} }}; export const x = o{string.Concat(Enumerable.Repeat(".f()", size))};" },
+            { "else-if", $"const a = 1; {string.Join(" else ", Enumerable.Range(0, 3000).Select(i => $"if (a === {i}) console.log({i});"))}" },
+            { "conditional", $"const a = 1; export const x = {string.Concat(Enumerable.Range(0, 5000).Select(i => $"a === {i} ? {i} : "))} 0;" },
+            { "nested", $"export const x = {new string('[', 5000)}1{new string(']', 5000)};" },
+            { "parentheses", $"export const x = {new string('(', 5000)}1{new string(')', 5000)};" },
+            { "unary", $"export const x = {string.Concat(Enumerable.Repeat("- ", 5000))}1;" },
+            { "functions", $"export const x = {string.Concat(Enumerable.Repeat("() => ", 5000))}1;" },
+            { "blocks", $"{new string('{', 5000)}{new string('}', 5000)}" },
+            { "jsx", $"const React = {{ createElement() {{}} }}; export const x = {string.Concat(Enumerable.Repeat("<a>", 3000))}{string.Concat(Enumerable.Repeat("</a>", 3000))};" },
+            { "types", $"export let x: {string.Concat(Enumerable.Repeat("Array<", 3000))}1{string.Concat(Enumerable.Repeat(">", 3000))}; let y: {string.Concat(Enumerable.Repeat("(", 3000))}1{string.Concat(Enumerable.Repeat(")", 3000))};" },
+        };
+    }
+
+    /// <summary>Running out of stack would end the whole process, so there is no such thing
+    /// as a graceful failure here.</summary>
+    [Theory]
+    [MemberData(nameof(DeepSources))]
+    public async Task Deep_code_can_be_bundled(string name, string source)
+    {
+        var file = name switch { "jsx" => "main.jsx", "types" => "main.ts", _ => "main.js" };
+
+        foreach (var options in new[] { new BundleOptions(), new BundleOptions { Minify = true, SourceMaps = true } })
+        {
+            using var project = new TestProject((file, source));
+            Assert.NotEmpty((await project.Bundle(file, options))["main.js"]);
+        }
+    }
+
+    [Fact]
+    public void An_error_on_another_stack_arrives()
+    {
+        Assert.Equal(3, StackGuard.Continue(() => 3));
+        var error = Assert.Throws<InvalidOperationException>(() => StackGuard.Continue<int>(() => throw new InvalidOperationException("inner")));
+        Assert.Equal("inner", error.Message);
     }
 }

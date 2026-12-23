@@ -14,6 +14,7 @@ using Xunit;
 /// importing modules appear in the evaluation chain, so the cascade matches
 /// runtime execution order.
 /// </summary>
+[Collection("console")]
 public class CssOrderingTests
 {
     private static readonly OutputOptions _defaultOptions = new()

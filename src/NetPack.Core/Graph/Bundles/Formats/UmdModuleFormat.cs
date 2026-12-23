@@ -1,5 +1,6 @@
 namespace NetPack.Graph.Bundles;
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,43 +16,57 @@ using Ast = NetPack.Syntax.Ast;
 sealed class UmdModuleFormat : JsModuleFormat
 {
     private const string BaseUrl = "__nurl";
-    private const string Interop = "__umdInterop";
+    private const string Load = "__load";
 
-    private readonly List<(string Specifier, string Local)> _deps = [];
-    private int _externals;
+    private readonly List<(string Specifier, string Url, string Global, string Local)> _deps = [];
     private bool _needsBaseUrl;
-    private bool _needsInterop;
+    private bool _needsLoad;
 
-    public override Ast.Statement ImportSharedBundle(Ast.Identifier local, string fileName)
+    public override bool HasRawExternals => true;
+
+    public override Ast.Statement ImportSharedBundle(Ast.Identifier local, Bundle bundle)
     {
-        // The binding is provided directly by the matching factory parameter.
-        _deps.Add((Ref(fileName), local.Name));
+        // The binding is provided directly by the matching factory parameter. A chunk
+        // announces itself like any other bundle, i.e. under the name of its file.
+        _deps.Add((RequireRef(bundle.GetFileName()), Ref(bundle.GetFileName()), GlobalName(bundle.BaseName), local.Name));
         return new Ast.EmptyStatement();
     }
 
-    public override Ast.Statement RewriteExternalImport(Ast.ImportDeclaration declaration)
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
     {
-        var param = $"__dep_{_externals++}";
-        _deps.Add((declaration.Source.Value, param));
-
-        if (declaration.Specifiers.Count == 0)
-        {
-            return new Ast.EmptyStatement();
-        }
-
-        // The factory receives the raw module (require / define / global), so apply
-        // the same default interop the CommonJS format does.
-        _needsInterop = true;
-        var interop = new Ast.CallExpression(new Ast.Identifier(Interop),
-            new List<Ast.Expression> { new Ast.Identifier(param) }, false);
-        return FormatSupport.BindImport(declaration, interop);
+        _deps.Add((specifier, specifier, specifier, local.Name));
+        return new Ast.EmptyStatement();
     }
 
     public override IReadOnlyList<Ast.Statement> ExportRegistry(Ast.Identifier registry)
         => new List<Ast.Statement> { new Ast.ReturnStatement(registry) };
 
-    public override IReadOnlyList<Ast.Statement> ExportRoot(Ast.Expression rootRequire, IReadOnlyList<string> exportNames)
+    public override IReadOnlyList<Ast.Statement> ExportRoot(Ast.Expression rootRequire, RootExports exports)
         => new List<Ast.Statement> { new Ast.ReturnStatement(rootRequire) };
+
+    public override Ast.Expression? ImportMeta(string? property)
+    {
+        switch (property)
+        {
+            case null:
+                return new Ast.ObjectExpression([new Ast.Property(new Ast.Identifier("url"), ImportMeta("url"), Ast.PropertyKind.Init, false, false, false)]);
+            case "url":
+                _needsBaseUrl = true;
+                return new Ast.Identifier(BaseUrl);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>A chunk is in the same format, so what it exports arrives where the module
+    /// system at hand puts it. A mere <c>import()</c> would only run it.</summary>
+    public override Ast.Expression DynamicImport(Bundle bundle, Func<Ast.Expression, Ast.Expression>? convert)
+    {
+        _needsLoad = true;
+        var fileName = bundle.GetFileName();
+        var chunk = new Ast.CallExpression(new Ast.Identifier(Load), [MakeString(RequireRef(fileName)), AutoReference(fileName), MakeString(GlobalName(bundle.BaseName))], false);
+        return convert is null ? chunk : Then(chunk, convert);
+    }
 
     public override Ast.Expression AutoReference(string fileName)
     {
@@ -64,10 +79,10 @@ sealed class UmdModuleFormat : JsModuleFormat
     public override Ast.SourceFile Wrap(Ast.SourceFile module)
     {
         var requireDeps = string.Join(", ", _deps.Select(d => $"require({Quote(d.Specifier)})"));
-        var depNames = string.Join(", ", _deps.Select(d => Quote(d.Specifier)));
-        var rootDeps = string.Join(", ", _deps.Select(d => $"root[{Quote(d.Specifier)}]"));
+        var depNames = string.Join(", ", _deps.Select(d => Quote(d.Url)));
+        var rootDeps = string.Join(", ", _deps.Select(d => $"root[{Quote(d.Global)}]"));
         var parameters = string.Join(", ", _deps.Select(d => d.Local));
-        var global = Quote(GlobalName(module.FileName));
+        var global = Quote(GlobalName(BundleName));
 
         var template =
             "(function (root, factory) {\n" +
@@ -78,10 +93,16 @@ sealed class UmdModuleFormat : JsModuleFormat
 
         var body = new List<Ast.Statement>();
 
-        if (_needsInterop)
+        if (_needsLoad)
         {
             body.AddRange(FormatSupport.Parse(
-                $"function {Interop}(m) {{ return m && m.__esModule ? m : Object.assign({{ default: m }}, m); }}"));
+                $$"""
+                function {{Load}}(file, url, name) {
+                  if (typeof exports === "object" && typeof module !== "undefined") return Promise.resolve().then(() => require(file));
+                  if (typeof define === "function" && define.amd) return new Promise((resolve, reject) => require([url], resolve, reject));
+                  return import(url).then(() => (typeof self !== "undefined" ? self : globalThis)[name]);
+                }
+                """));
         }
 
         if (_needsBaseUrl)
@@ -106,12 +127,12 @@ sealed class UmdModuleFormat : JsModuleFormat
                     }
                   }
 
-                  return "/";
+                  return typeof location !== "undefined" ? location.href : "file:///";
                 })()
                 """;
 
             body.AddRange(FormatSupport.Parse(
-                $"const {BaseUrl} = typeof document !== \"undefined\" && document.currentScript ? document.currentScript.src : (typeof __filename !== \"undefined\" ? __filename : {fallback});"));
+                $"const {BaseUrl} = typeof document !== \"undefined\" && document.currentScript ? document.currentScript.src : (typeof __filename !== \"undefined\" ? \"file://\" + __filename.replace(/[%?#]/g, encodeURIComponent) : {fallback});"));
         }
 
         body.AddRange(module.Body);
@@ -120,9 +141,8 @@ sealed class UmdModuleFormat : JsModuleFormat
 
     private static string Quote(string value) => CssModules.JsString(value);
 
-    private static string GlobalName(string fileName)
+    private static string GlobalName(string name)
     {
-        var name = System.IO.Path.GetFileNameWithoutExtension(fileName);
         var sb = new StringBuilder();
 
         foreach (var c in name)

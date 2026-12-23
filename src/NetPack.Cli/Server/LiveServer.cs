@@ -35,12 +35,22 @@ static class LiveServer
         app.MapGet("/netpack", async (HttpContext ctx, CancellationToken ct) =>
         {
             var cancel = new TaskCompletionSource();
-            ct.Register(() => cancel.SetResult());
+            ct.Register(() => cancel.TrySetResult());
             ctx.Response.Headers.Append("Content-Type", "text/event-stream");
             
-            while (!ct.IsCancellationRequested)
+            var next = watcher.Next;
+
+            while (true)
             {
-                await Task.WhenAny(watcher.Next, cancel.Task);
+                await Task.WhenAny(next, cancel.Task);
+
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                // Before anything is sent, to not miss what happens in the meantime.
+                next = watcher.Next;
                 await ctx.Response.WriteAsync(message(), ct);
                 await ctx.Response.Body.FlushAsync(ct);
             }

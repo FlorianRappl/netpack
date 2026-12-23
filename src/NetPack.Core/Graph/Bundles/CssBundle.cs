@@ -1,15 +1,14 @@
 namespace NetPack.Graph.Bundles;
 
 using System.Text;
-using System.Text.RegularExpressions;
-using AngleSharp.Css;
 
 public sealed class CssBundle(BundlerContext context, Node root, BundleFlags flags) : Bundle(context, root, flags)
 {
     public override Task<Stream> CreateStream(OutputOptions options)
     {
-        // Render cache.
-        if (TryGetRenderCache(options) is { } cached)
+        var signature = _context.RenderCache is not null ? GetSignature(options) : null;
+
+        if (signature is not null && _context.RenderCache?.Get(Name, signature) is { } cached)
         {
             return Task.FromResult<Stream>(new MemoryStream(cached));
         }
@@ -17,31 +16,46 @@ public sealed class CssBundle(BundlerContext context, Node root, BundleFlags fla
         var src = new MemoryStream();
         Stringify(src, options);
         src.Position = 0;
-        PutRenderCache(options, src.ToArray());
-        src.Position = 0;
+
+        if (signature is not null)
+        {
+            _context.RenderCache?.Put(Name, signature, src.ToArray());
+        }
+
         return Task.FromResult<Stream>(src);
     }
 
-    private void Stringify(MemoryStream ms, OutputOptions options)
+    /// <summary>Stands for all that the output is made from: the stylesheet, how it is
+    /// written and the files it refers to. Null if the bundle has to be rendered.</summary>
+    private string? GetSignature(OutputOptions options)
     {
-        var fragments = _context.CssFragments;
-        
-        if (fragments.TryGetValue(Root, out var root))
-        {
-            var replacements = root.Replacements;
-            var stylesheet = root.Stylesheet;
+        var parts = new List<string> { options.IsOptimizing.ToString() };
+        var pending = new List<Node> { Root };
 
-            foreach (var replacement in replacements)
+        for (var i = 0; i < pending.Count; i++)
+        {
+            if (!_context.CssFragments.TryGetValue(pending[i], out var fragment) || fragment.ContentHash is null)
             {
-                var property = replacement.Key;
-                var node = replacement.Value;
-                var url = TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node));
-                property.Value = Regex.Replace(property.Value, @"url\(.*\)", $"url('{url}')");
+                return null;
             }
 
-            var formatter = options.IsOptimizing ? new MinifyStyleFormatter() : CssStyleFormatter.Instance;
+            parts.Add(fragment.ContentHash);
+            parts.AddRange(fragment.Replacements.Values.Select(node => GetUrl(node, options)));
+            pending.AddRange(fragment.ImportedSheets.Values.Where(m => !pending.Contains(m)));
+        }
+
+        return Hash.OfContent(Name, string.Join('\n', parts));
+    }
+
+    private string GetUrl(Node node, OutputOptions options)
+        => TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node));
+
+    private void Stringify(MemoryStream ms, OutputOptions options)
+    {
+        if (_context.CssFragments.ContainsKey(Root))
+        {
             using var writer = new StreamWriter(ms, Encoding.UTF8, -1, true);
-            stylesheet.ToCss(writer, formatter);
+            writer.Write(CssWriter.Write(_context, Root, options.IsOptimizing, node => GetUrl(node, options)));
         }
     }
 }

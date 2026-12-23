@@ -18,7 +18,9 @@ using System.Collections.Generic;
 /// </summary>
 public abstract class AstRewriter
 {
-    public Node? Visit(Node? node) => node is null ? null : Dispatch(node);
+    public Node? Visit(Node? node) => node is null ? null : StackGuard.IsLow ? DispatchOnNewStack(node) : Dispatch(node);
+
+    private Node DispatchOnNewStack(Node node) => StackGuard.Continue(() => Dispatch(node));
 
     protected virtual Node Dispatch(Node node) => node switch
     {

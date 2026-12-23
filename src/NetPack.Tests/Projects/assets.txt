@@ -1,0 +1,27 @@
+##### asset-url skip=cjs
+=== main.js
+import { readFileSync } from 'fs'; import { fileURLToPath } from 'url'; import url from './data.bin'; import { again } from './sub/x.js'; const read = u => readFileSync(u.startsWith('file:') ? fileURLToPath(u) : u, 'utf8'); console.log(read(url), again === url);
+=== sub/x.js
+import url from '../data.bin'; export const again = url;
+=== data.bin
+some content
+=== expected
+some content true
+##### json
+=== main.js
+import data, { name, 'some-key' as key } from './data.json'; import * as ns from './data.json'; console.log(JSON.stringify(data), data['some-key'][2].a.charCodeAt(0), name, key.length, Object.keys(data), ns.default === data, Object.getPrototypeOf(data) === Object.prototype);
+=== data.json
+{ "name": "x", "some-key": [1, null, { "a": "\u0041" }], "__proto__": { "polluted": true }, "class": 1.50, "": "empty" }
+=== expected
+{"name":"x","some-key":[1,null,{"a":"A"}],"__proto__":{"polluted":true},"class":1.5,"":"empty"} 65 x 3 [ 'name', 'some-key', '__proto__', 'class', '' ] true true
+##### json-values cjs
+=== main.js
+console.log(require('./a.json'), require('./b.json'), require('./c.json'), require('./d'), require('./a.json') === require('./a.json'));
+=== a.json
+[1, "2", { "three": 3e2 }]
+=== b.json
+"text"
+=== c.json
+null
+=== d.json
+{ "ext": false }

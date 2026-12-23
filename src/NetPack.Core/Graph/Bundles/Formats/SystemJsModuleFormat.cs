@@ -14,10 +14,13 @@ sealed class SystemJsModuleFormat : JsModuleFormat
 {
     private readonly List<(string Specifier, string Variable)> _deps = [];
     private int _externals;
+    private bool _isAsync;
 
-    public override Ast.Statement ImportSharedBundle(Ast.Identifier local, string fileName)
+    public override bool CanAwait => true;
+
+    public override Ast.Statement ImportSharedBundle(Ast.Identifier local, Bundle bundle)
     {
-        var variable = NextDep(Ref(fileName));
+        var variable = NextDep(Ref(bundle.GetFileName()));
         // A shared bundle exposes its registry as the default export.
         var registry = new Ast.MemberExpression(new Ast.Identifier(variable), new Ast.Identifier("default"), false, false);
         return new Ast.VariableStatement(Ast.VariableKind.Const, new List<Ast.VariableDeclarator>
@@ -26,17 +29,21 @@ sealed class SystemJsModuleFormat : JsModuleFormat
         });
     }
 
-    public override Ast.Statement RewriteExternalImport(Ast.ImportDeclaration declaration)
-    {
-        var variable = NextDep(declaration.Source.Value);
-        return FormatSupport.BindImport(declaration, new Ast.Identifier(variable));
-    }
+    public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier)
+        => new Ast.VariableStatement(Ast.VariableKind.Const, [new Ast.VariableDeclarator(local, new Ast.Identifier(NextDep(specifier)))]);
 
     public override IReadOnlyList<Ast.Statement> ExportRegistry(Ast.Identifier registry)
         => new List<Ast.Statement> { Export(MakeString("default"), registry) };
 
-    public override IReadOnlyList<Ast.Statement> ExportRoot(Ast.Expression rootRequire, IReadOnlyList<string> exportNames)
-        => new List<Ast.Statement> { new Ast.ExpressionStatement(ExportCall(rootRequire)) };
+    public override IReadOnlyList<Ast.Statement> ExportRoot(Ast.Expression rootRequire, RootExports exports)
+    {
+        _isAsync = rootRequire is Ast.AwaitExpression;
+
+        // `_export` takes all exports at once, or a name and its value.
+        return [exports.IsEsModule
+            ? new Ast.ExpressionStatement(ExportCall(rootRequire))
+            : Export(MakeString("default"), rootRequire)];
+    }
 
     public override Ast.Expression AutoReference(string fileName)
     {
@@ -45,6 +52,12 @@ sealed class SystemJsModuleFormat : JsModuleFormat
         var url = new Ast.NewExpression(new Ast.Identifier("URL"),
             new List<Ast.Expression> { MakeString(Ref(fileName)), metaUrl });
         return new Ast.MemberExpression(url, new Ast.Identifier("href"), false, false);
+    }
+
+    public override Ast.Expression? ImportMeta(string? property)
+    {
+        var meta = new Ast.MemberExpression(new Ast.Identifier("_context"), new Ast.Identifier("meta"), false, false);
+        return property is null ? meta : new Ast.MemberExpression(meta, new Ast.Identifier(property), false, false);
     }
 
     public override Ast.Expression DynamicImport(Ast.Expression target)
@@ -64,7 +77,7 @@ sealed class SystemJsModuleFormat : JsModuleFormat
             "  " + declarations + "\n" +
             "  return {\n" +
             "    setters: [" + setters + "],\n" +
-            "    execute: function () { \"__NETPACK_BODY__\"; }\n" +
+            "    execute: " + (_isAsync ? "async " : "") + "function () { \"__NETPACK_BODY__\"; }\n" +
             "  };\n" +
             "});\n";
 

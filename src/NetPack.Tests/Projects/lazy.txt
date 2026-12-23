@@ -1,0 +1,50 @@
+##### shared-state-lazy
+=== main.js
+import { state } from './s.js'; state.v++; import('./m.js').then(m => { console.log(m.get(), state.v, m.same(state)); });
+=== m.js
+import { state } from './s.js'; export const get = () => ++state.v; export const same = s => s === state;
+=== s.js
+console.log('s runs once'); export const state = { v: 0 };
+##### lazy-imports-entry-module
+=== main.js
+import { a } from './a.js'; a(); Promise.all([import('./l1.js'), import('./l2.js')]).then(([x, y]) => console.log(x.count(), y.count(), x.count()));
+=== a.js
+let n = 0; export const a = () => ++n;
+=== l1.js
+import { a } from './a.js'; import { big } from './big.js'; export const count = () => a() + big;
+=== l2.js
+import { a } from './a.js'; import { big } from './big.js'; export const count = () => a() + big;
+=== big.js
+console.log('big once'); export const big = 100;
+##### lazy-same-as-static
+=== main.js
+import * as s from './m.js'; import('./m.js').then(m => console.log(m.o === s.o, m.o.x));
+=== m.js
+console.log('m once'); export const o = { x: 1 };
+##### lazy-twice
+=== main.js
+Promise.all([import('./m.js'), import('./m.js')]).then(([a, b]) => { console.log(a.o === b.o, a.default); });
+=== m.js
+console.log('m once'); export const o = {}; export default 'd';
+##### lazy-cjs
+=== main.js
+import('./c.cjs').then(m => console.log(m.default.a, m.a)); import('./f.cjs').then(m => setTimeout(() => console.log(m.default()), 50));
+=== c.cjs
+module.exports = { a: 1 };
+=== f.cjs
+module.exports = () => 'fn';
+=== expected
+1 1
+fn
+##### lazy-nested
+=== main.js
+import('./a.js').then(a => a.next()).then(b => console.log(b.b, b.up()));
+=== a.js
+export const v = 'v'; export const next = () => import('./b.js');
+=== b.js
+import { v } from './a.js'; export const b = 'b'; export const up = () => v;
+##### lazy-error
+=== main.js
+import('./m.js').catch(e => console.log('caught', e.message)); 
+=== m.js
+throw new Error('nope');

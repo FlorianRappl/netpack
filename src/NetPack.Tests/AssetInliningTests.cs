@@ -724,7 +724,7 @@ public class AssetInliningTests
             "import url from './logo.png'; export default url;",
             bytes);
 
-        // ESM non-inlined asset: AutoReference uses URL.parse(..., import.meta.url)
+        // ESM non-inlined asset: AutoReference uses new URL(..., import.meta.url)
         Assert.Contains("import.meta.url", output);
         Assert.DoesNotContain("data:image/png;base64,", output);
     }

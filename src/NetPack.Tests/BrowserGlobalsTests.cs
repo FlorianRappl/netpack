@@ -48,16 +48,38 @@ public class BrowserGlobalsTests
     }
 
     [Fact]
-    public async Task Node_leaves_dirname_to_the_runtime()
+    public async Task Node_takes_dirname_from_the_bundle()
     {
-        var output = await Bundle(Platform.Node, "export const d = __dirname;");
-        Assert.DoesNotContain("var __dirname", output);   // not shimmed on Node
+        // An ES module on Node does not have it, so CommonJS code would fail there.
+        var output = await Bundle(Platform.Node, "module.exports = __dirname;");
+        Assert.Contains("var __dirname = import.meta.dirname;", output);
+        Assert.DoesNotContain("__filename", output);
+        AssertValid(output);
+    }
+
+    [Fact]
+    public async Task Node_leaves_dirname_to_the_runtime_in_commonjs_output()
+    {
+        var output = await Bundle(Platform.Node, "module.exports = __dirname;", ModuleFormat.CommonJs);
+        Assert.DoesNotContain("var __dirname", output);
+        AssertValid(output);
+    }
+
+    [Theory]
+    [InlineData(Platform.Web)]
+    [InlineData(Platform.Node)]
+    public async Task Own_dirname_of_a_module_is_kept(Platform platform)
+    {
+        // The usual replacement in ES modules, which must not be declared twice.
+        var output = await Bundle(platform, "const __dirname = new URL('.', import.meta.url).pathname; export const d = __dirname;");
+        Assert.DoesNotContain("var __dirname", output);
+        AssertValid(output);
     }
 
     private static void AssertValid(string js)
         => Assert.Empty(Parser.ParseModule(js, "out.js", new ParserOptions { Tolerant = true }).Diagnostics);
 
-    private static async Task<string> Bundle(Platform platform, string mainContent)
+    private static async Task<string> Bundle(Platform platform, string mainContent, ModuleFormat format = ModuleFormat.Esm)
     {
         var dir = Path.Combine(Path.GetTempPath(), "netpack-globals-" + Path.GetRandomFileName());
         Directory.CreateDirectory(dir);
@@ -70,7 +92,7 @@ public class BrowserGlobalsTests
             using var graph = await Traverse.From(
                 Path.Combine(dir, "main.js"), Array.Empty<string>(), Array.Empty<string>(), platform: platform);
             var bundle = graph.Context.Bundles.Values.OfType<JsBundle>().First(b => b.IsPrimary);
-            return bundle.Stringify(new OutputOptions { IsOptimizing = false, IsReloading = false });
+            return bundle.Stringify(new OutputOptions { IsOptimizing = false, IsReloading = false, Format = format });
         }
         finally
         {

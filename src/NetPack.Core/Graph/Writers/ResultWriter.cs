@@ -46,7 +46,9 @@ abstract class ResultWriter(BundlerContext context)
         await Fire(hooks?.Compilation.Seal, options);
         await Fire(hooks?.Compilation.ContentHash, options);
 
-        await AssignHashedNames(options);
+        var rendered = options.EntryNames.Contains("[hash]", StringComparison.Ordinal)
+            ? await HashedNames.Render(_context.Bundles.Values, options)
+            : null;
 
         _context.PassContext?.Store(IncrementalPass.ChunksHashes, "completed", true);
 
@@ -74,19 +76,13 @@ abstract class ResultWriter(BundlerContext context)
 
         var emitted = new ConcurrentBag<EmittedFile>();
 
-        // Re-encoding an image can take as long as rendering a large bundle and neither
-        // needs the other, so they are emitted side by side. The exception are assets
-        // (e.g. from `public/`) named like a bundle: these go first, so that the bundle
-        // is what ends up in the output.
-        var bundleNames = _context.Bundles.Values
-            .Select(bundle => bundle.GetFileName())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var assets = _context.Assets.Values.ToLookup(asset => IsBundleOutput(asset.GetFileName()));
+        var assets = FindAssets();
 
-        await EmitAssets(assets[true], emitted, options);
+        // Re-encoding an image can take as long as rendering a large bundle and neither
+        // needs the other, so they are emitted side by side.
         await Task.WhenAll(
-            EmitAssets(assets[false], emitted, options),
-            EmitBundles(emitted, options));
+            EmitAssets(assets, emitted, options),
+            EmitBundles(rendered, emitted, options));
 
         _context.PassContext?.Store(IncrementalPass.ChunkAsset, "completed", emitted.Count);
 
@@ -100,9 +96,34 @@ abstract class ResultWriter(BundlerContext context)
 
         Finished?.Invoke(this, EventArgs.Empty);
         return emitted.OrderBy(f => f.Name, StringComparer.Ordinal).ToArray();
+    }
 
-        bool IsBundleOutput(string name) => bundleNames.Contains(name)
-            || (name.EndsWith(".map", StringComparison.OrdinalIgnoreCase) && bundleNames.Contains(name[..^4]));
+    /// <summary>
+    /// Collects the assets to emit. A file in <c>public/</c> may be called like a bundle,
+    /// but there can only be one of them in the output.
+    /// </summary>
+    private List<Asset> FindAssets()
+    {
+        var bundleNames = _context.Bundles.Values.Select(m => m.GetFileName()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var assets = new List<Asset>();
+
+        foreach (var asset in _context.Assets.Values.OrderBy(m => m.Root.FileName, StringComparer.Ordinal))
+        {
+            var name = asset.GetFileName();
+
+            if (bundleNames.Contains(name) || (name.EndsWith(".map", StringComparison.OrdinalIgnoreCase) && bundleNames.Contains(name[..^4])))
+            {
+                Console.Error.WriteLine("[netpack] Skipped '{0}', as there is a bundle with the name '{1}'.", asset.Root.FileName, name);
+            }
+            else if (names.Add(name))
+            {
+                // Otherwise the same content has been found in two places.
+                assets.Add(asset);
+            }
+        }
+
+        return assets;
     }
 
     private Task EmitAssets(IEnumerable<Asset> assets, ConcurrentBag<EmittedFile> emitted, OutputOptions options)
@@ -124,15 +145,16 @@ abstract class ResultWriter(BundlerContext context)
             emitted.Add(new EmittedFile(fn, size, Modules: 0, IsBundle: false));
         });
 
-    private Task EmitBundles(ConcurrentBag<EmittedFile> emitted, OutputOptions options)
+    private Task EmitBundles(IReadOnlyDictionary<Bundle, HashedNames.Output>? rendered, ConcurrentBag<EmittedFile> emitted, OutputOptions options)
         => Parallel.ForEachAsync(_context.Bundles.Values, async (bundle, ct) =>
         {
             var fn = bundle.GetFileName();
+            var output = rendered?.GetValueOrDefault(bundle);
             long size;
 
             using (var dst = OpenWrite(fn))
             {
-                using var src = await bundle.CreateStream(options);
+                using var src = output is not null ? new MemoryStream(output.Content) : await bundle.CreateStream(options);
                 await src.CopyToAsync(dst, ct);
                 size = src.CanSeek ? src.Length : dst.CanSeek ? dst.Length : 0;
                 CloseWrite(fn, dst);
@@ -141,7 +163,7 @@ abstract class ResultWriter(BundlerContext context)
             emitted.Add(new EmittedFile(fn, size, bundle.Items.Length, IsBundle: true));
 
             // A JS bundle may have produced a companion source map.
-            if (bundle.SourceMap is { } map)
+            if ((output is not null ? output.SourceMap : bundle.SourceMap) is { } map)
             {
                 var mapName = $"{fn}.map";
                 using var mapDst = OpenWrite(mapName);
@@ -247,50 +269,6 @@ abstract class ResultWriter(BundlerContext context)
             {
                 WriteEmitted(name, bytes);
             }
-        }
-    }
-
-    /// <summary>
-    /// When the naming template requests a content hash, renders every JS/CSS
-    /// bundle once to hash its output, then assigns hashed <see cref="Bundle.OutputName"/>s
-    /// so the real render (and every reference to a bundle) uses the hashed name.
-    /// Hashes are computed against the un-hashed references uniformly (a two-phase
-    /// pass), so the result is deterministic. The entry HTML keeps its own name.
-    /// Note: a hash reflects a bundle's own content, so a change confined to a
-    /// referenced (e.g. shared) bundle re-hashes that bundle but not its
-    /// dependents.
-    /// </summary>
-    private async Task AssignHashedNames(OutputOptions options)
-    {
-        if (!options.EntryNames.Contains("[hash]", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        var hashes = new List<(Bundle Bundle, string Hash)>();
-
-        foreach (var bundle in _context.Bundles.Values)
-        {
-            // The HTML document is the stable entry point; leave its name alone
-            // (it still picks up the hashed names of the bundles it references).
-            if (bundle.Type == ".html")
-            {
-                continue;
-            }
-
-            using var buffer = new MemoryStream();
-
-            using (var src = await bundle.CreateStream(options))
-            {
-                await src.CopyToAsync(buffer);
-            }
-
-            hashes.Add((bundle, await Hash.ComputeHash(buffer)));
-        }
-
-        foreach (var (bundle, hash) in hashes)
-        {
-            bundle.AssignOutputName(options.EntryNames, hash);
         }
     }
 

@@ -1,7 +1,5 @@
 namespace NetPack.Graph.Bundles;
 
-using System.Text;
-
 public abstract class Bundle(BundlerContext context, Node root, BundleFlags flags)
 {
     protected readonly BundlerContext _context = context;
@@ -29,12 +27,21 @@ public abstract class Bundle(BundlerContext context, Node root, BundleFlags flag
     /// (when source maps are enabled), to be written alongside the bundle.</summary>
     public byte[]? SourceMap { get; protected set; }
 
+    /// <summary>Set if the name of the file is already taken by another bundle, e.g. for
+    /// the second one of <c>home/index.js</c> and <c>about/index.js</c>.</summary>
+    internal string? UniqueName { get; set; }
+
     /// <summary>The output name stem (no extension) — the dependency's package
     /// name for a shared library bundle, otherwise the entry file's own name.</summary>
     public string BaseName
     {
         get
         {
+            if (UniqueName is not null)
+            {
+                return UniqueName;
+            }
+
             var entry = Name;
             var dependency = _context.Dependencies.FirstOrDefault(m => m.Entry == entry);
             return dependency is not null
@@ -95,64 +102,5 @@ public abstract class Bundle(BundlerContext context, Node root, BundleFlags flag
         {
             return Path.GetFileName(node.FileName);
         }
-    }
-
-    // -- render cache --------------------------------------------------------
-
-    /// <summary>
-    /// Computes a stable key for the render cache: bundle name + output config
-    /// + all module content hashes. When no module content has changed, the same
-    /// key is produced and the cached bytes can be reused.
-    /// </summary>
-    protected string ComputeRenderKey(OutputOptions options)
-    {
-        var sb = new StringBuilder();
-        sb.Append(Name);
-        sb.Append('|');
-        sb.Append(options.Format);
-        sb.Append('|');
-        sb.Append(options.PublicPath ?? "");
-        sb.Append('|');
-        sb.Append(options.Banner ?? "");
-        sb.Append('|');
-        sb.Append(options.IsOptimizing ? '1' : '0');
-        sb.Append('|');
-        sb.Append(options.IsReloading ? '1' : '0');
-        sb.Append('|');
-        sb.Append(options.WithSourceMaps ? '1' : '0');
-
-        foreach (var node in Items.OrderBy(n => n.FileName, StringComparer.Ordinal))
-        {
-            sb.Append('|');
-            // Use the content hash stored on the node (set during Traverse).
-            // Falls back to file name when no hash is available (CSS/HTML).
-            sb.Append(node.ContentHash ?? node.FileName);
-        }
-
-        return sb.ToString();
-    }
-
-    protected byte[]? TryGetRenderCache(OutputOptions options)
-    {
-        var cache = _context.RenderCache;
-        if (cache is null)
-        {
-            return null;
-        }
-
-        var key = ComputeRenderKey(options);
-        return cache.Get(key);
-    }
-
-    protected void PutRenderCache(OutputOptions options, byte[] bytes)
-    {
-        var cache = _context.RenderCache;
-        if (cache is null)
-        {
-            return;
-        }
-
-        var key = ComputeRenderKey(options);
-        cache.Put(key, bytes);
     }
 }

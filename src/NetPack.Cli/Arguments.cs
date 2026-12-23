@@ -1,0 +1,120 @@
+namespace NetPack;
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+/// <summary>
+/// Brings the arguments into the one form the verb parser gets right. By itself it
+/// refuses an option that is given twice (which is what presets with several values as
+/// well as the examples in the documentation come down to), takes everything behind a
+/// list for a part of it (including the entry point), and cannot turn off what is on by
+/// default.
+/// </summary>
+static class Arguments
+{
+    /// <summary>The options that take any number of values.</summary>
+    internal static readonly HashSet<string> Lists = new(StringComparer.Ordinal)
+    {
+        "external", "shared", "define", "alias", "loader", "conditions",
+    };
+
+    /// <summary>The lists in which each value is a <c>key=value</c> pair.</summary>
+    private static readonly HashSet<string> Pairs = new(StringComparer.Ordinal)
+    {
+        "define", "alias", "loader",
+    };
+
+    /// <summary>The options that go without a value.</summary>
+    internal static readonly HashSet<string> Switches = new(StringComparer.Ordinal)
+    {
+        "minify", "sourcemap", "clean", "watch", "clear-screen", "interactive",
+        "preload", "no-preload", "audit", "no-audit",
+    };
+
+    /// <summary>The switches that are on by default, i.e. have a <c>--no-…</c> form.</summary>
+    internal static readonly HashSet<string> Defaults = new(StringComparer.Ordinal)
+    {
+        "preload", "audit",
+    };
+
+    public static string[] Normalize(string[] args)
+    {
+        if (args.Length == 0 || IsOption(args[0]))
+        {
+            return args;
+        }
+
+        var positional = new List<string>();
+        var others = new List<string>();
+        var lists = new List<(string Name, List<string> Values)>();
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (!IsOption(args[i]))
+            {
+                positional.Add(args[i]);
+                continue;
+            }
+
+            var separator = args[i].IndexOf('=');
+            var name = separator < 0 ? args[i][2..] : args[i][2..separator];
+
+            if (Lists.Contains(name))
+            {
+                var values = new List<string>();
+
+                if (separator >= 0)
+                {
+                    values.Add(args[i][(separator + 1)..]);
+                }
+
+                while (HasValue(i) && (!Pairs.Contains(name) || args[i + 1].Contains('=')))
+                {
+                    values.Add(args[++i]);
+                }
+
+                lists.Add((name, values));
+            }
+            else if (Defaults.Contains(name))
+            {
+                var value = separator >= 0 ? args[i][(separator + 1)..] : HasValue(i) && bool.TryParse(args[i + 1], out _) ? args[++i] : null;
+                others.Add(bool.TryParse(value, out var isOn) && !isOn ? $"--no-{name}" : $"--{name}");
+            }
+            else
+            {
+                others.Add(args[i]);
+
+                if (separator < 0 && !Switches.Contains(name) && HasValue(i))
+                {
+                    others.Add(args[++i]);
+                }
+            }
+        }
+
+        if (positional.Count == 0)
+        {
+            // `--external react src/index.html`: nothing but the file system tells where
+            // the list ends.
+            var values = lists.Select(m => m.Values).FirstOrDefault(m => m.Count > 1 && File.Exists(m[^1]));
+
+            if (values is not null)
+            {
+                positional.Add(values[^1]);
+                values.RemoveAt(values.Count - 1);
+            }
+        }
+
+        return [
+            args[0],
+            .. positional,
+            .. others,
+            .. lists.GroupBy(m => m.Name).SelectMany(m => m.SelectMany(n => n.Values).Prepend($"--{m.Key}")),
+        ];
+
+        bool HasValue(int index) => index + 1 < args.Length && !IsOption(args[index + 1]);
+    }
+
+    private static bool IsOption(string arg) => arg.StartsWith("--", StringComparison.Ordinal);
+}

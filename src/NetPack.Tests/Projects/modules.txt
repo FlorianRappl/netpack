@@ -1,0 +1,308 @@
+##### multi-declarator
+=== main.js
+import { a, b, c } from './m.js'; console.log(a, b, c);
+=== m.js
+export const a = 1, b = 2; export let c = a + b;
+##### destructured-exports
+=== main.js
+import { a, b, c, d, rest, e } from './m.js'; import * as ns from './m.js'; console.log(a, b, c, d, rest, e, Object.keys(ns).sort());
+=== m.js
+const src = { a: 1, b: { c: 2 }, x: 9, y: 8 }; export const { a, b: { c }, q: b = 5, ...rest } = src; export const [d, , e = 7] = [1, 2];
+##### live-binding
+=== main.js
+import { n, inc, set } from './m.js'; import * as ns from './m.js'; console.log(n); inc(); console.log(n, ns.n); set(10); console.log(n, ns.n); const f = () => n; inc(); console.log(f(), `${n}`, { n }, [n], ((n) => n)(3));
+=== m.js
+export let n = 0; export function inc() { n++; } export function set(v) { n = v; }
+##### live-binding-export-list
+=== main.js
+import v, { x as y } from './m.js'; import { again } from './m.js'; console.log(v, y); again(); console.log(v, y);
+=== m.js
+let x = 1, z = 'z'; export { x, z as default }; export const again = () => { x += 5; z = 'changed'; ({ x } = { x: x * 2 }); };
+##### live-binding-reexport
+=== main.js
+import { n, inc } from './r.js'; import * as all from './s.js'; inc(); inc(); console.log(n, all.n, all.m);
+=== r.js
+export { n, inc } from './m.js';
+=== s.js
+export * from './m.js'; export { n as m } from './m.js';
+=== m.js
+export let n = 0; export const inc = () => ++n;
+##### cycle-functions
+=== main.js
+import { even } from './even.js'; console.log(even(10), even(7));
+=== even.js
+import { odd } from './odd.js'; export function even(n) { return n === 0 ? true : odd(n - 1); }
+=== odd.js
+import { even } from './even.js'; export function odd(n) { return n === 0 ? false : even(n - 1); }
+##### cycle-const
+=== main.js
+import { A } from './a.js'; import { B } from './b.js'; console.log(A.name2(), B.name2());
+=== a.js
+import { B } from './b.js'; export const A = { id: 'A', name2: () => 'A+' + B.id };
+=== b.js
+import { A } from './a.js'; export const B = { id: 'B', name2: () => 'B+' + A.id };
+##### cycle-class
+=== main.js
+import { Tree } from './tree.js'; console.log(new Tree().add().children.length, new Tree().add().children[0].parent instanceof Tree);
+=== tree.js
+import { Leaf } from './leaf.js'; export class Tree { children = []; add() { this.children.push(new Leaf(this)); return this; } }
+=== leaf.js
+import { Tree } from './tree.js'; export class Leaf { constructor(p) { if (!(p instanceof Tree)) throw new Error('x'); this.parent = p; } }
+##### cycle-default
+=== main.js
+import a from './a.js'; console.log(a());
+=== a.js
+import b from './b.js'; export default function a(x) { return x ? 'a' : b(); }
+=== b.js
+import a from './a.js'; export default () => 'b' + a(true);
+##### cycle-namespace
+=== main.js
+import * as a from './a.js'; console.log(a.f(), a.K);
+=== a.js
+import * as b from './b.js'; export const K = 'k'; export const f = () => b.g();
+=== b.js
+import * as a from './a.js'; export const g = () => a.K + typeof a.f;
+##### cycle-index-reexport
+=== main.js
+import { Foo, Bar } from './index.js'; console.log(new Bar().foo().id, new Foo().bar());
+=== index.js
+export * from './foo.js'; export { Bar } from './bar.js';
+=== foo.js
+import { Bar } from './index.js'; export class Foo { id = 1; bar() { return typeof Bar; } }
+=== bar.js
+import { Foo } from './index.js'; export class Bar { foo() { return new Foo(); } }
+##### hoisted-function-export
+=== main.js
+import { r } from './m.js'; console.log(r);
+=== m.js
+export const r = f(); export function f() { return g() + 1; } function g() { return 41; }
+##### default-kinds
+=== main.js
+import a from './a.js'; import b from './b.js'; import c from './c.js'; import d from './d.js'; import e from './e.js'; import f from './f.js'; import * as g from './g.js'; console.log(typeof a, typeof b, typeof c, typeof d, e, typeof f(), g.default, new c().x, typeof new d().y);
+=== a.js
+export default function () { return 1; }
+=== b.js
+export default () => 2;
+=== c.js
+export default class { x = 1; }
+=== d.js
+export default class Named { y = Named.name; }
+=== e.js
+const v = { z: 1 }; export { v as default };
+=== f.js
+export default function named() { return named.name + typeof helper; } var helper = named;
+=== g.js
+export default (1, 2);
+##### default-declared-used-locally
+=== main.js
+import f, { r } from './m.js'; console.log(f(2), r);
+=== m.js
+export const r = fact(4); export default function fact(n) { return n < 2 ? 1 : n * fact(n - 1); }
+##### default-class-used-locally
+=== main.js
+import K, { k } from './m.js'; console.log(k instanceof K, K.count);
+=== m.js
+export default class K { static count = 0; constructor() { K.count++; } } export const k = new K();
+##### string-names
+=== main.js
+import { 'a-b' as x, default as y } from './m.js'; import * as ns from './m.js'; console.log(x, y, ns['a-b'], ns['c d']);
+=== m.js
+const q = 1; export { q as 'a-b', q as default }; export { 'z z' as 'c d' } from './n.js';
+=== n.js
+const w = 'w'; export { w as 'z z' };
+##### export-star-as
+=== main.js
+import { m, n } from './r.js'; import * as r from './r.js'; console.log(m.a, m.default, n, Object.keys(r).sort());
+=== r.js
+export * as m from './m.js'; export { default as n } from './m.js';
+=== m.js
+export const a = 1; export default 'd';
+##### export-star-no-default
+=== main.js
+import * as r from './r.js'; console.log(Object.keys(r).sort(), r.default, 'default' in r);
+=== r.js
+export * from './m.js';
+=== m.js
+export const a = 1; export default 'd';
+##### export-star-precedence
+=== main.js
+import * as r from './r.js'; import { a, b } from './r.js'; console.log(a, b, r.a);
+=== r.js
+export const a = 'own'; export * from './m.js'; export * from './n.js';
+=== m.js
+export const a = 'm', b = 'mb';
+=== n.js
+export const c = 'c';
+##### export-star-precedence-later
+=== main.js
+import { a, f } from './r.js'; console.log(a, f());
+=== r.js
+export * from './m.js'; export function f() { return 'own'; } export const a = 'own';
+=== m.js
+export const a = 'm'; export const f = () => 'm';
+##### import-order
+=== main.js
+console.log('main'); import './a.js'; import { b } from './b.js'; console.log(b); export * from './c.js';
+=== a.js
+console.log('a'); import './d.js';
+=== b.js
+console.log('b'); export const b = 'bv';
+=== c.js
+console.log('c'); export const c = 1;
+=== d.js
+console.log('d');
+##### import-after-use
+=== main.js
+console.log(typeof f, f()); import { f } from './m.js';
+=== m.js
+export const f = () => 1;
+##### shadowing
+=== main.js
+import { a, b } from './m.js'; function t(a) { return a + b; } { const b = 'inner'; console.log(a, b); } console.log(t('x'), (() => { try { throw 1 } catch (a) { return a; } })(), ({ a: 5 }).a, { a, b: a }); for (const a of [1]) console.log(a); label: { class C { a = a; b() { return b; } } console.log(new C().a, new C().b()); }
+=== m.js
+export let a = 'A', b = 'B'; export const mutate = () => { a = b = 0; };
+##### this-of-import-call
+=== main.js
+import { f } from './m.js'; import * as ns from './m.js'; import d from './m.js'; console.log(f(), d(), (0, ns.f)(), f`x`, typeof ns.f.call(1));
+=== m.js
+'use strict'; export function f() { return this === undefined ? 'undef' : typeof this; } export default f;
+##### strict-mode
+=== main.js
+console.log((function () { return this; })() === undefined); import { x } from './m.js'; console.log(x);
+=== m.js
+let r; try { undeclared = 1; r = 'sloppy'; } catch (e) { r = e.name; } export const x = r;
+##### typeof-import
+=== main.js
+import { a } from './m.js'; console.log(typeof a, void a, delete { a }.a, a?.b, a?.(), new (class { constructor() { this.a = typeof a; } })().a);
+=== m.js
+export const a = () => 1;
+##### namespace-object
+=== main.js
+import * as ns from './m.js'; const { a, ...rest } = ns; console.log(a, rest, 'b' in ns, 'zz' in ns, Object.keys(ns).sort(), ns.zz, JSON.stringify(Object.entries(ns).sort()));
+=== m.js
+export const b = 2, a = 1; export default 3;
+##### namespace-dynamic-key
+=== main.js
+import * as ns from './m.js'; const k = 'f' + 'oo'; console.log(ns[k], ns['ba' + 'r']());
+=== m.js
+export const foo = 1; export function bar() { return 2; }
+##### dynamic-import
+=== main.js
+const m = await import('./m.js'); console.log(m.a, m.default, Object.keys(m).sort()); import('./n.js').then(({ n }) => console.log(n));
+=== m.js
+export const a = 1; export default 2;
+=== n.js
+export const n = 'n';
+##### dynamic-import-shared
+=== main.js
+import { state } from './s.js'; state.v++; const m = await import('./m.js'); console.log(m.get(), state.v);
+=== m.js
+import { state } from './s.js'; export const get = () => ++state.v;
+=== s.js
+export const state = { v: 0 };
+##### top-level-await
+=== main.js
+import { v } from './m.js'; console.log(v);
+=== m.js
+const p = await Promise.resolve(3); export const v = p * 2;
+##### unused-side-effects
+=== main.js
+import { used } from './m.js'; import './e.js'; import { nothing } from './e2.js'; console.log(used, globalThis.fx);
+=== m.js
+globalThis.fx = ['m']; export const used = 1; export const unused = (globalThis.fx.push('unused'), 2); class A { static x = globalThis.fx.push('static'); } class B { static { globalThis.fx.push('block'); } } class C extends (globalThis.fx.push('ext'), Object) { [(globalThis.fx.push('key'), 'k')]() { } } var { z = globalThis.fx.push('dflt') } = {}; const [q] = (globalThis.fx.push('iter'), [1]); let u = `${globalThis.fx.push('tpl')}`; const g = { get x() { globalThis.fx.push('never'); return 1; } };
+=== e.js
+globalThis.fx.push('e');
+=== e2.js
+globalThis.fx.push('e2'); export const nothing = 0;
+##### unused-getter-access
+=== main.js
+import './m.js'; console.log(globalThis.r);
+=== m.js
+const o = { get x() { globalThis.r = 'ran'; return 1; } }; const unused = o.x; const { x } = o; function never() { globalThis.r = 'no'; } const un2 = new Proxy({}, { get() { globalThis.r += '!'; } }).foo;
+##### name-collision
+=== main.js
+import { a } from './m.js'; const module = 1, exports = 2, require = 3; console.log(a, module, exports, require); export const z = 1;
+=== m.js
+const __m = 'm', __r = 'r', __c = 'c'; export const a = __m + __r + __c;
+##### local-named-exports
+=== main.js
+import { run } from './m.js'; console.log(run());
+=== m.js
+export function run(exports = 5, module = 6) { const require = 7; return exports + module + require; } export const Object = 4; export const other = 5;
+##### export-reassigned-function
+=== main.js
+import { f, swap } from './m.js'; const first = f(); swap(); console.log(first, f());
+=== m.js
+export function f() { return 1; } export function swap() { f = () => 2; }
+##### export-var-hoist
+=== main.js
+import { v, w } from './m.js'; console.log(v, w);
+=== m.js
+if (true) { var v = 5; } export { v }; export { w }; for (var w of [1, 2, 3]) { }
+##### export-for-loop-let
+=== main.js
+import { total } from './m.js'; console.log(total);
+=== m.js
+export let total = 0; for (let i = 0; i < 4; i++) total += i;
+##### export-late-assignment
+=== main.js
+import { api } from './m.js'; console.log(api.x);
+=== m.js
+export let api; api = { x: 1 }; { api.x++; }
+##### async-generator-exports
+=== main.js
+import { g, ag, as } from './m.js'; console.log([...g()], await as()); for await (const x of ag()) console.log(x);
+=== m.js
+export function* g() { yield 1; yield* [2, 3]; } export async function* ag() { yield 'x'; } export async function as() { return 'as'; }
+##### import-meta
+=== main.js
+import { u } from './m.js'; console.log(typeof u, u.startsWith('file:'), typeof import.meta.url);
+=== m.js
+export const u = import.meta.url;
+##### directive
+=== main.js
+import { f } from './m.js'; console.log(f());
+=== m.js
+"use client"; export const f = () => 'ok';
+##### getter-setter-names
+=== main.js
+import { get, set, of, async as as2, from, as, type } from './m.js'; console.log(get, set, of, as2, from, as, type);
+=== m.js
+export const get = 1, set = 2, of = 3, async = 4, from = 5, as = 6, type = 7;
+##### keep-names
+=== main.js
+import { Foo, bar, baz } from './m.js'; console.log(typeof Foo, typeof bar, typeof baz, new Foo().hi());
+=== m.js
+export class Foo { static #p = 1; #q = 2; hi() { return this.#q + Foo.#p + (#q in this); } } export const bar = function () { }; export const baz = class { };
+##### mixed-default-namespace
+=== main.js
+import d, * as ns from './m.js'; import e, { x } from './m.js'; console.log(d, ns.x, e, x);
+=== m.js
+export default 'd'; export const x = 'x';
+##### default-is-object-with-default
+=== main.js
+import d from './m.js'; import * as ns from './m.js'; console.log(d.default, d.v, typeof ns.default);
+=== m.js
+export default { default: 'inner', v: 1 };
+##### no-default-namespace
+=== main.js
+import * as ns from './m.js'; console.log(ns.default, 'default' in ns, Object.keys(ns));
+=== m.js
+export const a = 1;
+##### falsy-exports
+=== main.js
+import d, { a, b, c } from './m.js'; console.log(d, a, b, c);
+=== m.js
+export const a = 0, b = '', c = undefined; export default null;
+##### class-extends-import
+=== main.js
+import { B } from './b.js'; console.log(new B().who(), B.make());
+=== b.js
+import { A } from './a.js'; export class B extends A { who() { return 'B' + super.who(); } static make = () => super.make() + 'B'; }
+=== a.js
+export class A { who() { return 'A'; } static make() { return 'mA'; } }
+##### assignment-to-import-member
+=== main.js
+import * as cfg from './m.js'; import { obj } from './m.js'; obj.v = 5; obj.n += 2; obj.list.push(1); delete obj.d; console.log(cfg.obj);
+=== m.js
+export const obj = { v: 1, n: 1, list: [], d: 1 };

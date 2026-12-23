@@ -26,8 +26,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     // importers of the same module always share one node (a precondition for
     // shared-chunk detection).
     private readonly ConcurrentDictionary<string, Lazy<Task<Node>>> _reserved = [];
+
+    // The bundle in which a JavaScript module was found first.
+    private readonly ConcurrentDictionary<string, bool> _publicDirectories = [];
     private readonly DirectoryListingCache _directoryFiles = directoryFiles ?? new();
     private readonly BuildCache? _buildCache = buildCache;
+    private Constants _constants = new([]);
+    private readonly PackageEntries _packageEntries = new();
     private readonly NodeJs _njs = new(root);
     private bool _devServer;
     private bool _quiet;
@@ -78,11 +83,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         traverse.Context.Platform = PlatformTargets.For(platform);
         traverse.Context.Defines = BuildDefines(defines, devServer, mode);
         traverse.Context.EnvVars = envVars ?? new Dictionary<string, string>();
+        traverse._constants = new Constants([.. traverse.Context.Defines, .. traverse.Context.EnvVars.Select(m => KeyValuePair.Create($"import.meta.env.{m.Key}", m.Value))]);
         traverse.Context.Loaders = NormalizeLoaders(loaders);
         traverse.Context.UserConditions = conditions is null ? [] : [.. conditions];
         traverse.Context.ExternalPackages = externalPackages;
         ApplyAliases(traverse.Context, aliases);
-        var (jsxFactory, jsxFragmentFactory) = await FindJsxFactories(packageRoot);
+        var (jsxFactory, jsxFragmentFactory, keepUnusedImports) = await FindTypeScriptOptions(packageRoot);
+        traverse.Context.KeepUnusedImports = keepUnusedImports;
         var (defaultJsxFactory, defaultJsxFragmentFactory, defaultJsxImportModule, defaultJsxImportIdentifier) = await FindDefaultJsxRuntime(packageRoot);
         traverse.Context.JsxFactory = jsxFactory;
         traverse.Context.JsxFragmentFactory = jsxFragmentFactory;
@@ -220,6 +227,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         await Task.WhenAll(queue);
 
+        _packageEntries.Unify(_context);
+        CompleteBundles();
+        AssignPostOrderIndices();
+        RegisterCssImports();
+
         // CSS code splitting: compute shared CSS and create separate chunks
         var cssSplitter = new CssChunkSplitter(_context);
         var sharedCss = cssSplitter.ComputeSharedCss();
@@ -227,6 +239,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         // Detect ordering conflicts among shared CSS modules
         DetectCssOrderConflicts();
+
+        if (Environment.GetEnvironmentVariable("NETPACK_DEBUG_CSS_ORDER") == "1")
+        {
+            DebugCssOrder(_context);
+        }
 
         await TransformCssModules(sharedCss);
 
@@ -295,15 +312,23 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     {
         var runtimePath = await ResolveFromNodeModules(_context.Root, "react-refresh/runtime");
 
-        if (runtimePath is null || !_context.Bundles.TryGetValue(entryNode, out var bundle) || bundle is not JsBundle)
+        if (runtimePath is null)
         {
             return;
         }
 
-        var runtimeNode = await AddToBundle(bundle, runtimePath);
-        entryNode.Children.Add(runtimeNode);
-        _context.ReactRefresh = true;
-        _context.ReactRefreshRuntime = runtimeNode;
+        // Usually the entry point is a page, in which case it is about its scripts. Any of
+        // them may be the first one to load React.
+        foreach (var node in entryNode.References.Append(entryNode).Distinct().ToList())
+        {
+            if (_context.Bundles.TryGetValue(node, out var bundle) && bundle is JsBundle)
+            {
+                var runtimeNode = await AddToBundle(bundle, runtimePath);
+                node.Children.Add(runtimeNode);
+                _context.ReactRefresh = true;
+                _context.ReactRefreshRuntime = runtimeNode;
+            }
+        }
     }
 
     private void Finish()
@@ -324,18 +349,31 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var strategy = ChunkStrategyFactory.Create(_context.SplitChunks);
         var graphs = strategy.GroupChunks(bundles.Keys, _context);
 
+        var modules = _context.Modules.Values.ToHashSet();
+
         foreach (var graph in graphs)
         {
             if (!bundles.TryGetValue(graph.Key, out var bundle))
             {
-                bundle = CreateBundle(graph.Key, BundleFlags.Shared);
+                // Either a chunk made up for what others share, or a module that was known
+                // already when something referred to it as an entry point.
+                bundle = CreateBundle(graph.Key, modules.Contains(graph.Key) ? BundleFlags.None : BundleFlags.Shared);
                 bundles.TryAdd(graph.Key, bundle);
             }
 
             // Sort modules by post-order index so the bundle factory registry
             // emits them in declaration / evaluation order, which is the
             // foundation for deterministic CSS ordering.
-            bundle.Items = [.. graph.Value.OrderBy(n => n.PostOrderIndex)];
+            bundle.Items = [.. graph.Value.OrderBy(n => n.PostOrderIndex).ThenBy(n => n.FileName, StringComparer.Ordinal)];
+        }
+
+        AssignUniqueNames(bundles.Values);
+
+        // Rendering runs in parallel, so hand out the ids before. Otherwise they would
+        // differ between two builds of the same input.
+        foreach (var node in _context.JsFragments.Keys.OrderBy(n => n.PostOrderIndex).ThenBy(n => n.FileName, StringComparer.Ordinal))
+        {
+            _context.GetModuleId(node);
         }
 
         if (_context.PassContext is not null)
@@ -346,26 +384,95 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     /// <summary>
+    /// All bundles are written to one directory, wherever the modules come from. So the
+    /// second <c>index.js</c> needs another name, or it would replace the first one.
+    /// </summary>
+    private void AssignUniqueNames(IEnumerable<Bundle> bundles)
+    {
+        // Entry points and shared dependencies are referred to by name from the outside.
+        var dependencies = _context.Dependencies.Select(m => m.Entry).ToHashSet();
+        var ordered = bundles
+            .OrderBy(m => m.IsPrimary ? 0 : dependencies.Contains(m.Name) ? 1 : 2)
+            .ThenBy(m => m.Name, StringComparer.Ordinal)
+            .ToList();
+        var all = ordered.Select(m => m.GetFileName()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var bundle in ordered)
+        {
+            if (!taken.Add(bundle.GetFileName()))
+            {
+                var name = bundle.BaseName;
+                var number = 2;
+
+                while (!all.Add($"{name}-{number}{bundle.Type}"))
+                {
+                    number++;
+                }
+
+                bundle.UniqueName = $"{name}-{number}";
+            }
+        }
+    }
+
+    /// <summary>
+    /// A module that something loads on demand (or a page refers to) is the start of a
+    /// bundle. If it is imported elsewhere, too, it depends on which of the two was found
+    /// first whether there is one by now.
+    /// </summary>
+    private void CompleteBundles()
+    {
+        foreach (var node in _context.Modules.Values.SelectMany(m => m.References).Distinct())
+        {
+            if (!_context.Bundles.ContainsKey(node) && TryCreateBundle(node, BundleFlags.None, out var bundle))
+            {
+                _context.Bundles.TryAdd(node, bundle);
+            }
+        }
+    }
+
+    /// <summary>
     /// Assigns deterministic post-order indices to all modules by walking the
-    /// graph from each entry point in source order. Children are sorted by the
-    /// declared import position within their parent's AST body (recorded during
-    /// parsing), ensuring CSS files that appear earlier in import lists get
-    /// lower post-order indices.
+    /// graph from each entry point in source order, i.e. in the order of evaluation.
+    /// That way, CSS files that appear earlier in import lists get lower post-order
+    /// indices.
     /// </summary>
     private void AssignPostOrderIndices()
     {
         _nextPostOrderIndex = 0;
         var seen = new HashSet<Node>();
 
-        foreach (var bundle in _context.Bundles.Values.Where(b => b.IsPrimary))
+        foreach (var bundle in _context.Bundles.Values.OrderBy(b => !b.IsPrimary).ThenBy(b => b.Name, StringComparer.Ordinal))
         {
             WalkPostOrder(bundle.Root, seen);
+        }
+    }
+
+    /// <summary>
+    /// The children in the order of the references to them. As they are resolved in
+    /// parallel, the node itself knows them in the order they happened to be found.
+    /// </summary>
+    private IEnumerable<Node> GetOrderedChildren(Node node)
+    {
+        if (node.Children.Count < 2)
+        {
+            return node.Children;
         }
 
-        foreach (var bundle in _context.Bundles.Values)
+        IEnumerable<Node> references = _context.JsFragments.TryGetValue(node, out var js) ? js.Replacements.Values
+            : _context.CssFragments.TryGetValue(node, out var css) ? css.Replacements.Values
+            : _context.HtmlFragments.TryGetValue(node, out var html) ? html.Replacements.Values
+            : [];
+        var positions = new Dictionary<Node, int>();
+
+        foreach (var reference in references)
         {
-            WalkPostOrder(bundle.Root, seen);
+            positions.TryAdd(reference, positions.Count);
         }
+
+        return node.Children
+            .OrderBy(n => positions.GetValueOrDefault(n, int.MaxValue))
+            .ThenBy(n => n.FileName, StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -380,7 +487,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Stack entries: (node, enumerator over children, state)
         // state 0 = first visit (need to push children), 1 = children done
         var stack = new Stack<(Node Node, IEnumerator<Node> Enumerator, int State)>();
-        stack.Push((root, root.Children.OrderBy(n => n.FileName, StringComparer.Ordinal).GetEnumerator(), 0));
+        stack.Push((root, GetOrderedChildren(root).GetEnumerator(), 0));
 
         while (stack.Count > 0)
         {
@@ -394,10 +501,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                     var child = enumerator.Current;
                     if (seen.Add(child))
                     {
-                        var childEnumerator = child.Children
-                            .OrderBy(n => n.FileName, StringComparer.Ordinal)
-                            .GetEnumerator();
-                        stack.Push((child, childEnumerator, 0));
+                        stack.Push((child, GetOrderedChildren(child).GetEnumerator(), 0));
                         goto next;
                     }
                 }
@@ -539,7 +643,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// file is parsed leniently (comments and trailing commas allowed, as
     /// tsconfig files commonly contain them).
     /// </summary>
-    private static async Task<(string? Factory, string? FragmentFactory)> FindJsxFactories(string? root)
+    private static async Task<(string? Factory, string? FragmentFactory, bool KeepUnusedImports)> FindTypeScriptOptions(string? root)
     {
         if (root is null)
         {
@@ -565,7 +669,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (doc.RootElement.TryGetProperty("compilerOptions", out var compilerOptions))
             {
-                return (ReadString(compilerOptions, "jsxFactory"), ReadString(compilerOptions, "jsxFragmentFactory"));
+                return (ReadString(compilerOptions, "jsxFactory"), ReadString(compilerOptions, "jsxFragmentFactory"),
+                    IsEnabled(compilerOptions, "verbatimModuleSyntax") || IsEnabled(compilerOptions, "preserveValueImports"));
             }
         }
         catch
@@ -574,6 +679,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
 
         return default;
+
+        static bool IsEnabled(JsonElement element, string name)
+            => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
         static string? ReadString(JsonElement element, string name)
             => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -683,19 +791,59 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 && depObj.TryGetProperty(name, out _);
     }
 
-    private async Task<string> Resolve(string dir, string name)
+    /// <summary>
+    /// Tells whether a name without <c>./</c> may also be meant to be relative. It never is
+    /// in a package: <c>require("stream")</c> next to a <c>stream.js</c> refers to the module
+    /// of Node (or to nothing).
+    /// </summary>
+    private bool CanBeSibling(Node parent, string name)
+        => parent.Type is ".css" or ".html"
+            || (_context.Platform.BuiltinFallback(name) is null && !parent.ParentDir.Split('/', '\\').Contains("node_modules"));
+
+    private async Task<string> Resolve(string dir, string name, bool isRequire = false, bool canBeSibling = true)
     {
         if (!name.StartsWith('.') && !Path.IsPathFullyQualified(name))
         {
-            var result = await ResolveFromNodeModules(dir, name);
+            var result = await ResolveFromNodeModules(dir, name, isRequire) ?? await ResolveFromOwnPackage(dir, name, isRequire);
 
             if (result is not null)
             {
                 return result;
             }
+
+            if (!canBeSibling)
+            {
+                throw CreateNotFound(dir, name);
+            }
         }
 
-        return ResolveFromFileSystem(CombinePath(dir, name)) ?? throw new Exception($"Could not find the module '{name}' in '{dir}'. Make sure the module is installed (npm install {name}).");
+        var path = CombinePath(dir, name);
+
+        if (name is "." or ".." || name.EndsWith("/.", StringComparison.Ordinal) || name.EndsWith("/..", StringComparison.Ordinal))
+        {
+            // Never the file next to it, which happens to have the same name.
+            path += Path.DirectorySeparatorChar;
+        }
+
+        return await ResolveFromFileSystem(path, isRequire: isRequire) ?? throw CreateNotFound(dir, name);
+    }
+
+    private static Exception CreateNotFound(string dir, string name)
+        => new($"Could not find the module '{name}' in '{dir}'. Make sure the module is installed (npm install {name}).");
+
+    /// <summary>A package with <c>exports</c> may refer to them by its own name.</summary>
+    private async Task<string?> ResolveFromOwnPackage(string dir, string name, bool isRequire)
+    {
+        if (FindPackageRoot(dir) is not { } root)
+        {
+            return null;
+        }
+
+        var (package, subpath) = SplitPackageSpecifier(name);
+        var dependency = await LoadDependency(Path.Combine(root, "package.json"), register: false);
+        return dependency.HasExports && dependency.IsNamed(package) && dependency.ResolveExport(subpath, _context.GetConditions(isRequire)) is { } exported
+            ? await ResolveFromFileSystem(exported)
+            : null;
     }
 
     /// <summary>
@@ -704,22 +852,32 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// extension (e.g. <c>"main": "index"</c>) or point at a directory. Those are
     /// the unhappy path — only when the field is not a file on its own do we retry
     /// with the same extension/index probing used for bare file references, so the
-    /// common case stays a single existence check.
+    /// common case stays a single existence check. A field that leads to nothing is
+    /// left for the next one.
     /// </summary>
-    private string? ResolveEntry(Dependency dependency)
+    private string? ResolveEntry(Dependency dependency, bool isRequire)
     {
-        var entry = dependency.Entry;
+        var entry = FindEntry(dependency.Entries);
 
-        if (File.Exists(entry))
+        if (isRequire && entry is not null && FindEntry(dependency.CommonJsEntries) is { } main && main != entry)
         {
-            return entry;
+            _packageEntries.Add(entry, main);
+            return main;
         }
 
-        var probeDir = Directory.Exists(entry) ? entry : Path.GetDirectoryName(entry);
+        return entry;
+    }
 
-        if (probeDir is not null && Directory.Exists(probeDir))
+    private string? FindEntry(IEnumerable<string> entries)
+    {
+        foreach (var entry in entries)
         {
-            return ResolveFromFileSystem(entry);
+            var file = File.Exists(entry) ? entry : FindFile(entry) ?? FindIndex(entry);
+
+            if (file is not null)
+            {
+                return file;
+            }
         }
 
         return null;
@@ -747,13 +905,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         foreach (var candidate in tsPaths.Resolve(specifier))
         {
-            var file = ResolveFromFileSystem(candidate);
+            var file = await ResolveFromFileSystem(candidate);
 
             if (file is null)
             {
                 continue;
             }
 
+            bundle ??= FindHost(parent, file);
             var module = await AddToBundle(bundle, file, width, height, format, inlineOverride);
 
             if (bundle is null)
@@ -771,42 +930,93 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         return null;
     }
 
-    private string? ResolveFromFileSystem(string fn)
+    /// <summary>
+    /// Finds what a path refers to in the order of Node: the file itself, one with an
+    /// extension, and only then what is in a directory with that name. A path that ends
+    /// with a separator is a directory for sure.
+    /// </summary>
+    private async Task<string?> ResolveFromFileSystem(string path, bool isPackage = false, bool isRequire = false)
     {
-        var isDirectory = Directory.Exists(fn);
-
-        if (isDirectory)
+        if (!Path.EndsInDirectorySeparator(path) && FindFile(path) is { } file)
         {
-            fn = CombinePath(fn, "index");
+            return file;
         }
 
-        var directory = Path.GetDirectoryName(fn)!;
+        path = Path.TrimEndingDirectorySeparator(path);
+
+        if (Directory.Exists(path))
+        {
+            var packageJsonPath = Path.Combine(path, "package.json");
+
+            if (File.Exists(packageJsonPath) && ResolveEntry(await LoadDependency(packageJsonPath, register: isPackage), isRequire) is { } entry)
+            {
+                return entry;
+            }
+
+            return FindIndex(path);
+        }
+
+        return null;
+    }
+
+    private string? FindIndex(string directory)
+        => Directory.Exists(directory) ? FindFile(Path.Combine(directory, "index")) : null;
+
+    /// <summary>Finds a file, whether the path contains the extension or not.</summary>
+    private string? FindFile(string path)
+    {
+        var directory = Path.GetDirectoryName(path)!;
+
+        if (_directoryFiles.FindLookup(directory) is { } known)
+        {
+            if (Probe(known, path) is { } match)
+            {
+                return match;
+            }
+
+            // A module may have been generated (by codegen or a hook) after its directory
+            // was first listed, so only a fresh listing can prove that it is missing. If it is
+            // the name of a directory this is not about such a module.
+            if (Directory.Exists(path))
+            {
+                return null;
+            }
+        }
 
         // The directory may not exist (e.g. a tsconfig "paths" candidate that
         // points nowhere); treat that as "not found" rather than throwing.
-        if (!isDirectory && !Directory.Exists(directory))
+        return Directory.Exists(directory) ? Probe(_directoryFiles.Refresh(directory), path) : null;
+
+        static string? Probe(IReadOnlySet<string> files, string path)
         {
-            return null;
-        }
-
-        var match = Probe(_directoryFiles.GetLookup(directory, out var cached), fn);
-
-        // A module may have been generated (by codegen or a hook) after its directory
-        // was first listed, so only a fresh listing can prove that it is missing.
-        return match is null && cached
-            ? Probe(_directoryFiles.Refresh(directory), fn)
-            : match;
-
-        static string? Probe(IReadOnlySet<string> files, string fn)
-        {
-            if (files.Contains(fn))
+            if (files.Contains(path))
             {
-                return fn;
+                return path;
             }
 
             foreach (var extension in ExtensionMap.Keys)
             {
-                var trial = $"{fn}{extension}";
+                var trial = $"{path}{extension}";
+
+                if (files.Contains(trial))
+                {
+                    return trial;
+                }
+            }
+
+            // In TypeScript a module is imported by the name that it is going to have.
+            string[] sources = Path.GetExtension(path) switch
+            {
+                ".js" => [".ts", ".tsx"],
+                ".jsx" => [".tsx"],
+                ".mjs" => [".mts"],
+                ".cjs" => [".cts"],
+                _ => [],
+            };
+
+            foreach (var extension in sources)
+            {
+                var trial = Path.ChangeExtension(path, extension);
 
                 if (files.Contains(trial))
                 {
@@ -882,8 +1092,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     // Directory -> the closest ancestor (or itself) containing a node_modules folder.
     private readonly ConcurrentDictionary<string, string?> _nodeModulesOwners = new(StringComparer.Ordinal);
 
-    // (node_modules owner, specifier) -> resolved file. Holds successes only.
-    private readonly ConcurrentDictionary<(string Owner, string Specifier), string> _resolvedPackages = new();
+    // (node_modules owner, specifier, kind) -> resolved file. Holds successes only.
+    private readonly ConcurrentDictionary<(string Owner, string Specifier, bool IsRequire), string> _resolvedPackages = new();
 
     /// <summary>
     /// Finds where the <c>node_modules</c> lookup for <paramref name="directory"/>
@@ -910,29 +1120,29 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         return owner;
     }
 
-    private async Task<string?> ResolveFromNodeModules(string? currentDir, string packageName)
+    private async Task<string?> ResolveFromNodeModules(string? currentDir, string packageName, bool isRequire = false)
     {
         if (FindNodeModulesOwner(currentDir) is not { } owner)
         {
             return null;
         }
 
-        if (_resolvedPackages.TryGetValue((owner, packageName), out var known))
+        if (_resolvedPackages.TryGetValue((owner, packageName, isRequire), out var known))
         {
             return known;
         }
 
-        var result = await LookupInNodeModules(owner, packageName);
+        var result = await LookupInNodeModules(owner, packageName, isRequire);
 
         if (result is not null)
         {
-            _resolvedPackages[(owner, packageName)] = result;
+            _resolvedPackages[(owner, packageName, isRequire)] = result;
         }
 
         return result;
     }
 
-    private async Task<string?> LookupInNodeModules(string? currentDir, string packageName)
+    private async Task<string?> LookupInNodeModules(string? currentDir, string packageName, bool isRequire)
     {
         var (package, subpath) = SplitPackageSpecifier(packageName);
 
@@ -949,7 +1159,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
                 if (dependency.HasExports)
                 {
-                    var exported = dependency.ResolveExport(subpath, _context.ActiveConditions);
+                    var exported = dependency.ResolveExport(subpath, _context.GetConditions(isRequire));
 
                     if (exported is not null)
                     {
@@ -959,7 +1169,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                         }
 
                         // Rare: an exports target without an explicit extension.
-                        var viaFs = ResolveFromFileSystem(exported);
+                        var viaFs = await ResolveFromFileSystem(exported);
 
                         if (viaFs is not null)
                         {
@@ -973,7 +1183,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 }
                 else if (subpath == ".")
                 {
-                    var entry = ResolveEntry(dependency);
+                    var entry = ResolveEntry(dependency, isRequire);
 
                     if (entry is not null)
                     {
@@ -986,42 +1196,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             // "exports", nested packages, and bare file references.
             var nodeModulesPath = CombinePath(currentDir, "node_modules", packageName);
 
-            if (Directory.Exists(nodeModulesPath))
+            if (await ResolveFromFileSystem(nodeModulesPath, isPackage: true, isRequire) is { } result)
             {
-                var subPackageJsonPath = CombinePath(nodeModulesPath, "package.json");
-
-                if (File.Exists(subPackageJsonPath))
-                {
-                    var dependency = await LoadDependency(subPackageJsonPath);
-                    var entry = ResolveEntry(dependency);
-
-                    if (entry is not null)
-                    {
-                        return entry;
-                    }
-                }
-                else
-                {
-                    var defaultIndexPath = CombinePath(nodeModulesPath, "index.js");
-
-                    if (File.Exists(defaultIndexPath))
-                    {
-                        return defaultIndexPath;
-                    }
-                }
-            }
-            else if (File.Exists(nodeModulesPath))
-            {
-                return nodeModulesPath;
-            }
-            else if (Directory.Exists(Path.GetDirectoryName(nodeModulesPath)))
-            {
-                var result = ResolveFromFileSystem(nodeModulesPath);
-
-                if (result is not null)
-                {
-                    return result;
-                }
+                return result;
             }
 
             currentDir = FindNodeModulesOwner(Directory.GetParent(currentDir)?.FullName);
@@ -1137,6 +1314,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     /// <summary>
+    /// An <c>import()</c> gets a chunk of its own, but only code can be one. Everything
+    /// else (JSON, styles, assets, …) stays with the module that asks for it, i.e. goes
+    /// to the bundle returned here.
+    /// </summary>
+    private Bundle? FindHost(Node parent, string file)
+        => Helpers.GetType(Path.GetExtension(file)) is ".js" or ".codegen" or ".html" ? null : parent.Host;
+
+    /// <summary>
     /// Handles a reference found by one of the visitors. A visitor reports all of a
     /// module's references in one go, so each is moved to the thread pool right away;
     /// otherwise a barrel file would resolve and open its (possibly thousands of)
@@ -1145,11 +1330,26 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private Task<Node?> ProcessReference(Bundle? bundle, Node parent, string name, (int? Width, int? Height, string? Format) variant)
         => Task.Run(() => InnerProcess(bundle, parent, name, variant));
 
-    private async Task<Node?> InnerProcess(Bundle? bundle, Node parent, string name, (int? Width, int? Height, string? Format) variant)
+    /// <summary>Handles a <c>require</c>, for which a package may provide another file.</summary>
+    private Task<Node?> ProcessRequire(Bundle? bundle, Node parent, string name, (int? Width, int? Height, string? Format) variant)
+        => Task.Run(() => InnerProcess(bundle, parent, name, variant, isRequire: true));
+
+    private async Task<Node?> InnerProcess(Bundle? bundle, Node parent, string name, (int? Width, int? Height, string? Format) variant, bool isRequire = false)
     {
         if (_context.Aliases.TryGetValue(name, out var alias))
         {
-            return await InnerProcess(bundle, parent, alias, variant);
+            return await InnerProcess(bundle, parent, alias, variant, isRequire);
+        }
+
+        // A name that is private to the package, see the `imports` field of its manifest.
+        if (name.StartsWith('#') && parent.Type is not (".css" or ".html") && FindPackageRoot(parent.ParentDir) is { } packageRoot)
+        {
+            var dependency = await LoadDependency(Path.Combine(packageRoot, "package.json"), register: false);
+
+            if (dependency.ResolveImport(name, _context.GetConditions(isRequire)) is { } target && target != name)
+            {
+                return await InnerProcess(bundle, parent, target, variant, isRequire);
+            }
         }
 
         // The `browser` field object-map (web only): a package can swap a Node
@@ -1167,15 +1367,15 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 return await AddEmptyModule(bundle, parent);
             }
             if (over.Kind == Dependency.BrowserOverrideKind.Remap
-                && over.Target is { } target && target != name)
+                && over.Target is { } replacement && replacement != name)
             {
-                return await InnerProcess(bundle, parent, target, variant);
+                return await InnerProcess(bundle, parent, replacement, variant, isRequire);
             }
         }
 
         if (_context.Externals.Contains(name))
         {
-            return AddExternalReference(parent, name);
+            return AddExternalReference(parent, name, isLazy: bundle is null);
         }
 
         // Runtime built-ins carrying an explicit scheme (`node:fs`, `npm:`/`jsr:` on
@@ -1185,7 +1385,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // wins) and only canonicalized to `node:` further down if nothing is found.
         if (_context.Platform.IsExplicitBuiltin(name))
         {
-            return AddExternalReference(parent, name);
+            return AddExternalReference(parent, name, isLazy: bundle is null);
         }
 
         if (name.StartsWith("//", StringComparison.Ordinal) || name.StartsWith("file:", StringComparison.Ordinal) || name.StartsWith("http:", StringComparison.Ordinal) || name.StartsWith("https:", StringComparison.Ordinal))
@@ -1194,12 +1394,30 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return null;
         }
 
+        if (parent.Type is ".css" or ".html")
+        {
+            if (CssReferences.IsForeign(name) || IsPublicFile(name))
+            {
+                return null;
+            }
+
+            // Different from a script, a name without `./` is relative as well.
+            if (!name.StartsWith('.') && File.Exists(CombinePath(parent.ParentDir, ParseVariantQuery(name).Path)))
+            {
+                name = $"./{name}";
+            }
+            else if (parent.Type == ".css" && name.StartsWith('~'))
+            {
+                name = name[1..].TrimStart('/');
+            }
+        }
+
         // With --packages=external, every bare (node_modules) import is kept
         // external — a relative or absolute path is still bundled as usual. A bare
         // Node core module is still canonicalized to the `node:` scheme.
         if (_context.ExternalPackages && !name.StartsWith('.') && !Path.IsPathRooted(name))
         {
-            return AddExternalReference(parent, _context.Platform.BuiltinFallback(name) ?? name);
+            return AddExternalReference(parent, _context.Platform.BuiltinFallback(name) ?? name, isLazy: bundle is null);
         }
 
         // Split off a trailing `?...` query string (irrelevant for locating the
@@ -1215,7 +1433,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         try
         {
-            var file = await Resolve(parent.ParentDir, path);
+            var file = await Resolve(parent.ParentDir, path, isRequire, canBeSibling: CanBeSibling(parent, path));
 
             // Relative-file browser remap (web): once a specifier resolves, the
             // owning package's `browser` map may swap that file for a browser one,
@@ -1230,10 +1448,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 if (fileOverride.Kind == Dependency.BrowserOverrideKind.Remap
                     && fileOverride.Target is { } remapped && remapped != file)
                 {
-                    return await InnerProcess(bundle, parent, remapped, variant);
+                    return await InnerProcess(bundle, parent, remapped, variant, isRequire);
                 }
             }
 
+            bundle ??= FindHost(parent, file);
             var module = await AddToBundle(bundle, file, width, height, format, inlineOverride);
 
             if (bundle is null)
@@ -1243,6 +1462,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             else
             {
                 parent.Children.Add(module);
+            }
+
+            if (!isRequire && !path.StartsWith('.') && !Path.IsPathRooted(path))
+            {
+                _packageEntries.AddUser(parent, module);
             }
 
             return module;
@@ -1264,7 +1488,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             var builtin = _context.Platform.BuiltinFallback(name);
             if (builtin is not null)
             {
-                return AddExternalReference(parent, builtin);
+                return AddExternalReference(parent, builtin, isLazy: bundle is null);
             }
 
             if (!_quiet)
@@ -1275,6 +1499,80 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return null;
         }
     }
+
+    /// <summary>
+    /// Handles the <c>@import</c> of a stylesheet. The imported one becomes a part of the
+    /// other one, so (apart from the watcher) nobody else needs to know about it.
+    /// </summary>
+    private Task<Node?> ProcessStyleImport(Bundle bundle, Node parent, string name) => Task.Run(async () =>
+    {
+        name = _context.Aliases.GetValueOrDefault(name) ?? name;
+
+        if (CssReferences.IsForeign(name))
+        {
+            return null;
+        }
+
+        var file = await ResolveStyleSheet(parent.ParentDir, ParseVariantQuery(name).Path);
+
+        if (file is not null)
+        {
+            return await AddToBundle(bundle, file);
+        }
+
+        if (!_quiet && !IsPublicFile(name))
+        {
+            Console.Error.WriteLine("[netpack] error: failed to process '{0}': Could not find the stylesheet '{1}'.", parent.FileName, name);
+        }
+
+        return null;
+    });
+
+    private async Task<string?> ResolveStyleSheet(string dir, string name)
+    {
+        if (FindFile(CombinePath(dir, name)) is { } local)
+        {
+            return local;
+        }
+
+        if (name.StartsWith('.') || Path.IsPathRooted(name))
+        {
+            return null;
+        }
+
+        var (package, subpath) = SplitPackageSpecifier(name.TrimStart('~').TrimStart('/'));
+
+        for (var owner = FindNodeModulesOwner(dir); owner is not null; owner = FindNodeModulesOwner(Directory.GetParent(owner)?.FullName))
+        {
+            var root = CombinePath(owner, "node_modules", package);
+            var packageJsonPath = CombinePath(root, "package.json");
+            var dependency = File.Exists(packageJsonPath) ? await LoadDependency(packageJsonPath) : null;
+            string?[] candidates =
+            [
+                dependency?.ResolveExport(subpath, ["style", .. _context.GetConditions(isRequire: false)]),
+                subpath != "." ? CombinePath(root, subpath) : dependency?.Style,
+            ];
+
+            foreach (var candidate in candidates)
+            {
+                if (candidate is not null && FindFile(candidate) is { } file)
+                {
+                    return file;
+                }
+            }
+        }
+
+        return null;
+
+        static string? FindFile(string path)
+            => new[] { path, $"{path}.css", $"{path}.scss", $"{path}.sass", $"{path}.less" }
+                .FirstOrDefault(m => Helpers.GetType(Path.GetExtension(m)) == ".css" && File.Exists(m));
+    }
+
+    /// <summary>Tells whether a URL leads to a file that is copied from <c>public/</c>, in
+    /// which case it is right as it is.</summary>
+    private bool IsPublicFile(string url)
+        => url.StartsWith('/') && _publicDirectories.Keys.Any(m => File.Exists(CombinePath(m, ParseVariantQuery(CssWriter.SplitUrl(url).Path).Path[1..])));
 
     /// <summary>Image variant output formats accepted in a `?format=` query
     /// param — the same raster formats the image asset processor can reliably
@@ -1397,15 +1695,41 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         if (bundle is JsBundle)
         {
             var content = DecodeText(bytes);
-            var newContent = $"export default ({content})";
+            var newContent = $"module.exports = ({content})";
             var ast = Parser.ParseModule(newContent, current.FileName, ParserOptions.ForFile(current.FileName));
-            var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext);
+            KeepProtoKeys(ast);
+            var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext, ProcessRequire) { IsJson = true };
             var fragment = await visitor.FindChildren(ast);
             _context.JsFragments.TryAdd(current, fragment);
         }
         else
         {
             await ProcessAsset(current, bytes);
+        }
+    }
+
+    /// <summary>
+    /// In an object literal <c>"__proto__": x</c> sets the prototype, while it is just a
+    /// name in JSON. A computed key has that meaning, too.
+    /// </summary>
+    private static void KeepProtoKeys(Syntax.Ast.SourceFile ast)
+    {
+        if (ast.Source?.Contains("__proto__", StringComparison.Ordinal) == true)
+        {
+            new ProtoKeyRewriter().Visit(ast);
+        }
+    }
+
+    private sealed class ProtoKeyRewriter : Syntax.Ast.AstRewriter
+    {
+        protected override Syntax.Ast.Node Dispatch(Syntax.Ast.Node node)
+        {
+            if (node is Syntax.Ast.Property { Computed: false, Key: Syntax.Ast.StringLiteral { Value: "__proto__" } } property)
+            {
+                property.Computed = true;
+            }
+
+            return base.Dispatch(node);
         }
     }
 
@@ -1443,17 +1767,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
 
         using var stream = new MemoryStream(bytes);
-        var tasks = new List<Task<Node?>>();
-        var options = new CssParserOptions
-        {
-            IsIncludingUnknownRules = true,
-            IsIncludingUnknownDeclarations = true,
-            IsToleratingInvalidSelectors = true,
-        };
-        var parser = new CssParser(options, _browser);
-        var sheet = await parser.ParseStyleSheetAsync(stream);
-        var visitor = new CssVisitor(bundle, current, ProcessReference);
-        var fragment = await visitor.FindChildren(sheet);
+        using var source = new StreamReader(stream);
+        var css = await source.ReadToEndAsync();
+        var (imports, start) = CssReferences.ReadImports(css);
+        var sheet = CssWriter.Parse(css[start..], _browser);
+        var visitor = new CssVisitor(bundle, current, ProcessReference, ProcessStyleImport);
+        var fragment = await visitor.FindChildren(sheet, imports);
 
         // Compute content hash for CSS fragments so render cache can detect changes.
         if (_context.Snapshot is not null || _context.RenderCache is not null)
@@ -1540,7 +1859,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (scoped && css.Length > 0)
             {
-                css = await ScopeVueStyle(css, $"[{scopeId}]");
+                css = ScopeVueStyle(css, $"[{scopeId}]");
             }
 
             styles.Add(new VueStyleBlock { Css = css, Scoped = scoped });
@@ -1683,100 +2002,140 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         return css;
     }
 
-    private async Task<string> ScopeVueStyle(string css, string scopeAttribute)
-    {
-        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(css));
-        var options = new CssParserOptions
-        {
-            IsIncludingUnknownRules = true,
-            IsIncludingUnknownDeclarations = true,
-            IsToleratingInvalidSelectors = true,
-        };
-        var parser = new CssParser(options, _browser);
-        var sheet = await parser.ParseStyleSheetAsync(stream);
-        return CssModules.ApplyScope(sheet, scopeAttribute);
-    }
+    private string ScopeVueStyle(string css, string scopeAttribute)
+        => CssModules.ApplyScope(CssWriter.Parse(css, _browser), scopeAttribute);
 
     private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null)
     {
         var options = ParserOptions.ForFile(current.FileName);
         var ast = Parser.ParseModule(content, current.FileName, options);
+        ReportSyntaxErrors(current, ast);
+        _constants.Replace(ast, content);
+        InjectJsxImport(current, content, options, ast);
+
+        if (options.TypeScript && !_context.KeepUnusedImports)
+        {
+            var (factory, fragmentFactory) = GetJsxFactories(content, isTypeScript: true);
+            Visitors.TypeImportEraser.Erase(ast, [GetRootName(factory ?? "React"), GetRootName(fragmentFactory ?? "React")]);
+        }
 
         // Store parsed AST in cache for next rebuild.
         if (_buildCache is not null)
         {
             contentHash ??= ComputeContentHash(current.FileName, content);
             _buildCache.Put(current.FileName, contentHash, ast);
+            ast = Syntax.Ast.AstCloner.Clone(ast);
         }
 
         var fragment = await ParseJsModuleFromAst(bundle, current, ast);
-        ApplyJsxFactory(current, content, options.TypeScript, fragment);
-        return fragment;
-    }
-
-    private async Task<JsFragment> ParseJsModuleFromAst(Bundle bundle, Node current, Syntax.Ast.SourceFile ast)
-    {
-        var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext);
-        var fragment = await visitor.FindChildren(ast);
-        RegisterCssImports(bundle, fragment);
+        ApplyJsxFactory(content, options.TypeScript, fragment);
         return fragment;
     }
 
     /// <summary>
-    /// Records CSS files this module imports so they can later be turned into
+    /// The parser makes the best of everything, so that a file is not lost because of
+    /// something it does not know. If that was a mistake, the output is not going to work,
+    /// and nothing but this tells why.
+    /// </summary>
+    private void ReportSyntaxErrors(Node current, Syntax.Ast.SourceFile ast)
+    {
+        if (_quiet || ast.Diagnostics.Count == 0)
+        {
+            return;
+        }
+
+        var more = ast.Diagnostics.Count - 1;
+        var message = $"[netpack] {ast.Diagnostics[0].FormatWithSource(ast.Source, current.FileName).TrimStart()}";
+        // In one piece, as files are processed in parallel.
+        Console.Error.Write(more > 0 ? $"{message}   ... and {more} more issue(s){Environment.NewLine}" : message);
+    }
+
+    private async Task<JsFragment> ParseJsModuleFromAst(Bundle bundle, Node current, Syntax.Ast.SourceFile ast)
+    {
+        current.Host = bundle;
+        var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext, ProcessRequire);
+        var fragment = await visitor.FindChildren(ast);
+        return fragment;
+    }
+
+    /// <summary>
+    /// Records the CSS files that are imported from JavaScript, so they can be turned into
     /// virtual JS modules. An import that carries named/default bindings marks the
     /// CSS file as a CSS module (class names are hashed).
     ///
-    /// CSS files are tracked in source-declaration order (matching the JS module's
-    /// AST body) rather than resolution-completion order, so the per-bundle CSS
-    /// lists reflect the actual evaluation sequence.
+    /// This looks at the complete graph, starting from each bundle's entry point. While
+    /// the graph is being built it is up to chance which bundle gets to a module first,
+    /// and in which order files are found.
     /// </summary>
-    private void RegisterCssImports(Bundle bundle, JsFragment fragment)
+    private void RegisterCssImports()
     {
-        // Walk the AST body in source order to find import declarations,
-        // then look up each one in the replacements map to get its resolved node.
-        // This preserves declaration order regardless of which dependency resolved first.
-        foreach (var stmt in fragment.Ast.Body)
+        var bundles = _context.Bundles.Values.OfType<JsBundle>()
+            .OrderBy(m => m.Root.PostOrderIndex)
+            .ThenBy(m => m.Name, StringComparer.Ordinal);
+
+        foreach (var bundle in bundles)
         {
-            if (stmt is Syntax.Ast.ImportDeclaration import
-                && fragment.Replacements.TryGetValue(import, out var graphNode)
-                && graphNode.Type == ".css")
+            var imports = FindCssImports(bundle.Root);
+
+            if (imports.Count > 0)
             {
-                _context.CssImports.TryAdd(graphNode, bundle);
+                _context.CssPerBundleOrder[bundle] = imports;
+            }
 
-                // Record the post-order index of the CSS module so CSS files
-                // are ordered by their position in the evaluation chain.
-                _context.CssImporterOrder.TryAdd(graphNode, graphNode.PostOrderIndex);
+            foreach (var node in imports)
+            {
+                _context.CssImports.TryAdd(node, bundle);
+                _context.CssImporterOrder.TryAdd(node, node.PostOrderIndex);
+                _context.CssImportedByBundles.GetOrAdd(node, _ => []).Add(bundle);
+            }
+        }
 
-                // Record per-bundle CSS import order for conflict detection
-                _context.CssPerBundleOrder.AddOrUpdate(
-                    bundle,
-                    _ => new List<Node> { graphNode },
-                    (_, list) =>
-                    {
-                        lock (list) { list.Add(graphNode); }
-                        return list;
-                    });
-
-                // Track all bundles that import this CSS file for code splitting
-                _context.CssImportedByBundles.AddOrUpdate(
-                    graphNode,
-                    _ => new HashSet<Bundle> { bundle },
-                    (_, existing) =>
-                    {
-                        lock (existing)
-                        {
-                            existing.Add(bundle);
-                        }
-                        return existing;
-                    });
-
-                if (import.Specifiers.Count > 0)
+        foreach (var fragment in _context.JsFragments.Values)
+        {
+            foreach (var (reference, node) in fragment.Replacements)
+            {
+                if (reference is Syntax.Ast.ImportDeclaration { Specifiers.Count: > 0 }
+                    or Syntax.Ast.ExportNamedDeclaration { Specifiers.Count: > 0 }
+                    or Syntax.Ast.ExportAllDeclaration
+                    && _context.CssImports.ContainsKey(node))
                 {
-                    _context.CssModuleNodes[graphNode] = true;
+                    _context.CssModuleNodes[node] = true;
                 }
             }
         }
+    }
+
+    /// <summary>Lists the stylesheets that the modules reachable from the given one
+    /// import, in the order of evaluation.</summary>
+    private List<Node> FindCssImports(Node root)
+    {
+        var result = new List<Node>();
+        var seen = new HashSet<Node> { root };
+        var pending = new Stack<IEnumerator<Node>>();
+        pending.Push(GetOrderedChildren(root).GetEnumerator());
+
+        while (pending.TryPeek(out var children))
+        {
+            if (!children.MoveNext())
+            {
+                pending.Pop();
+            }
+            else if (seen.Add(children.Current))
+            {
+                var child = children.Current;
+
+                if (_context.JsFragments.ContainsKey(child))
+                {
+                    pending.Push(GetOrderedChildren(child).GetEnumerator());
+                }
+                else if (_context.CssFragments.ContainsKey(child))
+                {
+                    result.Add(child);
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -1784,37 +2143,60 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// class selectors are hashed (for CSS modules), the CSS is set up for runtime
     /// injection, and the original→hashed class map is exported. Runs after the
     /// graph is built but before bundles are assembled.
-    /// 
+    ///
     /// Shared CSS (imported by multiple entry points) is kept as separate CSS
-    /// bundles and not transformed into virtual JS modules.
+    /// bundles, and CSS that the page links has a bundle anyway. In these cases there is
+    /// nothing to inject.
     /// </summary>
-    private async Task TransformCssModules(IDictionary<Node, string>? sharedCss = null)
+    private async Task TransformCssModules(IDictionary<Node, string> sharedCss)
     {
-        // Process CSS modules in post-order so their virtual JS modules are
-        // registered in the same order as the JS modules that imported them.
-        var sortedCssImports = _context.CssImports.ToArray()
-            .OrderBy(kv => _context.CssImporterOrder.TryGetValue(kv.Key, out var order) ? order : 0);
-
-        foreach (var (node, bundle) in sortedCssImports)
+        foreach (var (node, bundle) in _context.CssImports.OrderBy(kv => _context.CssImporterOrder[kv.Key]))
         {
-            // Skip shared CSS - it's already been created as a separate CSS bundle
-            if (sharedCss is not null && sharedCss.ContainsKey(node))
-            {
-                continue;
-            }
-
-            if (!_context.CssFragments.TryRemove(node, out var cssFragment))
-            {
-                continue;
-            }
-
             var relative = Path.GetRelativePath(_context.Root, node.FileName).Replace('\\', '/');
             var isModule = _context.CssModuleNodes.ContainsKey(node);
-            var (map, css) = CssModules.Rewrite(cssFragment.Stylesheet, relative, isModule);
-            var source = CssModules.GenerateModule(css, map);
-            var fragment = await ParseJsModule(bundle, node, source);
-            _context.JsFragments.TryAdd(node, fragment);
+            var isShared = sharedCss.ContainsKey(node);
+            var (css, references) = CssWriter.GetText(_context, node);
+            var map = new Dictionary<string, string>();
+
+            if (isModule)
+            {
+                (map, css) = CssModules.Rewrite(CssWriter.Parse(css, _browser), relative, hashClasses: true);
+
+                if (isShared)
+                {
+                    var urls = references.Select((m, i) => (m, i)).ToDictionary(m => CssWriter.GetReferenceName(m.i), m => m.m);
+                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css, _browser), urls)
+                    {
+                        ContentHash = Hash.OfContent(bundle.Name, css),
+                    };
+                }
+            }
+
+            // A linked stylesheet still has the original names.
+            var isPresent = isShared || (!isModule && IsLinkedByPages(node));
+            var source = CssModules.GenerateModuleWithReferences(isPresent ? null : css, map, references.Count);
+            var ast = Parser.ParseModule(source, node.FileName, ParserOptions.ForFile("style.js"));
+            var visitor = new JsVisitor(bundle, node, FindReference, GlobContext);
+            _context.JsFragments.TryAdd(node, await visitor.FindChildren(ast));
+
+            Task<Node?> FindReference(Bundle? host, Node parent, string name, (int? Width, int? Height, string? Format) variant)
+                => Task.FromResult<Node?>(Enumerable.Range(0, references.Count).Where(i => CssWriter.GetReferenceName(i) == name).Select(i => references[i]).FirstOrDefault());
         }
+    }
+
+    /// <summary>Tells whether each page that gets to a stylesheet by means of its scripts
+    /// also links it.</summary>
+    private bool IsLinkedByPages(Node css)
+    {
+        if (!_context.Bundles.ContainsKey(css))
+        {
+            return false;
+        }
+
+        var pages = _context.HtmlFragments
+            .Where(m => _context.CssImportedByBundles[css].Any(b => _context.GetPageModules(m.Key).Contains(b.Root)))
+            .ToList();
+        return pages.Count > 0 && pages.All(m => m.Value.Replacements.Values.Contains(css));
     }
 
     /// <summary>
@@ -1859,37 +2241,120 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// which in turn wins over the <c>React.createElement</c> default baked into
     /// <see cref="JsFragment"/>.
     /// </summary>
-    private void ApplyJsxFactory(Node current, string content, bool isTypeScript, JsFragment fragment)
+    private void ApplyJsxFactory(string content, bool isTypeScript, JsFragment fragment)
     {
-        var pragma = JsxPragma.Scan(content);
+        var (factory, fragmentFactory) = GetJsxFactories(content, isTypeScript);
 
-        var tsFactory = isTypeScript ? _context.JsxFactory : null;
-        var tsFragmentFactory = isTypeScript ? _context.JsxFragmentFactory : null;
-
-        var isUsingDefaultRuntime = pragma.Factory is null
-            && pragma.FragmentFactory is null
-            && string.IsNullOrEmpty(tsFactory)
-            && string.IsNullOrEmpty(tsFragmentFactory)
-            && !string.IsNullOrEmpty(_context.DefaultJsxFactory)
-            && !string.IsNullOrEmpty(_context.DefaultJsxImportModule)
-            && !string.IsNullOrEmpty(_context.DefaultJsxImportIdentifier);
-
-        var factory = pragma.Factory ?? tsFactory ?? _context.DefaultJsxFactory;
         if (!string.IsNullOrEmpty(factory))
         {
             fragment.JsxFactory = factory;
         }
 
-        var fragmentFactory = pragma.FragmentFactory ?? tsFragmentFactory ?? _context.DefaultJsxFragmentFactory;
         if (!string.IsNullOrEmpty(fragmentFactory))
         {
             fragment.JsxFragmentFactory = fragmentFactory;
         }
+    }
 
-        if (isUsingDefaultRuntime)
+    private (string? Factory, string? FragmentFactory) GetJsxFactories(string content, bool isTypeScript)
+    {
+        var pragma = JsxPragma.Scan(content);
+        var tsFactory = isTypeScript ? _context.JsxFactory : null;
+        var tsFragmentFactory = isTypeScript ? _context.JsxFragmentFactory : null;
+        return (pragma.Factory ?? tsFactory ?? _context.DefaultJsxFactory,
+            pragma.FragmentFactory ?? tsFragmentFactory ?? _context.DefaultJsxFragmentFactory);
+    }
+
+    private static string GetRootName(string factory) => factory.Split('.', 2)[0];
+
+    /// <summary>
+    /// The runtime picked by default for a project without React (<c>Preact.h</c>) has to
+    /// be imported in every file with JSX. Does that unless the file imports or declares
+    /// it already.
+    /// </summary>
+    private void InjectJsxImport(Node current, string content, ParserOptions options, Syntax.Ast.SourceFile ast)
+    {
+        if (_context.DefaultJsxImportModule is not { Length: > 0 } module
+            || _context.DefaultJsxImportIdentifier is not { Length: > 0 } name
+            || !UsesDefaultJsxRuntime(JsxPragma.Scan(content), options.TypeScript)
+            || !JsxFinder.HasJsx(ast))
         {
-            fragment.AutoJsxImportModule = _context.DefaultJsxImportModule;
-            fragment.AutoJsxImportIdentifier = _context.DefaultJsxImportIdentifier;
+            return;
+        }
+
+        var names = new List<string>();
+
+        foreach (var statement in ast.Body)
+        {
+            switch (statement)
+            {
+                case Syntax.Ast.ImportDeclaration import:
+                    names.AddRange(import.Specifiers.Select(m => m.Local.Name));
+                    break;
+                case Syntax.Ast.ExportNamedDeclaration { Declaration: { } exported }:
+                    AddDeclaredNames(exported);
+                    break;
+                default:
+                    AddDeclaredNames(statement);
+                    break;
+            }
+        }
+
+        if (!names.Contains(name))
+        {
+            ast.Body.Insert(0, new Syntax.Ast.ImportDeclaration(
+                [new Syntax.Ast.ImportNamespaceSpecifier(new Syntax.Ast.Identifier(name))],
+                new Syntax.Ast.StringLiteral(module, module),
+                typeOnly: false));
+        }
+
+        void AddDeclaredNames(Syntax.Ast.Node declaration)
+        {
+            switch (declaration)
+            {
+                case Syntax.Ast.VariableStatement variable:
+                    foreach (var declarator in variable.Declarations)
+                    {
+                        Syntax.Ast.BindingNames.Collect(declarator.Id, names);
+                    }
+                    break;
+                case Syntax.Ast.FunctionDeclaration { Id: { } id }:
+                    names.Add(id.Name);
+                    break;
+                case Syntax.Ast.ClassDeclaration { Id: { } id }:
+                    names.Add(id.Name);
+                    break;
+            }
+        }
+    }
+
+    private bool UsesDefaultJsxRuntime(JsxPragma.Result pragma, bool isTypeScript)
+        => pragma.Factory is null
+            && pragma.FragmentFactory is null
+            && (!isTypeScript || (string.IsNullOrEmpty(_context.JsxFactory) && string.IsNullOrEmpty(_context.JsxFragmentFactory)));
+
+    /// <summary>Tells whether there is any JSX within a module.</summary>
+    private sealed class JsxFinder : Syntax.Ast.AstRewriter
+    {
+        private bool _found;
+
+        public static bool HasJsx(Syntax.Ast.SourceFile ast)
+        {
+            var finder = new JsxFinder();
+            finder.Visit(ast);
+            return finder._found;
+        }
+
+        protected override Syntax.Ast.Node VisitJsxElement(Syntax.Ast.JsxElement node)
+        {
+            _found = true;
+            return node;
+        }
+
+        protected override Syntax.Ast.Node VisitJsxFragment(Syntax.Ast.JsxFragment node)
+        {
+            _found = true;
+            return node;
         }
     }
 
@@ -1926,24 +2391,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var content = DecodeText(bytes);
 
         // TypeScript is stripped natively by the parser (see ParserOptions.ForFile),
-        // so .ts/.tsx no longer need an external `tsc` pass. The remaining source
-        // transform is compile-time constant substitution (--define), which
-        // includes the built-in process.env.NODE_ENV default.
-        var newContent = content;
-
-        foreach (var (key, replacement) in _context.Defines)
-        {
-            newContent = newContent.Replace(key, replacement);
-        }
-
-        // Replace import.meta.env.X references with their values from .env files
-        if (_context.EnvVars.Count > 0)
-        {
-            foreach (var (key, value) in _context.EnvVars)
-            {
-                newContent = newContent.Replace($"import.meta.env.{key}", value);
-            }
-        }
+        // so .ts/.tsx no longer need an external `tsc` pass. The same goes for the
+        // compile-time constants (--define), unless their names or values are not
+        // JavaScript.
+        var newContent = _constants.ReplaceText(content);
 
         // For a Solid project, JSX files are compiled by Solid's official transform
         // (babel-preset-solid) into fine-grained DOM/reactivity code before parsing —
@@ -1967,9 +2418,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         {
             if (_buildCache.Get(current.FileName, contentHash)?.Fragment is Syntax.Ast.SourceFile cachedAst)
             {
-                cachedFragment = await ParseJsModuleFromAst(bundle, current, cachedAst);
+                ReportSyntaxErrors(current, cachedAst);
+                // The cached tree has to stay as it is, for the next build.
+                cachedFragment = await ParseJsModuleFromAst(bundle, current, Syntax.Ast.AstCloner.Clone(cachedAst));
                 var options = ParserOptions.ForFile(current.FileName);
-                ApplyJsxFactory(current, content, options.TypeScript, cachedFragment);
+                ApplyJsxFactory(content, options.TypeScript, cachedFragment);
 
                 // Reused unchanged from the previous build (watch/incremental).
                 await FireModuleAsync(_context.Hooks?.Compilation.StillValidModule, current);
@@ -1991,11 +2444,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
     }
 
-    // The content already includes define/env substitutions, which are the only
-    // build options that affect parsing. Platform, format, loaders, and conditions
-    // affect graph resolution, not the AST — so they are not part of the key.
-    private static string ComputeContentHash(string filePath, string content)
-        => Hash.OfContent(filePath, content);
+    // Besides the content it is only the compile-time constants that affect parsing.
+    // Platform, format, loaders, and conditions affect graph resolution, not the AST —
+    // so they are not part of the key.
+    private string ComputeContentHash(string filePath, string content)
+        => Hash.OfContent(filePath, content + _constants.GetKey(content));
 
     /// <summary>
     /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless
@@ -2098,7 +2551,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         var newContent = $"export default ({expression})";
         var ast = Parser.ParseModule(newContent, current.FileName, ParserOptions.ForFile(current.FileName));
-        var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext);
+        var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext, ProcessRequire);
         var fragment = await visitor.FindChildren(ast);
         _context.JsFragments.TryAdd(current, fragment);
     }
@@ -2220,26 +2673,24 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     {
         if (Directory.Exists(publicDir))
         {
+            _publicDirectories.TryAdd(publicDir, true);
             var files = Directory.GetFiles(publicDir, "*", SearchOption.AllDirectories);
-            await Task.WhenAll(files.Select(file => AddStaticAsset(current, file)));
+            await Task.WhenAll(files.Select(file => AddStaticAsset(current, file, Path.GetRelativePath(publicDir, file).Replace('\\', '/'))));
         }
     }
 
-    private async Task<Node> AddStaticAsset(Node parent, string fileName)
+    private async Task<Node> AddStaticAsset(Node parent, string fileName, string outputPath)
     {
-        if (!_context.Modules.TryGetValue(fileName, out var node))
-        {
-            var bytes = await File.ReadAllBytesAsync(fileName);
-            node = new Node(fileName, bytes.Length);
-            _context.Assets.TryAdd(node, new Asset(node, node.Type, bytes));
-            _context.Modules.TryAdd(fileName, node);
-        }
-
+        // Something may refer to the same file by its path. This is a different matter, as
+        // it goes through the bundler then.
+        var bytes = await File.ReadAllBytesAsync(fileName);
+        var node = _context.Modules.GetOrAdd($"{fileName}?public", _ => new Node(fileName, bytes.Length));
+        _context.Assets.TryAdd(node, new Asset(node, node.Type, bytes, staticPath: outputPath));
         parent.Children.Add(node);
         return node;
     }
 
-    private Node AddExternalReference(Node parent, string name)
+    private Node AddExternalReference(Node parent, string name, bool isLazy = false)
     {
         // GetOrAdd, so that concurrent importers agree on a single node.
         var node = _context.Modules.GetOrAdd(name, static key => new Node(key, 0));
@@ -2249,7 +2700,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             _context.JsFragments.TryAdd(node, JsExternalFragment.CreateFrom(node));
         }
 
-        parent.Children.Add(node);
+        // An `import()` stays as it is. The bundle must not load the module by itself: it
+        // may be needed later or never, or not even be there.
+        if (!isLazy)
+        {
+            parent.Children.Add(node);
+        }
+
         return node;
     }
 
@@ -2406,7 +2863,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
                         imports.Add(new InputImportDefinition
                         {
-                            Kind = "import-statement",
+                            Kind = astNode switch
+                            {
+                                Syntax.Ast.ImportExpression => "dynamic-import",
+                                Syntax.Ast.CallExpression => "require-call",
+                                _ => "import-statement",
+                            },
                             Original = original,
                             Path = Path.GetRelativePath(root, resolvedNode.FileName),
                         });
@@ -2423,14 +2885,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
 
         // Build outputs section: every bundle and asset
-        var fileSizes = emitted.ToDictionary(e => e.Name, e => e.Size);
+        var fileSizes = emitted.DistinctBy(e => e.Name).ToDictionary(e => e.Name, e => e.Size);
 
         foreach (var bundle in context.Bundles.Values)
         {
             var path = bundle.GetFileName();
             fileSizes.TryGetValue(path, out var fileSize);
 
-            var items = bundle.Items.Where(m => m.Type == ".js").ToList();
+            var items = bundle.Items.Where(m => m.Type == ".js" && !context.Assets.ContainsKey(m)).ToList();
             var total = Math.Max(1, items.Sum(m => m.Bytes));
 
             var inputs = new Dictionary<string, InputDefinition>();
@@ -2474,7 +2936,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         foreach (var asset in context.Assets.Values)
         {
             var path = asset.GetFileName();
-            if (!fileSizes.TryGetValue(path, out var size)) continue;
+            // One from the public folder is left out if there is a bundle with that name.
+            if (!fileSizes.TryGetValue(path, out var size) || container.Outputs.ContainsKey(path)) continue;
 
             container.Outputs[path] = new OutputNode
             {

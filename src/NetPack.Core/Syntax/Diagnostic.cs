@@ -35,6 +35,8 @@ public readonly struct Diagnostic
 
     public override string ToString() => $"{Severity} ({Line}:{Column}): {Message}";
 
+    private const int MaxLineLength = 120;
+
     /// <summary>
     /// Formats the diagnostic with a source code snippet and arrow pointing to the error location.
     /// </summary>
@@ -65,12 +67,22 @@ public readonly struct Diagnostic
             {
                 var lineNum = (i + 1).ToString().PadLeft(4);
                 var marker = i + 1 == Line ? ">" : " ";
-                sb.AppendLine($" {marker} {lineNum} | {lines[i]}");
+                var line = lines[i].TrimEnd('\r').Replace('\t', ' ');
+                var offset = 0;
+
+                if (line.Length > MaxLineLength)
+                {
+                    // Minified code, of which only the surroundings are of interest.
+                    offset = i + 1 == Line ? System.Math.Clamp(Column - MaxLineLength / 2, 0, line.Length - MaxLineLength) : 0;
+                    line = line.Substring(offset, MaxLineLength);
+                }
+
+                sb.AppendLine($" {marker} {lineNum} | {line}");
 
                 if (i + 1 == Line)
                 {
-                    var padding = new string(' ', Column - 1);
-                    sb.AppendLine($"       {padding}^");
+                    var padding = new string(' ', System.Math.Max(0, Column - 1 - offset));
+                    sb.AppendLine($"        | {padding}^");
                 }
             }
         }

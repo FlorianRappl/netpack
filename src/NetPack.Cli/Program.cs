@@ -24,8 +24,7 @@ static class Program
     {
         try
         {
-            var task = command.Run();
-            task.Wait();
+            command.Run().GetAwaiter().GetResult();
             return 0;
         }
         catch (Exception ex)
@@ -116,7 +115,7 @@ static class Program
 
         foreach (var variantArgs in allArgs)
         {
-            var result = Parser.Default.ParseArguments<BundleCommand, GraphCommand, InspectCommand, ServeCommand, AnalyzeCommand, PreviewCommand>(variantArgs)
+            var result = Parser.Default.ParseArguments<BundleCommand, GraphCommand, InspectCommand, ServeCommand, AnalyzeCommand, PreviewCommand>(Arguments.Normalize(variantArgs))
                 .MapResult(
                     (BundleCommand opts) => Run(opts),
                     (GraphCommand opts) => Run(opts),

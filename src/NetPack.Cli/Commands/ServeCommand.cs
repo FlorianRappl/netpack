@@ -72,6 +72,9 @@ public class ServeCommand : ICommand
     [Option("preload", Default = true, HelpText = "Emit <link rel=\"modulepreload\"> for shared JS bundles (use --no-preload to disable).")]
     public bool Preload { get; set; } = true;
 
+    [Option("no-preload", HelpText = "Do not emit <link rel=\"modulepreload\">.")]
+    public bool NoPreload { get; set; } = false;
+
     [Option("inline-limit", Default = 0, HelpText = "Maximum size in bytes to inline assets as data URIs instead of emitting files (0 = disabled).")]
     public int InlineLimit { get; set; } = 0;
 
@@ -88,7 +91,7 @@ public class ServeCommand : ICommand
         var aliases = BundleCommand.ParseKeyValues(Alias, "alias");
         var loaders = BundleCommand.ParseKeyValues(Loader, "loader");
         Console.WriteLine("[netpack] Starting build ...");
-        using var graph = await Traverse.From(file, Externals, Shared, _moduleIds, devServer: true, defines: defines, aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css));
+        using var graph = await Traverse.From(file, Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css));
         var compilation = new MemoryResultWriter(graph.Context);
         var options = new OutputOptions
         {
@@ -97,7 +100,7 @@ public class ServeCommand : ICommand
             WithSourceMaps = true,
             Banner = Banner,
             Licenses = BundleCommand.ParseLicenses(Licenses),
-            EnableModulePreload = Preload,
+            EnableModulePreload = Preload && !NoPreload,
             InlineLimit = InlineLimit,
         };
         await compilation.WriteOut(options);
@@ -109,10 +112,10 @@ public class ServeCommand : ICommand
     /// <summary>
     /// Diffs the freshly compiled module factories against the previous compile
     /// and produces the SSE payload: a granular <c>update</c> when only module
-    /// bodies changed, otherwise a full <c>reload</c> (a module was added/removed
-    /// or a non-JS asset changed).
+    /// bodies changed, otherwise a full <c>reload</c> (a module was removed or the
+    /// page, a stylesheet or an asset changed).
     /// </summary>
-    private string ComputeMessage(Dictionary<int, string> factories)
+    private string ComputeMessage(Dictionary<int, string> factories, MemoryResultWriter before, MemoryResultWriter after)
     {
         var updates = new List<KeyValuePair<int, string>>();
         foreach (var entry in factories)
@@ -135,7 +138,7 @@ public class ServeCommand : ICommand
 
         _factories = factories;
 
-        if (removed || updates.Count == 0)
+        if (removed || updates.Count == 0 || !HasSameFiles(before, after))
         {
             return ReloadMessage;
         }
@@ -149,6 +152,16 @@ public class ServeCommand : ICommand
         }
         sb.Append("]}\n\n");
         return sb.ToString();
+    }
+
+    /// <summary>Compares everything but the scripts, which are updated in place.</summary>
+    private static bool HasSameFiles(MemoryResultWriter before, MemoryResultWriter after)
+    {
+        static bool IsScript(string name) => name.EndsWith(".js", StringComparison.Ordinal) || name.EndsWith(".js.map", StringComparison.Ordinal);
+
+        // A file that is gone does not matter, as nothing refers to it anymore.
+        return after.GetFileNames().Where(name => !IsScript(name)).All(name =>
+            before.GetFile(name) is { } content && content.AsSpan().SequenceEqual(after.GetFile(name)));
     }
 
     private static string JsonEscape(string value)
@@ -188,8 +201,8 @@ public class ServeCommand : ICommand
 
         app.MapGet("/", () =>
         {
-            var content = watcher.Result.GetFile("index.html");
-            
+            var content = GetPage(watcher.Result);
+
             if (content is null)
             {
                 // 404
@@ -202,7 +215,7 @@ public class ServeCommand : ICommand
         app.MapGet("/{*file}", (string file) =>
         {
             var original = watcher.Result.GetFile(file);
-            var content = original ?? watcher.Result.GetFile("index.html");
+            var content = original ?? GetPage(watcher.Result);
 
             if (content is null)
             {
@@ -222,7 +235,7 @@ public class ServeCommand : ICommand
             }
 
             var result = await Compile();
-            _hmrMessage = ComputeMessage(result.Factories);
+            _hmrMessage = ComputeMessage(result.Factories, watcher.Result, result.Writer);
             return result.Writer;
         });
 
@@ -253,6 +266,10 @@ public class ServeCommand : ICommand
 
         await Task.Run(() => app.RunAsync());
     }
+
+    /// <summary>The page to show if none is asked for, i.e. the entry point.</summary>
+    private byte[]? GetPage(MemoryResultWriter result)
+        => result.GetFile($"{Path.GetFileNameWithoutExtension(FilePath)}.html") ?? result.GetFile("index.html");
 
     private string GetMimeType(string name)
     {

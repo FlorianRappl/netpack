@@ -1,0 +1,187 @@
+##### json-require cjs
+=== main.js
+const p = require('./p.json'); console.log(p.version, Object.keys(p)); const { list } = require('./p.json'); console.log(list);
+=== p.json
+{ "version": "1.2", "list": [1, 2], "default": "dd" }
+##### json-import
+=== main.js
+import p from './p.json'; import { version } from './p.json'; import * as ns from './p.json'; console.log(p.version, version, p.default, ns.version, ns.default.version);
+=== p.json
+{ "version": "1.2", "default": "dd" }
+=== expected
+1.2 1.2 dd 1.2 1.2
+##### json-array-primitive
+=== main.js
+import a from './a.json'; import b from './b.json'; import c from './c.json'; console.log(a.length, b, c);
+=== a.json
+[1, 2, 3]
+=== b.json
+"text"
+=== c.json
+null
+=== expected
+3 text null
+##### cjs-keys cjs
+=== main.js
+const c = require('./c.js'); console.log(Object.keys(c), JSON.stringify(c)); for (const k in c) console.log(k);
+=== c.js
+module.exports = { a: 1, b: { c: 2 } };
+##### cjs-frozen
+=== main.js
+import c from './c.cjs'; import { a } from './c.cjs'; import * as ns from './c.cjs'; console.log(c.a, a, ns.a, ns.default.a);
+=== c.cjs
+module.exports = Object.freeze({ a: 1 });
+=== expected
+1 1 1 1
+##### cjs-primitive
+=== main.js
+import a from './a.cjs'; import b from './b.cjs'; import * as nb from './b.cjs'; import c from './c.cjs'; console.log(a, b, c, nb.default);
+=== a.cjs
+module.exports = '1.0.0';
+=== b.cjs
+module.exports = 0;
+=== c.cjs
+module.exports = null;
+##### cjs-function
+=== main.js
+import f from './f.cjs'; import { sub } from './f.cjs'; import * as ns from './f.cjs'; console.log(f(), f.sub, sub, ns.sub, ns.default());
+=== f.cjs
+module.exports = function () { return 'called'; }; module.exports.sub = 'sub';
+##### cjs-class
+=== main.js
+import EE from './e.cjs'; class X extends EE { } console.log(new X().hi(), new X() instanceof EE);
+=== e.cjs
+class EE { hi() { return 'hi'; } } module.exports = EE;
+##### cjs-esmodule
+=== main.js
+import d, { x } from './t.cjs'; import * as ns from './t.cjs'; console.log(d, x, ns.default, ns.x);
+=== t.cjs
+"use strict"; Object.defineProperty(exports, "__esModule", { value: true }); exports.default = 'dflt'; exports.x = 'x';
+=== expected
+dflt x dflt x
+##### cjs-star
+=== main.js
+import * as r from './r.js'; import { a, own } from './r.js'; console.log(a, own, 'default' in r, Object.keys(r).filter(k => k !== 'module.exports').sort());
+=== r.js
+export * from './c.cjs'; export const own = 'own';
+=== c.cjs
+exports.a = 1; exports.b = 2; exports.default = 'no';
+##### cjs-requires-esm cjs
+=== main.js
+const m = require('./m.mjs'); console.log(m.a, m.default, Object.keys(m).sort());
+=== m.mjs
+export const a = 1; export default 2;
+=== expected
+1 2 [ 'a', 'default' ]
+##### cjs-this cjs
+=== main.js
+const a = require('./a.js'), b = require('./b.js'); console.log(a.x, b.y, this === module.exports);
+=== a.js
+(function () { this.x = 1; }).call(this);
+=== b.js
+this.y = 2; const f = () => { this.z = 3; }; f(); if (exports.z !== 3) throw new Error('z');
+##### cjs-umd cjs
+=== main.js
+console.log(require('./u.js').v, require('./w.js').v);
+=== u.js
+(function (root, factory) { if (typeof define === 'function' && define.amd) define([], factory); else if (typeof module === 'object' && module.exports) module.exports = factory(); else root.U = factory(); })(this, function () { return { v: 'umd' }; });
+=== w.js
+!function (e, t) { "object" == typeof exports && "undefined" != typeof module ? t(exports) : "function" == typeof define && define.amd ? define(["exports"], t) : t((e = "undefined" != typeof globalThis ? globalThis : e || self).W = {}) }(this, (function (e) { "use strict"; e.v = 'rollup'; Object.defineProperty(e, "__esModule", { value: !0 }) }));
+##### cjs-cycle cjs
+=== main.js
+const a = require('./a.js'); console.log(a.fin, a.b.seen, a.b.late());
+=== a.js
+exports.early = 1; const b = require('./b.js'); exports.b = b; exports.fin = true;
+=== b.js
+const a = require('./a.js'); exports.seen = [a.early, a.fin]; exports.late = () => a.fin;
+##### cjs-cond cjs
+=== main.js
+let m; if (process.env.NODE_ENV === 'production') { m = require('./p.js'); } else { m = require('./d.js'); } console.log(typeof m.x); try { require('./throws.js'); } catch (e) { console.log(e.message); } try { require('./throws.js'); } catch (e) { console.log('again', e.message); }
+=== p.js
+exports.x = 'p';
+=== d.js
+exports.x = 'd';
+=== throws.js
+throw new Error('boom');
+##### cjs-lazy cjs
+=== main.js
+console.log('start'); const get = () => require('./l.js'); console.log('mid'); console.log(get().v, get() === get());
+=== l.js
+console.log('loading'); exports.v = 1;
+##### cjs-return cjs
+=== main.js
+console.log(require('./r.js').a);
+=== r.js
+exports.a = 1; if (exports.a) { return; } exports.a = 2;
+##### cjs-exports-alias cjs
+=== main.js
+const m = require('./m.js'); console.log(m.a, m.b, m.c); const { a: { x } = { x: 5 } } = require('./m.js'); console.log(x);
+=== m.js
+var e = module.exports = exports = { a: { x: 1 } }; e.b = 2; exports.c = 3;
+##### cjs-module-props cjs skip=system
+=== main.js
+console.log(typeof require.resolve, typeof require.cache, require.main === module, require('./o.js')); console.log(typeof __dirname, typeof __filename);
+=== o.js
+module.exports = [require.main === module, typeof require.resolve('fs')];
+##### mixed-esm-module-exports
+=== main.js
+import * as m from './m.js'; console.log(m.x);
+=== m.js
+import { y } from './n.js'; module.exports = { x: y };
+=== n.js
+export const y = 'y';
+=== expected
+y
+##### default-undefined
+=== main.js
+import u from './u.js'; console.log(u);
+=== u.js
+export default undefined;
+##### reexport-default-of-cjs
+=== main.js
+import { c, d, ns, a } from './r.js'; console.log(c.a, d.a, ns.a, a);
+=== r.js
+import c from './c.cjs'; import * as ns from './c.cjs'; export { c, ns }; export { default as d, a } from './c.cjs';
+=== c.cjs
+module.exports = { a: 1 };
+=== expected
+1 1 1 1
+##### import-then-export
+=== main.js
+import { a, b, c, all } from './r.js'; console.log(a, b, c, all.a);
+=== r.js
+import { a, b as bb } from './m.js'; import c from './m.js'; import * as all from './m.js'; export { a, bb as b, c, all };
+=== m.js
+export const a = 1, b = 2; export default 3;
+##### builtin-node
+=== main.js
+import fs, { existsSync } from 'node:fs'; import * as path from 'path'; import { readFile } from 'fs/promises'; console.log(typeof fs.readFileSync, typeof existsSync, path.join('a', 'b'), typeof readFile);
+##### builtin-node-many
+=== main.js
+import path from 'path'; import { a } from './a.js'; import { join as j2, sep } from 'path'; console.log(path.join('x', 'y'), a, j2('q', 'r'), sep); export { join } from 'path'; export * from 'node:os';
+=== a.js
+import { join } from 'path'; import p from 'path'; export const a = join('1', '2') + p.sep;
+##### builtin-node-cjs cjs
+=== main.js
+const { join } = require('path'); const fs = require('fs'); const EE = require('events'); class A extends EE { } console.log(join('a', 'b'), typeof fs.readFileSync, new A().on !== undefined, require('./a.js').j);
+=== a.js
+const path = require('path'); exports.j = path.join('c', 'd');
+##### reserved-export-names
+=== main.js
+import { delete as del, class as c, default as d, new as n } from './m.js'; import * as ns from './m.js'; console.log(del(), c, d(), n, ns.delete()); const q = 1; export { q as delete, q as if };
+=== m.js
+const f = () => 'del'; export { f as delete, f as default }; const v = 5; export { v as class, v as new };
+##### entry-exports-runtime-names
+=== main.js
+export const __r = 1, __m = 2, __c = 3, Object = 4; export { __s0 } from './m.js'; console.log(__r + __m + __c + Object);
+=== m.js
+export const __s0 = 5;
+##### undefined-shadow
+=== main.js
+import { f } from './m.js'; console.log(f());
+=== m.js
+export function f(undefined) { return typeof undefined; }
+##### legacy-numbers cjs
+=== main.js
+console.log([010, 0777, 00, 09, 08.5, 0x10, 0o17, 0, 0.5, .5, 5., 1_000], "\101\0", 010.toString?.(), { 010: 'a', 09: 'b' });
+console.log(1 -010, - -010, 01+01);

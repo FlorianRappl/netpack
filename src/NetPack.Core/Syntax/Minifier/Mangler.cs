@@ -250,8 +250,18 @@ public sealed class Mangler
 
     // -- statements --------------------------------------------------------
 
+    private void AnalyzeStatementOnNewStack(Statement? statement) => StackGuard.Continue(() => AnalyzeStatement(statement));
+
+    private void AnalyzeExpressionOnNewStack(Expression? expression) => StackGuard.Continue(() => AnalyzeExpression(expression));
+
     private void AnalyzeStatement(Statement? statement)
     {
+        if (StackGuard.IsLow)
+        {
+            AnalyzeStatementOnNewStack(statement);
+            return;
+        }
+
         switch (statement)
         {
             case null:
@@ -439,6 +449,12 @@ public sealed class Mangler
 
     private void AnalyzeExpression(Expression? expression)
     {
+        if (StackGuard.IsLow)
+        {
+            AnalyzeExpressionOnNewStack(expression);
+            return;
+        }
+
         switch (expression)
         {
             case null:

@@ -6,11 +6,12 @@ class FileWatcher<T> : IDisposable
     private readonly FileSystemWatcher _watcher;
     private readonly Action<string>? _invalidateDirectory;
     private readonly object _lock = new();
-    private CancellationTokenSource? _debounceCts;
+    private readonly CancellationTokenSource _stop = new();
     private Task _rebuild = Task.CompletedTask;
-    private bool _pending;
-    private volatile bool _disposed;
-    private TaskCompletionSource _tcs = new();
+    private bool _running;
+    private int _changes;
+    private bool _disposed;
+    private TaskCompletionSource _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private T _result;
 
     private readonly int _debounceMs;
@@ -35,49 +36,17 @@ class FileWatcher<T> : IDisposable
     {
         void OnChange(object sender, FileSystemEventArgs e)
         {
-            var shouldInvalidate = e.ChangeType is WatcherChangeTypes.Created or WatcherChangeTypes.Deleted or WatcherChangeTypes.Renamed;
-            var shouldRebuild = _result.HasFile(e.FullPath)
-                || (shouldInvalidate && _result.HasDirectory(Path.GetDirectoryName(e.FullPath)!));
+            var isRelevant = IsRelevant(e.ChangeType, e.FullPath);
 
-            if (shouldInvalidate)
+            if (e is RenamedEventArgs renamed)
             {
-                _invalidateDirectory?.Invoke(Path.GetDirectoryName(e.FullPath)!);
+                // Something may have been moved away instead of being replaced.
+                isRelevant |= IsRelevant(e.ChangeType, renamed.OldFullPath);
             }
 
-            if (!shouldRebuild)
+            if (isRelevant)
             {
-                return;
-            }
-
-            lock (_lock)
-            {
-                // Once disposed, ignore late FileSystemWatcher events so no rebuild
-                // runs against files a caller may be tearing down.
-                if (_disposed)
-                {
-                    return;
-                }
-
-                // Cancel any pending debounce timer — we just received a newer change.
-                _debounceCts?.Cancel();
-
-                // If a rebuild is already running, mark pending and we'll queue after.
-                if (!_rebuild.IsCompleted)
-                {
-                    _pending = true;
-                    return;
-                }
-
-                // Start a fresh debounce timer.
-                _debounceCts = new CancellationTokenSource();
-                var token = _debounceCts.Token;
-                _pending = false;
-
-                _rebuild = Task.Delay(_debounceMs, token).ContinueWith(_ =>
-                {
-                    if (token.IsCancellationRequested || _disposed) return Task.CompletedTask;
-                    return DoRebuild(trigger);
-                }, token).Unwrap();
+                Schedule(trigger);
             }
         }
 
@@ -87,7 +56,94 @@ class FileWatcher<T> : IDisposable
         _watcher.Renamed += OnChange;
     }
 
-    private async Task DoRebuild(Func<Task<T>> trigger)
+    /// <summary>
+    /// Tells whether a change may have an effect on the result. A file that appears or
+    /// disappears can do so without being part of it, by making an import lead elsewhere.
+    /// </summary>
+    private bool IsRelevant(WatcherChangeTypes type, string path)
+    {
+        if (type == WatcherChangeTypes.Changed)
+        {
+            return _result.HasFile(path);
+        }
+
+        _invalidateDirectory?.Invoke(path);
+
+        // Might be a whole directory, for which there is no event per file.
+        return _result.HasFile(path)
+            || _result.HasDirectory(path)
+            || (Path.GetDirectoryName(path) is { } directory && _result.HasDirectory(directory));
+    }
+
+    private void Schedule(Func<Task<T>> trigger)
+    {
+        lock (_lock)
+        {
+            // Once disposed, ignore late FileSystemWatcher events so no rebuild
+            // runs against files a caller may be tearing down.
+            if (_disposed)
+            {
+                return;
+            }
+
+            _changes++;
+
+            // Whatever currently waits or builds is going to notice the change.
+            if (!_running)
+            {
+                _running = true;
+                _rebuild = Task.Run(() => Rebuild(trigger));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Builds until the result is up to date, each time after the changes have come to
+    /// rest. There must only be one of these at a time.
+    /// </summary>
+    private async Task Rebuild(Func<Task<T>> trigger)
+    {
+        var built = 0;
+
+        while (true)
+        {
+            int seen;
+
+            lock (_lock)
+            {
+                if (_disposed || built == _changes)
+                {
+                    _running = false;
+                    return;
+                }
+
+                seen = _changes;
+            }
+
+            try
+            {
+                await Task.Delay(_debounceMs, _stop.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                continue; // disposed
+            }
+
+            lock (_lock)
+            {
+                if (_disposed || seen != _changes)
+                {
+                    continue;
+                }
+
+                built = seen;
+            }
+
+            await Build(trigger);
+        }
+    }
+
+    private async Task Build(Func<Task<T>> trigger)
     {
         try
         {
@@ -96,31 +152,13 @@ class FileWatcher<T> : IDisposable
             Console.WriteLine("[netpack] Rebuild complete.");
 
             // Signal any waiters (e.g. the dev server's Next) that a new result is ready.
-            if (!_tcs.Task.IsCompleted)
-            {
-                var currentTcs = _tcs;
-                _tcs = new TaskCompletionSource();
-                currentTcs.SetResult();
-            }
+            var finished = _tcs;
+            _tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            finished.SetResult();
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[netpack] Rebuild failed: {ex.Message}");
-        }
-
-        // If more changes arrived during the rebuild, start another — unless we're
-        // shutting down.
-        bool restart;
-        lock (_lock)
-        {
-            restart = _pending && !_disposed;
-            _pending = false;
-        }
-
-        if (restart)
-        {
-            Console.WriteLine("[netpack] Changes arrived during rebuild — triggering another ...");
-            await DoRebuild(trigger);
         }
     }
 
@@ -130,29 +168,21 @@ class FileWatcher<T> : IDisposable
 
         lock (_lock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _disposed = true;
-            _debounceCts?.Cancel();
             inFlight = _rebuild;
         }
 
-        // Stop new filesystem events first, then wait for any in-flight (or
-        // just-elapsed) rebuild to finish, so nothing runs a build after Dispose
-        // returns — e.g. against files the caller is about to delete.
+        _stop.Cancel();
+
+        // Stop new filesystem events first, then wait for any in-flight rebuild to
+        // finish, so nothing runs a build after Dispose returns — e.g. against files
+        // the caller is about to delete.
         _watcher.Dispose();
-
-        try
-        {
-            inFlight.Wait(TimeSpan.FromSeconds(5));
-        }
-        catch
-        {
-            // A rebuild that faulted (or was cancelled) is fine — we only need it
-            // to have stopped running.
-        }
-
-        lock (_lock)
-        {
-            _debounceCts?.Dispose();
-        }
+        inFlight.Wait(TimeSpan.FromSeconds(5));
     }
 }
