@@ -1,7 +1,6 @@
 namespace NetPack.Graph;
 
 using System.Text.Json;
-using static NetPack.Helpers;
 
 /// <summary>
 /// The <c>compilerOptions</c> of a <c>tsconfig.json</c> that have an effect on the emitted
@@ -68,12 +67,7 @@ internal sealed class TsConfigOptions
 
         try
         {
-            using var stream = File.OpenRead(file);
-            using var doc = JsonDocument.Parse(stream, new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
+            using var doc = TsConfigFile.Parse(file);
             var root = doc.RootElement;
 
             if (root.TryGetProperty("compilerOptions", out var options))
@@ -81,20 +75,14 @@ internal sealed class TsConfigOptions
                 ReadOptions(options);
             }
 
-            // Of several ones the last has precedence.
-            foreach (var parent in GetTexts(root, "extends").Reverse())
+            foreach (var parent in TsConfigFile.GetParents(root, file))
             {
-                if (Find(Path.GetDirectoryName(file)!, parent) is { } target)
-                {
-                    Read(target, path);
-                }
+                Read(parent, path);
             }
 
-            // Some projects only have a list of others here: one for the code in the browser,
-            // and one for the tools. The former is what matters.
-            if (path.Count == 1 && root.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array && files.GetArrayLength() == 0)
+            if (path.Count == 1)
             {
-                ReadReferences(root, Path.GetDirectoryName(file)!);
+                ReadReferences(root, file);
             }
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -105,19 +93,9 @@ internal sealed class TsConfigOptions
         path.RemoveAt(path.Count - 1);
     }
 
-    private void ReadReferences(JsonElement root, string directory)
+    private void ReadReferences(JsonElement root, string file)
     {
-        if (!root.TryGetProperty("references", out var references) || references.ValueKind != JsonValueKind.Array)
-        {
-            return;
-        }
-
-        var projects = references.EnumerateArray()
-            .SelectMany(m => GetTexts(m, "path"))
-            .Select(m => CombinePath(directory, m))
-            .Select(m => Directory.Exists(m) ? Path.Combine(m, "tsconfig.json") : m)
-            .Select(Load)
-            .ToList();
+        var projects = TsConfigFile.GetReferences(root, file).Select(Load).ToList();
         var project = projects.Find(m => m.Jsx is not null) ?? projects.FirstOrDefault();
 
         foreach (var (name, value) in project?._values ?? [])
@@ -146,42 +124,5 @@ internal sealed class TsConfigOptions
                 }
             }
         }
-    }
-
-    private static IEnumerable<string> GetTexts(JsonElement element, string name)
-    {
-        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value))
-        {
-            return [];
-        }
-
-        return value.ValueKind switch
-        {
-            JsonValueKind.String => [value.GetString()!],
-            JsonValueKind.Array => value.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.String).Select(m => m.GetString()!).ToArray(),
-            _ => [],
-        };
-    }
-
-    // Either a path or something in a package, both with or without the extension.
-    private static string? Find(string directory, string name)
-    {
-        if (name.StartsWith('.') || Path.IsPathRooted(name))
-        {
-            return Probe(CombinePath(directory, name));
-        }
-
-        for (var current = directory; current is not null; current = Path.GetDirectoryName(current))
-        {
-            if (Probe(CombinePath(current, $"node_modules/{name}")) is { } file)
-            {
-                return file;
-            }
-        }
-
-        return null;
-
-        static string? Probe(string path)
-            => new[] { path, $"{path}.json", Path.Combine(path, "tsconfig.json") }.FirstOrDefault(File.Exists);
     }
 }

@@ -61,7 +61,7 @@ internal sealed class TsConfigResolver
 
 /// <summary>
 /// TypeScript path mapping (<c>compilerOptions.paths</c> + <c>baseUrl</c>) parsed
-/// from a single <c>tsconfig.json</c>. Used purely as a resolution fallback: when
+/// from a <c>tsconfig.json</c> and those it extends. Used purely as a resolution fallback: when
 /// a specifier such as <c>@/components</c> doesn't resolve normally, we try the
 /// aliases declared here.
 /// </summary>
@@ -127,38 +127,91 @@ internal sealed class TsConfigPaths
     }
 
     /// <summary>
-    /// Parses the path mapping from the <c>tsconfig.json</c> at
-    /// <paramref name="file"/>. Returns null when it declares no <c>paths</c> or is
-    /// unreadable — path mapping is a convenience, never a hard failure.
+    /// Reads the path mapping of the <c>tsconfig.json</c> at <paramref name="file"/>, which
+    /// may as well be inherited by <c>extends</c>. Returns null when there are no
+    /// <c>paths</c> or the file is unreadable — path mapping is a convenience, never a hard
+    /// failure.
     /// </summary>
     public static TsConfigPaths? Load(string file)
     {
-        try
-        {
-            using var stream = File.OpenRead(file);
-            using var doc = JsonDocument.Parse(stream, new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
+        var reader = new Reader(Path.GetDirectoryName(file)!);
+        reader.Read(file, []);
 
-            if (!doc.RootElement.TryGetProperty("compilerOptions", out var compilerOptions) ||
-                compilerOptions.ValueKind != JsonValueKind.Object ||
-                !compilerOptions.TryGetProperty("paths", out var paths) ||
-                paths.ValueKind != JsonValueKind.Object)
+        // "paths" are relative to "baseUrl", wherever that comes from. Without it they are
+        // relative to the file that contains them.
+        return reader.Patterns is { Count: > 0 } patterns ? new TsConfigPaths(reader.BaseUrl ?? reader.PathsDirectory!, patterns) : null;
+    }
+
+    /// <summary>Collects the two options. The first value wins, i.e. what a file declares
+    /// replaces what it inherits as a whole.</summary>
+    private sealed class Reader(string configDirectory)
+    {
+        public List<Pattern>? Patterns { get; private set; }
+
+        public string? PathsDirectory { get; private set; }
+
+        public string? BaseUrl { get; private set; }
+
+        public void Read(string file, List<string> path)
+        {
+            if (path.Contains(file) || !File.Exists(file))
             {
-                return null;
+                return;
             }
 
-            // "paths" are resolved relative to "baseUrl" (relative to the tsconfig
-            // directory); modern TS also allows "paths" without "baseUrl", in which
-            // case they are relative to the tsconfig directory itself.
-            var tsconfigDir = Path.GetDirectoryName(file)!;
-            var baseUrl = compilerOptions.TryGetProperty("baseUrl", out var b) && b.ValueKind == JsonValueKind.String
-                ? b.GetString()!
-                : ".";
-            var baseDir = CombinePath(tsconfigDir, baseUrl);
+            path.Add(file);
 
+            try
+            {
+                using var doc = TsConfigFile.Parse(file);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("compilerOptions", out var options) && options.ValueKind == JsonValueKind.Object)
+                {
+                    ReadOptions(options, Path.GetDirectoryName(file)!);
+                }
+
+                foreach (var parent in TsConfigFile.GetParents(root, file))
+                {
+                    Read(parent, path);
+                }
+
+                foreach (var project in path.Count == 1 && Patterns is null ? TsConfigFile.GetReferences(root, file) : [])
+                {
+                    var other = new Reader(Path.GetDirectoryName(project)!);
+                    other.Read(project, [file]);
+
+                    if (other.Patterns is { Count: > 0 })
+                    {
+                        (Patterns, PathsDirectory, BaseUrl) = (other.Patterns, other.PathsDirectory, other.BaseUrl);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // What is known so far has to do.
+            }
+
+            path.RemoveAt(path.Count - 1);
+        }
+
+        private void ReadOptions(JsonElement options, string directory)
+        {
+            if (BaseUrl is null && options.TryGetProperty("baseUrl", out var baseUrl) && baseUrl.ValueKind == JsonValueKind.String)
+            {
+                BaseUrl = CombinePath(directory, Expand(baseUrl.GetString()!));
+            }
+
+            if (Patterns is null && options.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Object)
+            {
+                Patterns = ReadPatterns(paths);
+                PathsDirectory = directory;
+            }
+        }
+
+        private List<Pattern> ReadPatterns(JsonElement paths)
+        {
             var patterns = new List<Pattern>();
 
             foreach (var entry in paths.EnumerateObject())
@@ -168,16 +221,9 @@ internal sealed class TsConfigPaths
                     continue;
                 }
 
-                var targets = new List<string>();
-                foreach (var target in entry.Value.EnumerateArray())
-                {
-                    if (target.ValueKind == JsonValueKind.String)
-                    {
-                        targets.Add(target.GetString()!);
-                    }
-                }
+                string[] targets = [.. entry.Value.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.String).Select(m => Expand(m.GetString()!))];
 
-                if (targets.Count == 0)
+                if (targets.Length == 0)
                 {
                     continue;
                 }
@@ -186,15 +232,14 @@ internal sealed class TsConfigPaths
                 var star = key.IndexOf('*');
 
                 patterns.Add(star >= 0
-                    ? new Pattern(key[..star], key[(star + 1)..], true, [.. targets])
-                    : new Pattern(key, string.Empty, false, [.. targets]));
+                    ? new Pattern(key[..star], key[(star + 1)..], true, targets)
+                    : new Pattern(key, string.Empty, false, targets));
             }
 
-            return patterns.Count > 0 ? new TsConfigPaths(baseDir, patterns) : null;
+            return patterns;
         }
-        catch
-        {
-            return null;
-        }
+
+        // Lets a shared file refer to the project that extends it.
+        private string Expand(string path) => path.Replace("${configDir}", configDirectory, StringComparison.OrdinalIgnoreCase);
     }
 }
