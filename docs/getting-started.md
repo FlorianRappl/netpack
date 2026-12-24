@@ -79,6 +79,7 @@ npx netpack bundle src/index.html
 | `--minify` | off | Minify the emitted JS/CSS/HTML. |
 | `--sourcemap` | off | Emit a `.js.map` next to each JS bundle. |
 | `--clean` | off | Delete `--outdir` before writing (refused if it contains the sources). |
+| `--target <targets>` | `esnext` | What the output has to run in, e.g. `es2020` or `chrome100,safari15`. Newer syntax is replaced. See [Target](./other-features.md#target---target). |
 | `--banner <text>` | — | Text placed on top of the entry JS bundle, followed by a newline. Empty banners are discarded. See [Banner](./other-features.md#banner---banner). |
 | `--licenses <mode>` | `skip` | Third-party license handling: `skip`, `preamble`, `json`, or `spdx`. See [Licenses](./other-features.md#licenses---licenses). |
 | `--external <name>` | — | Repeatable. Don't bundle this import; leave it as a real `import` for the browser/import map to resolve. |
@@ -98,8 +99,8 @@ browser over a small SSE-based client:
 - if a module was added/removed, or something non-JS changed, it falls back
   to a full page reload.
 
-Accepts `--port` (default `1234`), plus `--minify`, `--external`, `--shared`
-and `--banner` from `bundle`. Source maps are always on in dev.
+Accepts `--port` (default `1234`), plus `--minify`, `--external`, `--shared`,
+`--target` and `--banner` from `bundle`. Source maps are always on in dev.
 
 When the `react-refresh` package is resolvable from your project, the dev
 server automatically enables React Fast Refresh instead of plain HMR for
@@ -166,8 +167,14 @@ A syntax error is reported with its position and the line in question:
          |           ^
 ```
 
-Such an error, as well as a module or file that cannot be found and a failure of one of
-the compilers (Sass, PostCSS, Svelte, …), makes the build fail. In this case
+The same goes for names that a module does not export:
+
+```
+[netpack] error: src/app.ts:1:10: "./api" has no export named "getUsers".
+```
+
+Such errors, as well as a module or file that cannot be found and a failure of one of
+the compilers (Sass, PostCSS, Svelte, …), make the build fail. In this case
 
 - `bundle` exits with the code `1` and writes nothing. The output of an earlier build
   stays as it is, even with `--clean`.
@@ -181,6 +188,11 @@ A **warning** has no influence on the exit code. That is all you get if
   dependencies this way.
 - a link (`<a href>`) or an absolute URL (`/config.js`) in a page or stylesheet does not
   match a file, as it may be known to the server.
+- a missing name is imported by a package, or by TypeScript with `verbatimModuleSyntax`
+  where it might be a type. For CommonJS modules it is not known what they export.
+- the argument of a `require()` is only known at runtime while the code is made for the
+  browser, which has no `require`. There is no warning if the module checks for that by
+  `typeof require`.
 
 If a module is really meant to be provided by someone else, declare it as
 [`--external`](./importmaps-and-externals.md).

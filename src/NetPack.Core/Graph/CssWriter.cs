@@ -22,8 +22,11 @@ internal static class CssWriter
     /// <summary>A stylesheet without any rules.</summary>
     public static ICssStyleSheet Empty { get; } = new CssParser().ParseStyleSheet("");
 
-    public static ICssStyleSheet Parse(string css, IBrowsingContext context)
+    /// <summary>Parses a stylesheet. As this is done in parallel, each one has a context of its
+    /// own: AngleSharp changes it for every rule that is nested in another one.</summary>
+    public static ICssStyleSheet Parse(string css)
     {
+        var context = new BrowsingContext(Configuration.Default.WithCss());
         var parser = new CssParser(new CssParserOptions
         {
             IsIncludingUnknownRules = true,

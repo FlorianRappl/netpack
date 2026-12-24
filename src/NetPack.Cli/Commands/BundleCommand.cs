@@ -64,6 +64,9 @@ public class BundleCommand : ICommand
     [Option("banner", Default = "", HelpText = "Text placed on top of the entry JS bundle, followed by a newline, e.g. --banner \"// (c) 2026 Acme\". Empty by default.")]
     public string Banner { get; set; } = "";
 
+    [Option("target", HelpText = "What the output has to run in, e.g. es2020 or chrome100,safari15. Newer syntax is replaced; missing functions are not added. Default: esnext, i.e. no change.")]
+    public IEnumerable<string> Target { get; set; } = [];
+
     [Option("licenses", Default = "skip", HelpText = "Third-party license handling: skip (default), preamble (keep legal comments in each bundle head), json (write licenses.json), or spdx (write licenses.spdx).")]
     public string Licenses { get; set; } = "skip";
 
@@ -105,6 +108,18 @@ public class BundleCommand : ICommand
         "bundle" or "" => false,
         _ => throw new InvalidOperationException($"Unknown --packages '{packages}'. Available: bundle, external."),
     };
+
+    internal static SyntaxTarget ParseTarget(IEnumerable<string> targets)
+    {
+        try
+        {
+            return SyntaxTarget.Parse(targets);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+    }
 
     /// <summary>Parses repeated <c>key=value</c> option entries (split on the
     /// first <c>=</c>) into a dictionary; later entries win on duplicate keys.</summary>
@@ -252,7 +267,7 @@ public class BundleCommand : ICommand
         using var graph = await Traverse.From(
             file, Externals, Shared, platform: platform,
             defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders,
-            conditions: Conditions, externalPackages: externalPackages,
+            conditions: Conditions, externalPackages: externalPackages, target: ParseTarget(Target),
             moduleIds: Watch ? _moduleIds : null, directoryFiles: Watch ? _resolutionCache : null,
             // Filling these is only worth it if there is going to be another build.
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,

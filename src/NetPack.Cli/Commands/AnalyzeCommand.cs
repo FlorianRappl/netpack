@@ -38,6 +38,9 @@ public class AnalyzeCommand : ICommand
     [Option("banner", Default = "", HelpText = "Text placed on top of the entry JS bundle, followed by a newline, e.g. --banner \"// (c) 2026 Acme\". Empty by default.")]
     public string Banner { get; set; } = "";
 
+    [Option("target", HelpText = "What the output has to run in, e.g. es2020 or chrome100,safari15. Newer syntax is replaced; missing functions are not added. Default: esnext, i.e. no change.")]
+    public IEnumerable<string> Target { get; set; } = [];
+
     [Option("licenses", Default = "skip", HelpText = "Third-party license handling: skip (default), preamble, json, or spdx.")]
     public string Licenses { get; set; } = "skip";
 
@@ -64,7 +67,8 @@ public class AnalyzeCommand : ICommand
             Licenses = BundleCommand.ParseLicenses(Licenses),
             InlineLimit = InlineLimit,
         };
-        using var graph = await Traverse.From(file, Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive);
+
+        using var graph = await Traverse.From(file, Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target));
 
         if (graph.Context.HasErrors)
         {

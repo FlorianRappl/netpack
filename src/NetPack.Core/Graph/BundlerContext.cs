@@ -75,6 +75,9 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// </summary>
     public string? JsxFactory { get; set; }
 
+    /// <summary>What the output has to run in, see <c>--target</c>.</summary>
+    public SyntaxTarget Target { get; set; } = SyntaxTarget.Latest;
+
     /// <summary>
     /// Project-wide JSX fragment factory from <c>tsconfig.json</c>
     /// (<c>compilerOptions.jsxFragmentFactory</c>). See <see cref="JsxFactory"/>.

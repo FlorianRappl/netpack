@@ -73,6 +73,10 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
   calls each `Bundle.Stringify(OutputOptions)` to render output. JS lowering
   (JSX→factory calls, imports→`require`, dynamic import, dead-branch folding)
   happens in `JsBundle` at render time.
+- **`--target`** (`SyntaxTarget`, with the table of features per engine) is applied by
+  `Visitors/SyntaxLowering` right after parsing, as it may import helpers
+  (`netpack:syntax`). Everything netpack generates later on (runtime, envelopes) is not
+  lowered, so write it in ES2018.
 - **Output formats** live behind `JsModuleFormat` (`Bundles/Formats/`). The
   envelope decides how externals/shared bundles are linked and how the entry is
   exported. ESM is default.

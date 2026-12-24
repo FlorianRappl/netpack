@@ -277,6 +277,7 @@ The following items are features or topics that are relevant for bundlers - netp
 - [x] Handle JavaScript
 - [x] Handle JSX (automatic runtime with `"jsx": "react-jsx"`, or a configurable factory via `tsconfig.json` `jsxFactory` or a `@jsx` pragma; defaults to `React.createElement`)
 - [x] Lower decorators (standard and `experimentalDecorators`)
+- [x] Lower newer syntax for older browsers and runtimes (`--target es2020`, `--target chrome100,safari15`)
 - [x] Bundle workers and files referred to by `new URL('./file', import.meta.url)`
 - [x] Import attributes (`with { type: 'json' }`)
 - [x] Handle TypeScript

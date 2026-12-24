@@ -58,6 +58,11 @@ public sealed record BundleOptions
     /// <summary>Per-extension loader overrides (<c>--loader</c>).</summary>
     public IReadOnlyDictionary<string, string>? Loader { get; init; }
 
+    /// <summary>What the output has to run in (<c>--target</c>), e.g. <c>es2020</c> or
+    /// <c>chrome100</c>. By default the syntax stays as it is.</summary>
+    /// <seealso cref="SyntaxTarget.Parse"/>
+    public IEnumerable<string>? Target { get; init; }
+
     /// <summary>Extra <c>package.json</c> <c>exports</c> conditions.</summary>
     public IEnumerable<string>? Conditions { get; init; }
 
@@ -117,7 +122,7 @@ public static class Bundler
         entryPath, options.Externals, options.Shared, platform: options.Platform,
         defines: options.Define, aliases: options.Alias, loaders: options.Loader,
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
-        splitChunks: options.SplitChunks, cssMode: options.Css);
+        splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target));
 
     /// <summary>Bundles the project and returns every emitted file in memory. Check
     /// <see cref="BundleResult.Success"/> before making use of them.</summary>
