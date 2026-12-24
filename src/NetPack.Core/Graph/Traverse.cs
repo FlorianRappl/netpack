@@ -315,6 +315,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             pc.Store(IncrementalPass.BuildModuleGraph, "completed", _context.Modules.Count);
         }
 
+        foreach (var message in LinkChecker.Check(_context))
+        {
+            Report(message, message.ToString());
+        }
+
         await FireAsync(_context.Hooks?.Compiler.FinishMake);
         await FireAsync(_context.Hooks?.Compilation.FinishModules);
 
