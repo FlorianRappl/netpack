@@ -8,6 +8,9 @@ const theirs = load((name) => require("node:" + name));
 const ours = load((name) => require(join(directory, name + ".cjs")));
 const show = theirs.util.inspect;
 
+// Node 26 has no SlowBuffer any more, packages may still use it.
+const slowBuffer = theirs.buffer.SlowBuffer ? ["buffer.SlowBuffer(2).length"] : [];
+
 const setup = `const { Buffer } = buffer; const B = (...m) => Buffer.from(...m); const E = events;`;
 const expressions = String.raw`
 B("héllo wörld €😀").toString()
@@ -126,7 +129,7 @@ Buffer.alloc(2).writeUInt8(256)
 Buffer.alloc(2).writeInt8(-129)
 util.inspect(B("abc"))
 util.inspect({ b: B("") })
-buffer.kMaxLength > 1000 && buffer.SlowBuffer(2).length
+buffer.kMaxLength > 1000
 util.format("%s %d %i %f %j %O %%", "a", "4.5", "4.5", "4.5", { a: 1 }, { b: { c: 1 } })
 util.format("%s", null, undefined, 5, "x", { a: 1 })
 util.format("a", "b", 3)
@@ -217,11 +220,14 @@ E.EventEmitter === E
 path.join("/a", "..", "b", "./c.txt") + path.extname("a.b.c") + path.relative("/a/b", "/a/c")
 querystring.stringify({ a: [1, 2], b: "c d" })
 querystring.parse("a=1&a=2&b=c+d")
-`.trim().split("\n");
+`.trim().split("\n").concat(slowBuffer);
+
+// Node 24 prints { Symbol(a): 1 }, while earlier versions print { [Symbol(a)]: 1 }.
+const normalize = (text) => text.replace(/\[(Symbol\([^)]*\))\]:/g, "$1:");
 
 async function run(modules, code) {
   try {
-    return show(await new Function(...names, `${setup} return ${code}`)(...names.map((name) => modules[name])), { depth: 9 });
+    return normalize(show(await new Function(...names, `${setup} return ${code}`)(...names.map((name) => modules[name])), { depth: 9 }));
   } catch (error) {
     return "throws " + error.name;
   }
