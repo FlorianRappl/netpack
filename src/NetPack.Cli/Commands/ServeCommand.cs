@@ -1,5 +1,6 @@
 namespace NetPack.Commands;
 
+using System.Net;
 using System.Text;
 using CommandLine;
 using Microsoft.AspNetCore.Builder;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using NetPack.Graph;
 using NetPack.Graph.Writers;
+using NetPack.Plugins;
 using NetPack.Server;
 
 [Verb("serve", HelpText = "Serves the bundled code starting at the given entry point.")]
@@ -29,6 +31,9 @@ public class ServeCommand : ICommand
 
     // The previous compile's per-module factory sources, used to diff.
     private Dictionary<int, string> _factories = new();
+
+    // What is wrong with the project, shown as long as there is nothing else to show.
+    private IReadOnlyList<BuildMessage> _errors = [];
 
     // The current server-sent-event payload consumed by the browser client.
     private volatile string _hmrMessage = ReloadMessage;
@@ -60,6 +65,9 @@ public class ServeCommand : ICommand
     [Option("banner", Default = "", HelpText = "Text placed on top of the entry JS bundle, followed by a newline, e.g. --banner \"// (c) 2026 Acme\". Empty by default.")]
     public string Banner { get; set; } = "";
 
+    [Option("target", HelpText = "What the output has to run in, e.g. es2020 or chrome100,safari15. Newer syntax is replaced; missing functions are not added. Default: esnext, i.e. no change.")]
+    public IEnumerable<string> Target { get; set; } = [];
+
     [Option("licenses", Default = "skip", HelpText = "Third-party license handling: skip (default), preamble, json, or spdx.")]
     public string Licenses { get; set; } = "skip";
 
@@ -84,15 +92,23 @@ public class ServeCommand : ICommand
     [Option("split-chunks", HelpText = "splitChunks configuration as JSON.")]
     public string? SplitChunksJson { get; set; }
 
-    private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories, HashSet<string> Scripts)> Compile()
+    private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories, HashSet<string> Scripts)> Compile(RunHooks hooks)
     {
         var file = Path.Combine(Environment.CurrentDirectory, FilePath);
         var defines = BundleCommand.ParseKeyValues(Define, "define");
         var aliases = BundleCommand.ParseKeyValues(Alias, "alias");
         var loaders = BundleCommand.ParseKeyValues(Loader, "loader");
         Console.WriteLine("[netpack] Starting build ...");
-        using var graph = await Traverse.From(file, Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css));
+        using var graph = await Traverse.From(file, Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), target: BundleCommand.ParseTarget(Target));
         var compilation = new MemoryResultWriter(graph.Context);
+
+        if (compilation.HasFailed)
+        {
+            _errors = graph.Context.Messages;
+            await hooks.Fail(new BuildFailedException(_errors));
+            return (compilation, [], []);
+        }
+
         var options = new OutputOptions
         {
             IsOptimizing = Minify,
@@ -193,8 +209,16 @@ public class ServeCommand : ICommand
             throw new InvalidOperationException("You must specify an entry point.");
         }
 
-        var initial = await Compile();
+        await using var hooks = RunHooks.For(Path.Combine(Environment.CurrentDirectory, FilePath), PresetArgs.Hooks, isDevelopment: true, isWatching: true);
+        using var interruption = new Interruption();
+        var initial = await hooks.Track(() => Compile(hooks));
         _factories = initial.Factories;
+
+        if (initial.Writer.HasFailed)
+        {
+            Console.Error.WriteLine("[netpack] Build failed: The project has errors.");
+        }
+
         using var watcher = new FileWatcher<MemoryResultWriter>(initial.Writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
 
         var address = $"http://localhost:{Port}";
@@ -202,6 +226,11 @@ public class ServeCommand : ICommand
 
         app.MapGet("/", () =>
         {
+            if (watcher.Result.HasFailed)
+            {
+                return ShowErrors();
+            }
+
             var content = GetPage(watcher.Result);
 
             if (content is null)
@@ -215,6 +244,11 @@ public class ServeCommand : ICommand
 
         app.MapGet("/{*file}", (string file) =>
         {
+            if (watcher.Result.HasFailed)
+            {
+                return ShowErrors();
+            }
+
             var original = watcher.Result.GetFile(file);
             var content = original ?? GetPage(watcher.Result);
 
@@ -235,7 +269,14 @@ public class ServeCommand : ICommand
                 Console.Clear();
             }
 
-            var result = await Compile();
+            await hooks.Invalidate();
+            var result = await hooks.Track(() => Compile(hooks));
+
+            if (result.Writer.HasFailed)
+            {
+                return result.Writer;
+            }
+
             _hmrMessage = ComputeMessage(result.Factories, result.Scripts, watcher.Result, result.Writer);
             return result.Writer;
         });
@@ -265,7 +306,17 @@ public class ServeCommand : ICommand
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
         });
 
-        await Task.Run(() => app.RunAsync());
+        await app.StartAsync();
+        await interruption.Requested;
+    }
+
+    /// <summary>The page to show if there has not been a build without errors yet. It is
+    /// replaced by the real one as soon as there is one.</summary>
+    private IResult ShowErrors()
+    {
+        var errors = string.Join("\n", _errors.Where(m => m.Severity == NetPack.Syntax.DiagnosticSeverity.Error).Select(m => WebUtility.HtmlEncode(m.ToString())));
+        var page = $"<!doctype html><title>Build failed</title><h1>Build failed</h1><pre>{errors}</pre><script>new EventSource('/netpack').addEventListener('reload', () => location.reload())</script>";
+        return Results.Content(page, "text/html", Encoding.UTF8, StatusCodes.Status500InternalServerError);
     }
 
     /// <summary>The page to show if none is asked for, i.e. the entry point.</summary>

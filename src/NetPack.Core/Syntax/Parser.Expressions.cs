@@ -289,7 +289,7 @@ public sealed partial class Parser
             else if (_options.TypeScript && Check(TokenKind.Exclamation) && !_current.PrecededByNewLine)
             {
                 // Non-null assertion `expr!` — erased.
-                Advance();
+                SkipNonNullAssertion();
             }
             else if (_options.TypeScript && Check(TokenKind.LessThan))
             {
@@ -545,7 +545,7 @@ public sealed partial class Parser
             }
             else if (_options.TypeScript && Check(TokenKind.Exclamation) && !_current.PrecededByNewLine)
             {
-                Advance(); // non-null assertion
+                SkipNonNullAssertion();
             }
             else
             {
@@ -553,6 +553,13 @@ public sealed partial class Parser
             }
         }
         return expr;
+    }
+
+    // Otherwise the slash in `a! / b` starts a regular expression, as it does after `!`.
+    private void SkipNonNullAssertion()
+    {
+        _tokenizer.RepositionAfter(_current);
+        Advance();
     }
 
     private Expression ParseParenthesized()

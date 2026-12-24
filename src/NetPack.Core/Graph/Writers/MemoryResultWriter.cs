@@ -9,6 +9,8 @@ sealed class MemoryResultWriter(BundlerContext context) : ResultWriter(context),
     private readonly ConcurrentDictionary<string, byte[]> _fs = new();
     private readonly SourcePathIndex _watchIndex = new(context);
 
+    public bool HasFailed { get; } = context.HasErrors;
+
     public byte[]? GetFile(string name)
     {
         if (_fs.TryGetValue(name, out var content))

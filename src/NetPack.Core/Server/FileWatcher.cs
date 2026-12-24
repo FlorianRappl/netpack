@@ -18,12 +18,15 @@ class FileWatcher<T> : IDisposable
     private bool _disposed;
     private TaskCompletionSource _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private T _result;
+    // The one of the latest build, even if that has failed.
+    private T _source;
 
     private readonly int _debounceMs;
 
     public FileWatcher(T result, int debounceMs = 200, string? root = null, Action<string>? invalidateDirectory = null)
     {
         _result = result;
+        _source = result;
         _debounceMs = debounceMs;
         _invalidateDirectory = invalidateDirectory;
         _root = root ?? Environment.CurrentDirectory;
@@ -79,7 +82,7 @@ class FileWatcher<T> : IDisposable
     /// </summary>
     private void WatchLinkedPackages()
     {
-        foreach (var directory in _result.Directories)
+        foreach (var directory in _source.Directories)
         {
             if (IsWithin(_root, directory) || directory.Split('/', '\\').Contains("node_modules") || FindPackage(directory) is not { } package)
             {
@@ -120,15 +123,17 @@ class FileWatcher<T> : IDisposable
     {
         if (type == WatcherChangeTypes.Changed)
         {
-            return _result.HasFile(path);
+            return _source.HasFile(path) || _result.HasFile(path);
         }
 
         _invalidateDirectory?.Invoke(path);
 
         // Might be a whole directory, for which there is no event per file.
-        return _result.HasFile(path)
-            || _result.HasDirectory(path)
-            || (Path.GetDirectoryName(path) is { } directory && _result.HasDirectory(directory));
+        return IsKnown(_source) || (!ReferenceEquals(_source, _result) && IsKnown(_result));
+
+        bool IsKnown(T files) => files.HasFile(path)
+            || files.HasDirectory(path)
+            || (Path.GetDirectoryName(path) is { } directory && files.HasDirectory(directory));
     }
 
     private void Schedule(Func<Task<T>> trigger)
@@ -204,8 +209,18 @@ class FileWatcher<T> : IDisposable
         try
         {
             Console.WriteLine("[netpack] File change detected — rebuilding ...");
-            _result = await trigger();
+            var result = await trigger();
+            _source = result;
             WatchLinkedPackages();
+
+            if (result.HasFailed)
+            {
+                // The previous result remains in use until the mistake is corrected.
+                Console.Error.WriteLine("[netpack] Rebuild failed: The project has errors.");
+                return;
+            }
+
+            _result = result;
             Console.WriteLine("[netpack] Rebuild complete.");
 
             // Signal any waiters (e.g. the dev server's Next) that a new result is ready.

@@ -8,6 +8,8 @@ sealed class DiskResultWriter(BundlerContext context, string target) : ResultWri
     private readonly string _target = target;
     private readonly SourcePathIndex _watchIndex = new(context);
 
+    public bool HasFailed { get; } = context.HasErrors;
+
     protected override Stream OpenWrite(string name)
     {
         var fileName = Path.Combine(_target, name);

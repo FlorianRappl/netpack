@@ -124,4 +124,48 @@ public class LinkedPackageTests
         Assert.Same(next, await Task.WhenAny(next, Task.Delay(5000)));
         Assert.Contains("after", GetText(watcher.Result));
     }
+
+    [Fact]
+    public async Task A_mistake_in_a_linked_package_can_be_corrected_there()
+    {
+        using var project = new TestProject(
+            ("app/package.json", "{}"),
+            ("app/main.js", "console.log('alone');"),
+            ("ui/package.json", """{ "name": "ui", "main": "index.js" }"""),
+            ("ui/index.js", "import './missing.js'; export const text = 'before';"));
+        Link(project, "app/node_modules/ui", "../../ui");
+        var failed = new TaskCompletionSource();
+
+        async Task<MemoryResultWriter> Build()
+        {
+            using var graph = await Traverse.From(project.PathOf("app/main.js"), [], [], quiet: true);
+            var writer = new MemoryResultWriter(graph.Context);
+
+            if (writer.HasFailed)
+            {
+                failed.TrySetResult();
+            }
+            else
+            {
+                await writer.WriteOut(new OutputOptions { IsOptimizing = false, IsReloading = false });
+            }
+
+            return writer;
+        }
+
+        using var watcher = new FileWatcher<MemoryResultWriter>(await Build(), 50, project.PathOf("app"));
+        watcher.Install(Build);
+        await Task.Delay(100);
+
+        // The package is only known from the build that fails.
+        var next = watcher.Next;
+        project.Edit("app/main.js", "import { text } from 'ui'; console.log(text);");
+        Assert.Same(failed.Task, await Task.WhenAny(failed.Task, Task.Delay(5000)));
+        await Task.Delay(300);
+        Assert.False(next.IsCompleted);
+
+        project.Edit("ui/index.js", "export const text = 'after';");
+        Assert.Same(next, await Task.WhenAny(next, Task.Delay(5000)));
+        Assert.Contains("after", Encoding.UTF8.GetString(watcher.Result.GetFile("main.js")!));
+    }
 }

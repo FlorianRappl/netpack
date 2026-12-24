@@ -81,8 +81,8 @@ module with different settings runs more than once by design.
 ## The module contract
 
 A hook module default-exports (or `module.exports`) an async function. It receives
-`{ hook, root, dev, options, name }` — plus `module` for the per-module hooks, and
-`files` for the asset hooks — and may return a value the bundler applies. `options`
+`{ hook, root, dev, options, name }` — plus `module` for the per-module hooks, `files`
+for the asset hooks, and `error` (the message) for `failed` and `failedModule` — and may return a value the bundler applies. `options`
 is the entry's `options` value (or `{}`), and `name` its label (if set). Unknown
 hook names are ignored with a warning.
 
@@ -163,8 +163,21 @@ commonly tap the **Emit** phase:
 | Emit | `shouldEmit`, `emit`, `additionalAssets`, `processAssets`, `afterProcessAssets`, `afterEmit` (alias `afterBundling`) |
 | Finish | `afterSeal`, `afterCompile`, `done` |
 
-The run-level hooks `invalid`, `watchClose`, `shutdown` and `failed` are
-recognized (you can register them) but reserved — they aren't fired yet.
+`run` is replaced by `watchRun` under `serve` and `bundle --watch`.
+
+Four more hooks are about the run as a whole instead of a single build:
+
+| Hook | When |
+|---|---|
+| `failed` | A build did not lead to a result, i.e. the project has errors (see `error`) or another hook has thrown. |
+| `invalid` | A change was noticed while watching, right before everything is built again. |
+| `watchClose` | Watching has ended (`serve`, `bundle --watch`), e.g. by Ctrl+C. |
+| `shutdown` | The command is about to end, no matter if it was successful. |
+
+An exception in one of these is reported, but has no other effect. They run in a process
+of their own, so use a file to share something with the hooks of a build. Pressing Ctrl+C
+again ends netpack without waiting for `watchClose` and `shutdown`. On Windows they
+are not run if another program terminates netpack, as this happens without a signal.
 
 ## .NET
 

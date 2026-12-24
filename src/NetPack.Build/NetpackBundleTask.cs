@@ -76,6 +76,22 @@ public sealed class NetpackBundleTask : Task
             Log.LogMessage(MessageImportance.High, "netpack: {0} file(s) written to '{1}'", emitted.Count, OutputDirectory);
             return true;
         }
+        catch (BuildFailedException ex)
+        {
+            foreach (var message in ex.Messages)
+            {
+                if (message.Severity == NetPack.Syntax.DiagnosticSeverity.Error)
+                {
+                    Log.LogError(null, null, null, message.FileName, message.Line, message.Column, 0, 0, "{0}", message.Text);
+                }
+                else
+                {
+                    Log.LogWarning(null, null, null, message.FileName, message.Line, message.Column, 0, 0, "{0}", message.Text);
+                }
+            }
+
+            return false;
+        }
         catch (Exception ex)
         {
             Log.LogErrorFromException(ex, showStackTrace: false);

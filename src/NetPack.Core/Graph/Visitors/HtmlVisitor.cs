@@ -93,7 +93,7 @@ class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, s
                         if (href is not null)
                         {
                             _elements.Add(element);
-                            _tasks.Add(_report(null, _current, href, default));
+                            _tasks.Add(_report(null, _current, href, new() { IsOptional = element.LocalName == "a" }));
                         }
                     }
 
@@ -124,7 +124,7 @@ class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, s
                                 case "og:video":
                                 case "og:url":
                                     _elements.Add(element);
-                                    _tasks.Add(_report(null, _current, content, default));
+                                    _tasks.Add(_report(null, _current, content, new() { IsOptional = true }));
                                     break;
 
                             }
