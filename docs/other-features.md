@@ -245,6 +245,50 @@ With no public path (the default) references stay document-relative
 applies across every output format. Only chunks that are loaded with `require` (in
 CommonJS, and UMD in Node) are still looked up next to the bundle.
 
+## Target (`--target`)
+
+By default, the output has the syntax that the code was written in. With a target, all
+syntax that is too new for it is replaced by older one that does the same:
+
+```sh
+npx netpack bundle src/index.html --target es2020
+npx netpack bundle src/index.html --target chrome100,safari15 --target firefox100
+```
+
+A target is either a version of the language (`es2018` to `es2025`, or `esnext`) or an
+engine with its version: `chrome`, `edge`, `firefox`, `safari`, `ios`, `node`, or `deno`.
+If there are several, the output works in all of them. The oldest ones are those that know
+ES2018: `chrome64`, `edge79`, `firefox57`, `safari12`, `ios12`, `node10`, and `deno1`.
+`bundle`, `serve` and `analyze` accept the option, and it applies to packages as well.
+
+| Syntax | Part of |
+| --- | --- |
+| Class fields, `#private` members, `static { }`, `#x in obj` | ES2022 |
+| `??=`, `\|\|=`, `&&=`, `1_000` | ES2021 |
+| `?.`, `??` | ES2020 |
+| `catch { }`, U+2028 and U+2029 in strings | ES2019 |
+
+A regular expression with newer syntax (e.g. `(?<=…)` or the flag `v`) becomes a call of
+`new RegExp`. It still does not work where it is not supported, but only fails when it is
+used, instead of making the whole file invalid.
+
+What cannot be replaced is an error: `await` outside of a function, and BigInt literals
+(`10n`).
+
+Some things are left alone:
+
+- **Functions and objects are not added.** `Array.prototype.at`, `structuredClone`,
+  `Promise.any` and the like need a polyfill, e.g. from `core-js`.
+- `import()` and `import.meta` depend on the [format](./output-formats.md) rather than on
+  the target.
+- Scripts that are written directly into a page are not processed. Move them to a file.
+- CSS stays as it is.
+- The `target` in the `tsconfig.json` does not have an influence on the output, apart from
+  [how fields are defined](./react-and-jsx.md#decorators).
+
+Private members become entries of a `WeakMap`, which is slower and larger than the real
+ones. So do not choose an older target than necessary.
+
 ## Banner (`--banner`)
 
 Places arbitrary text on the very first line of the entry JS bundle, followed by

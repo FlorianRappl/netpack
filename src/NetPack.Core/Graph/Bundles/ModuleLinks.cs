@@ -399,7 +399,7 @@ internal sealed class ModuleLinks
         }
     }
 
-    private static List<string> DeclaredNames(Ast.Statement declaration, List<string> names)
+    internal static List<string> DeclaredNames(Ast.Statement declaration, List<string> names)
     {
         names.Clear();
 

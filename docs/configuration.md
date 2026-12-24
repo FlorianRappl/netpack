@@ -89,11 +89,30 @@ reference **cycles are safe** — an already-seen preset is skipped.
 ## Options
 
 The keys mirror the CLI flags (camelCase where the flag is hyphenated):
-`outdir`, `minify`, `sourcemap`, `clean`, `external`, `shared`, `format`,
-`platform`, `define`, `alias`, `loader`, `entryNames`, `publicPath`,
-`conditions`, `packages`, `banner`, `licenses`, `port`, and `proxy`.
-`external`/`shared`/`conditions` are arrays; `define`/`alias`/`loader`/`proxy` are
-objects.
+
+| Key | Value |
+| --- | --- |
+| `outdir` | text |
+| `minify` | `true` or `false` |
+| `sourcemap` | `true` or `false` |
+| `clean` | `true` or `false` |
+| `external` | array |
+| `shared` | array |
+| `format` | text |
+| `platform` | text |
+| `define` | object |
+| `alias` | object |
+| `loader` | object |
+| `proxy` | object |
+| `entryNames` | text |
+| `publicPath` | text |
+| `conditions` | array |
+| `packages` | text |
+| `target` | array |
+| `banner` | text |
+| `licenses` | text |
+| `port` | number |
+
 See
 [Getting started](./getting-started.md) and [Other features](./other-features.md)
 for what each does.

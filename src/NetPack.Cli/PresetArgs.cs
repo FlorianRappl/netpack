@@ -29,11 +29,22 @@ static class PresetArgs
         {
             "outdir", "minify", "sourcemap", "clean", "external", "shared", "format",
             "platform", "define", "alias", "loader", "entry-names", "public-path",
-            "conditions", "packages", "banner", "licenses", "css", "split-chunks",
+            "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
-            "minify", "external", "shared", "define", "alias", "loader", "banner", "licenses", "css", "port", "proxy",
+            "minify",
+            "external",
+            "shared",
+            "define",
+            "alias",
+            "loader",
+            "proxy",
+            "target",
+            "banner",
+            "licenses",
+            "css",
+            "port",
         },
         ["preview"] = new(StringComparer.Ordinal)
         {
@@ -41,7 +52,7 @@ static class PresetArgs
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
-            "external", "shared", "banner", "licenses", "css", "port",
+            "external", "shared", "target", "banner", "licenses", "css", "port",
         },
     };
 
@@ -266,12 +277,13 @@ static class PresetArgs
 
         if (o.External is { Count: > 0 }) yield return ("external", Repeat("--external", o.External));
         if (o.Shared is { Count: > 0 }) yield return ("shared", Repeat("--shared", o.Shared));
+        if (o.Target is { Count: > 0 }) yield return ("target", Repeat("--target", o.Target));
         if (o.Conditions is { Count: > 0 }) yield return ("conditions", Repeat("--conditions", o.Conditions));
 
         if (o.Define is { Count: > 0 }) yield return ("define", Pairs("--define", o.Define));
         if (o.Alias is { Count: > 0 }) yield return ("alias", Pairs("--alias", o.Alias));
-        if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
+        if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
     }
 
     private static string[] Repeat(string flag, IEnumerable<string> values)

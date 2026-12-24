@@ -101,12 +101,13 @@ public static class Presets
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
             result.Conditions ??= c.Conditions;
+            result.Target ??= c.Target;
             result.Packages ??= c.Packages;
             result.Banner ??= c.Banner;
             result.Licenses ??= c.Licenses;
             result.Css ??= c.Css;
-            result.Port ??= c.Port;
             result.Proxy ??= c.Proxy;
+            result.Port ??= c.Port;
             result.SplitChunks ??= c.SplitChunks;
 
             // Merge variants: same-name variants from different presets combine
@@ -150,12 +151,13 @@ public static class Presets
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,
             Conditions = overrides.Conditions ?? base_.Conditions,
+            Target = overrides.Target ?? base_.Target,
             Packages = overrides.Packages ?? base_.Packages,
             Banner = overrides.Banner ?? base_.Banner,
             Licenses = overrides.Licenses ?? base_.Licenses,
             Css = overrides.Css ?? base_.Css,
-            Port = overrides.Port ?? base_.Port,
             Proxy = overrides.Proxy ?? base_.Proxy,
+            Port = overrides.Port ?? base_.Port,
             SplitChunks = overrides.SplitChunks ?? base_.SplitChunks,
         };
     }

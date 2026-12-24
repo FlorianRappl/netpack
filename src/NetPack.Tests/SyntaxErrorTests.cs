@@ -81,6 +81,8 @@ public class SyntaxErrorTests
     [InlineData("a.js", "\uFEFFconsole.log(1)")]
     [InlineData("a.ts", "interface A { a: string }\ndeclare module 'x' { export const y: number }")]
     [InlineData("a.jsx", "const e = <div>a &nbsp; {/* b */}</div>;")]
+    [InlineData("a.ts", "f(a! / b, new C! / 2, a!\n/ b, a!.b! / 1); const c = !/x/.test(d);")]
+    [InlineData("a.tsx", "const e = [<A<string>/>, <A<string> />];")]
     public async Task Says_nothing_if_all_is_fine(string name, string source)
         => Assert.Equal("", await GetErrors(quiet: false, (name, source)));
 

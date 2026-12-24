@@ -15,14 +15,14 @@ public class PreviewCommand : ICommand
     [Value(0, Default = "dist", HelpText = "The directory containing the production build.")]
     public string Directory { get; set; } = "dist";
 
+    [Option("proxy", HelpText = "Forward requests to another server, e.g. --proxy /api=http://localhost:5000.")]
+    public IEnumerable<string> Proxy { get; set; } = [];
+
     [Option("port", Default = 4173, HelpText = "The port to preview on.")]
     public int Port { get; set; } = 4173;
 
     [Option("host", Default = "localhost", HelpText = "The host to bind to.")]
     public string Host { get; set; } = "localhost";
-
-    [Option("proxy", HelpText = "Forward requests to another server, e.g. --proxy /api=http://localhost:5000.")]
-    public IEnumerable<string> Proxy { get; set; } = [];
 
     public Task Run()
     {

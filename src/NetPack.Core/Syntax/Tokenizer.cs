@@ -54,6 +54,12 @@ public sealed class Tokenizer
         _options = options.Equals(default(TokenizerOptions)) ? TokenizerOptions.Default : options;
     }
 
+    /// <summary>
+    /// Forgets the errors found at (or after) a position, for when it turns out that the
+    /// text there has to be scanned differently.
+    /// </summary>
+    internal void DiscardErrors(int position) => _diagnostics.RemoveAll(m => m.Position >= position);
+
     /// <summary>Diagnostics accumulated during tolerant scanning.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics => _diagnostics;
 

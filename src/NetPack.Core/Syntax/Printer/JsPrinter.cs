@@ -15,6 +15,10 @@ public readonly record struct PrinterOptions
     /// the whitespace-level minification NetPack applies for optimized builds.</summary>
     public bool Minify { get; init; }
 
+    /// <summary>Escape U+2028 and U+2029 in strings, which used to be line breaks even there
+    /// (before ES2019).</summary>
+    internal bool EscapeSeparators { get; init; }
+
     public static PrinterOptions Pretty => new() { Minify = false };
     public static PrinterOptions Compact => new() { Minify = true };
 }
@@ -29,6 +33,7 @@ public sealed class JsPrinter
 {
     private readonly StringBuilder _sb = new();
     private readonly bool _min;
+    private readonly bool _escapeSeparators;
     private int _indent;
 
     // Source-map state (only tracked when a builder is attached). A part of the output
@@ -50,6 +55,7 @@ public sealed class JsPrinter
     public JsPrinter(PrinterOptions options = default, SourceMapBuilder? map = null)
     {
         _min = options.Minify;
+        _escapeSeparators = options.EscapeSeparators;
         _map = map;
         _tracks = map is not null;
     }
@@ -60,6 +66,7 @@ public sealed class JsPrinter
     private JsPrinter(JsPrinter parent)
     {
         _min = parent._min;
+        _escapeSeparators = parent._escapeSeparators;
         _indent = parent._indent;
         _tracks = parent._tracks;
         _mappings = _tracks ? [] : null;
@@ -1590,7 +1597,7 @@ public sealed class JsPrinter
 
     private void PrintString(string value)
     {
-        if (!value.AsSpan().ContainsAny(_special))
+        if (!value.AsSpan().ContainsAny(_special) && !(_escapeSeparators && value.AsSpan().ContainsAny('\u2028', '\u2029')))
         {
             Write('"');
             Write(value);
@@ -1611,6 +1618,8 @@ public sealed class JsPrinter
                 case '\t': sb.Append("\\t"); break;
                 case '\b': sb.Append("\\b"); break;
                 case '\f': sb.Append("\\f"); break;
+                case '\u2028' when _escapeSeparators: sb.Append("\\u2028"); break;
+                case '\u2029' when _escapeSeparators: sb.Append("\\u2029"); break;
                 default: AppendCharacter(sb, value, i); break;
             }
         }

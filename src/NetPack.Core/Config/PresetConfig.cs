@@ -53,15 +53,16 @@ public class BasePresetConfig
 
     [JsonPropertyName("packages")] public string? Packages { get; set; }
 
+    [JsonPropertyName("target")] public List<string>? Target { get; set; }
     [JsonPropertyName("banner")] public string? Banner { get; set; }
 
     [JsonPropertyName("licenses")] public string? Licenses { get; set; }
 
     [JsonPropertyName("css")] public string? Css { get; set; }
 
-    [JsonPropertyName("port")] public int? Port { get; set; }
-
     [JsonPropertyName("proxy")] public Dictionary<string, string>? Proxy { get; set; }
+
+    [JsonPropertyName("port")] public int? Port { get; set; }
 
     [JsonPropertyName("splitChunks")] public SplitChunksConfig? SplitChunks { get; set; }
 }
