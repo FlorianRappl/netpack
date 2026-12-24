@@ -40,9 +40,12 @@ class JsVisitor(
     private bool _hasTopLevelAwait;
     private bool _usesExportsObject;
     private bool _isEsModule;
+    private ImportExpression? _caught;
     // Nesting of functions, and of those among them that bind their own `require`.
     private int _functions;
     private int _ownRequires;
+    // Nesting of `try` blocks whose errors are caught.
+    private int _attempts;
 
     /// <summary>Whether the module is a JSON file (see <see cref="JsFragment.IsJson"/>).</summary>
     public bool IsJson { get; init; }
@@ -293,6 +296,22 @@ class JsVisitor(
         return base.VisitIfStatement(node);
     }
 
+    protected override AstNode VisitTryStatement(TryStatement node)
+    {
+        // Packages look for optional dependencies like this.
+        if (node.Handler is null)
+        {
+            return base.VisitTryStatement(node);
+        }
+
+        _attempts++;
+        node.Block = Ch(node.Block);
+        _attempts--;
+        node.Handler = Ch(node.Handler);
+        node.Finalizer = ChOpt(node.Finalizer);
+        return node;
+    }
+
     protected override AstNode VisitExportAllDeclaration(ExportAllDeclaration node)
     {
         _elements.Add(node);
@@ -418,7 +437,7 @@ class JsVisitor(
         if (StaticString(node.Source) is { } specifier)
         {
             _elements.Add(node);
-            _tasks.Add(_report(null, _current, specifier, new() { Attributes = GetAttributes(node.Options) }));
+            _tasks.Add(_report(null, _current, specifier, new() { Attributes = GetAttributes(node.Options), IsOptional = _attempts > 0 || _caught == node }));
             return base.VisitImportExpression(node);
         }
 
@@ -608,7 +627,7 @@ class JsVisitor(
             if (StaticString(node.Arguments[0]) is { } specifier)
             {
                 _elements.Add(node);
-                _tasks.Add(_reportRequire(_bundle, _current, specifier, default));
+                _tasks.Add(_reportRequire(_bundle, _current, specifier, new() { IsOptional = _attempts > 0 }));
             }
             else if (TryExpandContext(node.Arguments[0], dynamic: false) is { } expanded)
             {
@@ -626,6 +645,12 @@ class JsVisitor(
 
             RewriteList(node.Arguments);
             return node;
+        }
+
+        // `import("./a").catch(…)`
+        if (node.Callee is MemberExpression { Computed: false, Property: Identifier { Name: "catch" }, Object: ImportExpression import })
+        {
+            _caught = import;
         }
 
         switch (GetCalleeName(node.Callee))

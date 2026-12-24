@@ -38,30 +38,57 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private bool _quiet;
     private int _nextPostOrderIndex;
 
+    /// <summary>
+    /// Runs one of the compilers that need Node. The details of a failure are printed over
+    /// there, where they are known, so this only takes note of it.
+    /// </summary>
+    private async Task<JsonDocument> Transpile(string command, string file, params List<string> args)
+    {
+        var result = await _njs.RunCommand(command, args);
+
+        if (result.RootElement.ValueKind == JsonValueKind.Null)
+        {
+            _context.AddMessage(new BuildMessage(DiagnosticSeverity.Error, $"The {command} command failed.", file));
+        }
+
+        return result;
+    }
+
+    private void Report(BuildMessage message, string text)
+    {
+        _context.AddMessage(message);
+
+        if (!_quiet)
+        {
+            var severity = message.Severity == DiagnosticSeverity.Error ? "error" : "warning";
+            Console.Error.WriteLine($"[netpack] {severity}: {text}");
+        }
+    }
+
     private async Task<string> TranspileSass(string content, string file)
     {
-        var result = await _njs.RunCommand("sass", content, file);
+        var result = await Transpile("sass", file, content, file);
         var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
         return sass?.Css ?? "";
     }
 
     private async Task<string> TranspileLess(string content, string file)
     {
-        var result = await _njs.RunCommand("less", content, file);
+        var result = await Transpile("less", file, content, file);
         var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
         return sass?.Css ?? "";
     }
 
     private async Task<string> TranspilePostCss(string content, string file)
     {
-        var result = await _njs.RunCommand("postcss", content, file);
+        var result = await Transpile("postcss", file, content, file);
         var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
         return sass?.Css ?? "";
     }
 
     private async Task<string> TranspileCodegen(string file)
     {
-        var result = await _njs.RunCommand("codegen", file);
+        var result = await Transpile("codegen", file, file);
         return result.Deserialize(SourceGenerationContext.Default.String) ?? "";
     }
 
@@ -1437,10 +1464,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             case "css":
                 return StyleSheetLoader;
             default:
-                if (!_quiet)
-                {
-                    Console.Error.WriteLine("[netpack] warning: The type '{0}', which '{1}' requests for '{2}', is not known.", type, parent.FileName, name);
-                }
+                var unknown = $"The type '{type}', which '{parent.FileName}' requests for '{name}', is not known.";
+                Report(new BuildMessage(DiagnosticSeverity.Warning, unknown, parent.FileName), unknown);
 
                 return null;
         }
@@ -1474,9 +1499,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (found is null)
             {
-                if (!_quiet && !Directory.Exists(file))
+                if (!Directory.Exists(file))
                 {
-                    Console.Error.WriteLine("[netpack] warning: '{0}' refers to '{1}', which does not exist. The URL is left as it is.", parent.FileName, url);
+                    var missing = $"'{parent.FileName}' refers to '{url}', which does not exist. The URL is left as it is.";
+                    Report(new BuildMessage(DiagnosticSeverity.Warning, missing, parent.FileName), missing);
                 }
 
                 return null;
@@ -1679,11 +1705,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 return AddExternalReference(parent, builtin, variant.Attributes, isLazy: bundle is null);
             }
 
-            if (!_quiet)
-            {
-                Console.Error.WriteLine("[netpack] error: failed to process '{0}': {1}", parent.FileName, err.Message);
-            }
-
+            // An absolute URL in a page or stylesheet may as well be known to the server.
+            var isOptional = variant.IsOptional || (parent.Type is ".css" or ".html" && name.StartsWith('/'));
+            Report(
+                new BuildMessage(isOptional ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error, err.Message, parent.FileName),
+                $"failed to process '{parent.FileName}': {err.Message}");
             return null;
         }
     }
@@ -1708,9 +1734,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return await AddToBundle(bundle, file);
         }
 
-        if (!_quiet && !IsPublicFile(name))
+        if (!IsPublicFile(name))
         {
-            Console.Error.WriteLine("[netpack] error: failed to process '{0}': Could not find the stylesheet '{1}'.", parent.FileName, name);
+            var missing = $"Could not find the stylesheet '{name}'.";
+            Report(
+                new BuildMessage(name.StartsWith('/') ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error, missing, parent.FileName),
+                $"failed to process '{parent.FileName}': {missing}");
         }
 
         return null;
@@ -1958,7 +1987,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         using var source = new StreamReader(stream);
         var css = await source.ReadToEndAsync();
         var (imports, start) = CssReferences.ReadImports(css);
-        var sheet = CssWriter.Parse(css[start..], _browser);
+        var sheet = CssWriter.Parse(css[start..]);
         var visitor = new CssVisitor(bundle, current, ProcessReference, ProcessStyleImport);
         var fragment = await visitor.FindChildren(sheet, imports);
 
@@ -2002,7 +2031,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private async Task ProcessSvelte(Node current, byte[] bytes, Bundle bundle)
     {
         var content = Encoding.UTF8.GetString(bytes);
-        var response = await _njs.RunCommand("svelte", content, current.FileName);
+        var response = await Transpile("svelte", current.FileName, content, current.FileName);
         var result = response.Deserialize(SourceGenerationContext.Default.SvelteCommandResult);
         var source = result?.Js ?? "";
         var fragment = await ParseJsModule(bundle, current, source);
@@ -2191,7 +2220,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     private string ScopeVueStyle(string css, string scopeAttribute)
-        => CssModules.ApplyScope(CssWriter.Parse(css, _browser), scopeAttribute);
+        => CssModules.ApplyScope(CssWriter.Parse(css), scopeAttribute);
 
     private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null)
     {
@@ -2229,6 +2258,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private void ReportSyntaxErrors(Node current, Syntax.Ast.SourceFile ast)
     {
+        foreach (var diagnostic in ast.Diagnostics)
+        {
+            _context.AddMessage(new BuildMessage(diagnostic.Severity, diagnostic.Message, current.FileName, diagnostic.Line, diagnostic.Column));
+        }
+
         if (_quiet || ast.Diagnostics.Count == 0)
         {
             return;
@@ -2363,14 +2397,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (isModule)
             {
-                (map, css) = CssModules.Rewrite(CssWriter.Parse(css, _browser), relative, hashClasses: true);
+                (map, css) = CssModules.Rewrite(CssWriter.Parse(css), relative, hashClasses: true);
 
-                sheets?.SetHashed(node, css, references, m => CssWriter.Parse(m, _browser));
+                sheets?.SetHashed(node, css, references, m => CssWriter.Parse(m));
 
                 if (isShared)
                 {
                     var urls = references.Select((m, i) => (m, i)).ToDictionary(m => CssWriter.GetReferenceName(m.i), m => m.m);
-                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css, _browser), urls)
+                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css), urls)
                     {
                         ContentHash = Hash.OfContent(bundle.Name, css),
                     };
@@ -2493,9 +2527,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Those of TypeScript do not exist in JavaScript.
         var isKnown = DecoratorLowering.Lower(ast, options.TypeScript ? _context.Decorators : default);
 
-        if (!isKnown && !_quiet)
+        if (!isKnown)
         {
-            Console.Error.WriteLine("[netpack] warning: The decorators for parameters in '{0}' are ignored, as they require the option 'experimentalDecorators' in the tsconfig.json.", current.FileName);
+            var ignored = $"The decorators for parameters in '{current.FileName}' are ignored, as they require the option 'experimentalDecorators' in the tsconfig.json.";
+            Report(new BuildMessage(DiagnosticSeverity.Warning, ignored, current.FileName), ignored);
         }
     }
 
@@ -2745,7 +2780,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private async Task<string> CompileSolid(string content, string file)
     {
-        var response = await _njs.RunCommand("solid", content, file);
+        var response = await Transpile("solid", file, content, file);
         var result = response.Deserialize(SourceGenerationContext.Default.SolidCommandResult);
         return result?.Js ?? "";
     }

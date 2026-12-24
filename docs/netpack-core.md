@@ -52,6 +52,10 @@ await Bundler.WriteToDirectoryAsync("src/index.html", "dist",
     new BundleOptions { Minify = true, SourceMaps = true });
 ```
 
+If the project has errors, `WriteToDirectoryAsync` throws a `BuildFailedException` and
+writes nothing. `BundleAsync` returns what it has got; look at `result.Success` before
+using it. Either way `Messages` contains the errors and warnings with file and position.
+
 `BundleResult` exposes `Files` (the emitted-file report — name, size, module
 count) and `Outputs` (a `name → byte[]` map of the contents).
 

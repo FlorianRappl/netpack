@@ -97,6 +97,8 @@ public class BundleCommand : ICommand
     [Option("split-chunks", HelpText = "splitChunks configuration as JSON, e.g. --split-chunks '{\"cacheGroups\":{\"vendors\":{\"test\":\"**/node_modules/**\",\"name\":\"vendors\"}}}'.")]
     public string? SplitChunksJson { get; set; }
 
+    private bool _isCleaned;
+
     private static bool ParsePackages(string packages) => packages.ToLowerInvariant() switch
     {
         "external" => true,
@@ -207,17 +209,15 @@ public class BundleCommand : ICommand
 
         var platform = ParsePlatform(Platform);
 
-        if (Clean)
-        {
-            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
-        }
-
-        Directory.CreateDirectory(outdir);
-
         var writer = await BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
 
         if (Watch)
         {
+            if (writer.HasFailed)
+            {
+                Console.Error.WriteLine("[netpack] Build failed: The project has errors.");
+            }
+
             using var watcher = new FileWatcher<DiskResultWriter>(writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
             watcher.Install(() =>
             {
@@ -253,6 +253,20 @@ public class BundleCommand : ICommand
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css));
         var result = new DiskResultWriter(graph.Context, outdir);
+
+        if (graph.Context.HasErrors)
+        {
+            // Nothing is written, so that the output of an earlier build stays usable.
+            return Watch ? result : throw new BuildFailedException(graph.Context.Messages);
+        }
+
+        if (Clean && !_isCleaned)
+        {
+            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
+            _isCleaned = true;
+        }
+
+        Directory.CreateDirectory(outdir);
         var emitted = await result.WriteOut(options);
         watch.Stop();
 

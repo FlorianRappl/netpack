@@ -1,5 +1,6 @@
 namespace NetPack.Commands;
 
+using System.Net;
 using System.Text;
 using CommandLine;
 using Microsoft.AspNetCore.Builder;
@@ -29,6 +30,9 @@ public class ServeCommand : ICommand
 
     // The previous compile's per-module factory sources, used to diff.
     private Dictionary<int, string> _factories = new();
+
+    // What is wrong with the project, shown as long as there is nothing else to show.
+    private IReadOnlyList<BuildMessage> _errors = [];
 
     // The current server-sent-event payload consumed by the browser client.
     private volatile string _hmrMessage = ReloadMessage;
@@ -93,6 +97,13 @@ public class ServeCommand : ICommand
         Console.WriteLine("[netpack] Starting build ...");
         using var graph = await Traverse.From(file, Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css));
         var compilation = new MemoryResultWriter(graph.Context);
+
+        if (compilation.HasFailed)
+        {
+            _errors = graph.Context.Messages;
+            return (compilation, [], []);
+        }
+
         var options = new OutputOptions
         {
             IsOptimizing = Minify,
@@ -195,6 +206,12 @@ public class ServeCommand : ICommand
 
         var initial = await Compile();
         _factories = initial.Factories;
+
+        if (initial.Writer.HasFailed)
+        {
+            Console.Error.WriteLine("[netpack] Build failed: The project has errors.");
+        }
+
         using var watcher = new FileWatcher<MemoryResultWriter>(initial.Writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
 
         var address = $"http://localhost:{Port}";
@@ -202,6 +219,11 @@ public class ServeCommand : ICommand
 
         app.MapGet("/", () =>
         {
+            if (watcher.Result.HasFailed)
+            {
+                return ShowErrors();
+            }
+
             var content = GetPage(watcher.Result);
 
             if (content is null)
@@ -215,6 +237,11 @@ public class ServeCommand : ICommand
 
         app.MapGet("/{*file}", (string file) =>
         {
+            if (watcher.Result.HasFailed)
+            {
+                return ShowErrors();
+            }
+
             var original = watcher.Result.GetFile(file);
             var content = original ?? GetPage(watcher.Result);
 
@@ -236,6 +263,12 @@ public class ServeCommand : ICommand
             }
 
             var result = await Compile();
+
+            if (result.Writer.HasFailed)
+            {
+                return result.Writer;
+            }
+
             _hmrMessage = ComputeMessage(result.Factories, result.Scripts, watcher.Result, result.Writer);
             return result.Writer;
         });
@@ -266,6 +299,15 @@ public class ServeCommand : ICommand
         });
 
         await Task.Run(() => app.RunAsync());
+    }
+
+    /// <summary>The page to show if there has not been a build without errors yet. It is
+    /// replaced by the real one as soon as there is one.</summary>
+    private IResult ShowErrors()
+    {
+        var errors = string.Join("\n", _errors.Where(m => m.Severity == NetPack.Syntax.DiagnosticSeverity.Error).Select(m => WebUtility.HtmlEncode(m.ToString())));
+        var page = $"<!doctype html><title>Build failed</title><h1>Build failed</h1><pre>{errors}</pre><script>new EventSource('/netpack').addEventListener('reload', () => location.reload())</script>";
+        return Results.Content(page, "text/html", Encoding.UTF8, StatusCodes.Status500InternalServerError);
     }
 
     /// <summary>The page to show if none is asked for, i.e. the entry point.</summary>

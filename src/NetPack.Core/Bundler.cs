@@ -81,7 +81,14 @@ public sealed record BundleOptions
 }
 
 /// <summary>The result of a bundle: emitted-file metadata plus each file's bytes.</summary>
-public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDictionary<string, byte[]> Outputs);
+public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDictionary<string, byte[]> Outputs)
+{
+    /// <summary>What was wrong with the project, both errors and warnings.</summary>
+    public IReadOnlyList<BuildMessage> Messages { get; init; } = [];
+
+    /// <summary>False if there was an error, in which case the outputs are incomplete.</summary>
+    public bool Success => Messages.All(m => m.Severity != Syntax.DiagnosticSeverity.Error);
+}
 
 /// <summary>
 /// The public entry point for using netpack as a library. Bundles a project
@@ -112,7 +119,8 @@ public static class Bundler
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
         splitChunks: options.SplitChunks, cssMode: options.Css);
 
-    /// <summary>Bundles the project and returns every emitted file in memory.</summary>
+    /// <summary>Bundles the project and returns every emitted file in memory. Check
+    /// <see cref="BundleResult.Success"/> before making use of them.</summary>
     public static async Task<BundleResult> BundleAsync(string entryPath, BundleOptions? options = null)
     {
         options ??= new BundleOptions();
@@ -120,17 +128,25 @@ public static class Bundler
         var writer = new MemoryResultWriter(graph.Context);
         var files = await writer.WriteOut(ToOutputOptions(options));
         var outputs = files.ToDictionary(file => file.Name, file => writer.GetFile(file.Name) ?? []);
-        return new BundleResult(files, outputs);
+        return new BundleResult(files, outputs) { Messages = graph.Context.Messages };
     }
 
     /// <summary>Bundles the project and writes every emitted file to
     /// <paramref name="outputDirectory"/> (created if it does not exist),
     /// returning the emitted-file report.</summary>
+    /// <exception cref="BuildFailedException">The project has errors. Nothing is written
+    /// then, so whatever was in the directory before stays as it is.</exception>
     public static async Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
         string entryPath, string outputDirectory, BundleOptions? options = null)
     {
         options ??= new BundleOptions();
         using var graph = await BuildGraph(entryPath, options);
+
+        if (graph.Context.HasErrors)
+        {
+            throw new BuildFailedException(graph.Context.Messages);
+        }
+
         Directory.CreateDirectory(outputDirectory);
         var outputOpts = ToOutputOptions(options);
         var writer = new DiskResultWriter(graph.Context, outputDirectory);
