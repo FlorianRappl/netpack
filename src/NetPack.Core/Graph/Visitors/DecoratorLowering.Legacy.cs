@@ -149,7 +149,7 @@ internal sealed partial class DecoratorLowering
 
     private Expression GetType(TypeRange? range, bool isRest = false)
     {
-        var type = range is { } position ? _ast.Source[position.Start..position.End] : null;
+        var type = range is { } position ? Ast.Source[position.Start..position.End] : null;
         var name = TypeMetadata.GetName(type, isRest);
 
         switch (name)
