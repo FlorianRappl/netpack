@@ -142,14 +142,16 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   define?: Record<string, string>;
   /** Import-specifier rewrites, e.g. `{ react: "preact/compat" }`. */
   alias?: Record<string, string>;
-  /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
   provide?: Record<string, string>;
+  /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   loader?: Record<string, string>;
   /** Naming template with `[name]`/`[hash]`, e.g. "[name]-[hash]". */
   entryNames?: string;
   /** Base path/URL prepended to references to emitted files. */
   publicPath?: string;
+  /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
+  target?: string | string[];
   /** Text placed on top of the entry JS bundle, followed by a newline. */
   banner?: string;
   /** Third-party license handling (default "skip"). */
@@ -179,6 +181,8 @@ export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions 
   /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
   provide?: Record<string, string>;
   loader?: Record<string, string>;
+  /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
+  target?: string | string[];
   /** Text placed on top of the entry JS bundle, followed by a newline. */
   banner?: string;
   /** How imported CSS is referenced (default "auto"). */
@@ -264,7 +268,7 @@ function buildArgs(options: Record<string, unknown>): string[] {
 
 const MARK_START = /\[netpack\] (?:Starting build|Bundling '|File change detected)/;
 const MARK_DONE = /\[netpack\] (?:Everything bundled!|Rebuild complete\.|Emitted \d|Nothing was emitted\.)/;
-const MARK_FAIL = /\[netpack\] Rebuild failed:?\s*(.*)$/;
+const MARK_FAIL = /\[netpack\] (?:Build|Rebuild) failed:?\s*(.*)$/;
 const MARK_DURATION = /\bin (\d+) ms\b/;
 
 function hasEvents(e?: BuildEvents): boolean {

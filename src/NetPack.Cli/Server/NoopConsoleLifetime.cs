@@ -2,27 +2,10 @@ namespace NetPack.Server;
 
 using Microsoft.Extensions.Hosting;
 
-sealed class NoopConsoleLifetime : IHostLifetime, IDisposable
+/// <summary>Leaves it to the command to react to Ctrl+C (see <see cref="Interruption"/>).</summary>
+sealed class NoopConsoleLifetime : IHostLifetime
 {
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        return Task.CompletedTask;
-    }
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task WaitForStartAsync(CancellationToken cancellationToken)
-    {
-        Console.CancelKeyPress += OnCancelKeyPressed;
-        return Task.CompletedTask;
-    }
-
-    private void OnCancelKeyPressed(object? sender, ConsoleCancelEventArgs e)
-    {
-        e.Cancel = true;
-        Task.Run(() => Environment.Exit(0));
-    }
-
-    public void Dispose()
-    {
-        Console.CancelKeyPress -= OnCancelKeyPressed;
-    }
+    public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

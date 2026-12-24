@@ -1,10 +1,10 @@
 namespace NetPack.Commands;
 
 using System.Diagnostics;
-using System.Threading;
 using CommandLine;
 using NetPack.Graph;
 using NetPack.Graph.Writers;
+using NetPack.Plugins;
 using NetPack.Server;
 
 [Verb("bundle", HelpText = "Bundles the code starting at the given entry point.")]
@@ -67,6 +67,9 @@ public class BundleCommand : ICommand
     [Option("banner", Default = "", HelpText = "Text placed on top of the entry JS bundle, followed by a newline, e.g. --banner \"// (c) 2026 Acme\". Empty by default.")]
     public string Banner { get; set; } = "";
 
+    [Option("target", HelpText = "What the output has to run in, e.g. es2020 or chrome100,safari15. Newer syntax is replaced; missing functions are not added. Default: esnext, i.e. no change.")]
+    public IEnumerable<string> Target { get; set; } = [];
+
     [Option("licenses", Default = "skip", HelpText = "Third-party license handling: skip (default), preamble (keep legal comments in each bundle head), json (write licenses.json), or spdx (write licenses.spdx).")]
     public string Licenses { get; set; } = "skip";
 
@@ -100,12 +103,26 @@ public class BundleCommand : ICommand
     [Option("split-chunks", HelpText = "splitChunks configuration as JSON, e.g. --split-chunks '{\"cacheGroups\":{\"vendors\":{\"test\":\"**/node_modules/**\",\"name\":\"vendors\"}}}'.")]
     public string? SplitChunksJson { get; set; }
 
+    private bool _isCleaned;
+
     private static bool ParsePackages(string packages) => packages.ToLowerInvariant() switch
     {
         "external" => true,
         "bundle" or "" => false,
         _ => throw new InvalidOperationException($"Unknown --packages '{packages}'. Available: bundle, external."),
     };
+
+    internal static SyntaxTarget ParseTarget(IEnumerable<string> targets)
+    {
+        try
+        {
+            return SyntaxTarget.Parse(targets);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+    }
 
     /// <summary>Parses repeated <c>key=value</c> option entries (split on the
     /// first <c>=</c>) into a dictionary; later entries win on duplicate keys.</summary>
@@ -210,35 +227,39 @@ public class BundleCommand : ICommand
 
         var platform = ParsePlatform(Platform);
 
-        if (Clean)
+        await using var hooks = RunHooks.For(file, PresetArgs.Hooks, isWatching: Watch);
+        using var interruption = Watch ? new Interruption() : null;
+
+        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
+
+        var writer = await Build();
+
+        if (interruption is not null)
         {
-            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
-        }
+            if (writer.HasFailed)
+            {
+                Console.Error.WriteLine("[netpack] Build failed: The project has errors.");
+            }
 
-        Directory.CreateDirectory(outdir);
-
-        var writer = await BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
-
-        if (Watch)
-        {
             using var watcher = new FileWatcher<DiskResultWriter>(writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
-            watcher.Install(() =>
+            watcher.Install(async () =>
             {
                 if (ClearScreen)
                 {
                     Console.Clear();
                 }
 
-                return BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
+                await hooks.Invalidate();
+                return await Build();
             });
             Console.WriteLine();
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
-            await Task.Delay(Timeout.Infinite);
+            await interruption.Requested;
         }
     }
 
     private async Task<DiskResultWriter> BuildOnce(
-        string file, string outdir, OutputOptions options,
+        RunHooks hooks, string file, string outdir, OutputOptions options,
         IReadOnlyDictionary<string, string> defines, IReadOnlyDictionary<string, string> aliases,
         IReadOnlyDictionary<string, string> loaders, bool externalPackages, NetPack.Graph.Platform platform,
         NetPack.Config.SplitChunksConfig? splitChunks)
@@ -249,13 +270,35 @@ public class BundleCommand : ICommand
         using var graph = await Traverse.From(
             file, Externals, Shared, platform: platform,
             defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders,
-            conditions: Conditions, externalPackages: externalPackages,
+            conditions: Conditions, externalPackages: externalPackages, target: ParseTarget(Target),
             moduleIds: Watch ? _moduleIds : null, directoryFiles: Watch ? _resolutionCache : null,
             // Filling these is only worth it if there is going to be another build.
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
-            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), provide: ParseKeyValues(Provide, "provide"));
+            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"));
         var result = new DiskResultWriter(graph.Context, outdir);
+
+        if (graph.Context.HasErrors)
+        {
+            // Nothing is written, so that the output of an earlier build stays usable.
+            var error = new BuildFailedException(graph.Context.Messages);
+
+            if (!Watch)
+            {
+                throw error;
+            }
+
+            await hooks.Fail(error);
+            return result;
+        }
+
+        if (Clean && !_isCleaned)
+        {
+            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
+            _isCleaned = true;
+        }
+
+        Directory.CreateDirectory(outdir);
         var emitted = await result.WriteOut(options);
         watch.Stop();
 
