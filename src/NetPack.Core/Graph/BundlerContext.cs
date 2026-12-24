@@ -75,6 +75,9 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// </summary>
     public string? JsxFactory { get; set; }
 
+    /// <summary>What the output has to run in, see <c>--target</c>.</summary>
+    public SyntaxTarget Target { get; set; } = SyntaxTarget.Latest;
+
     /// <summary>
     /// Project-wide JSX fragment factory from <c>tsconfig.json</c>
     /// (<c>compilerOptions.jsxFragmentFactory</c>). See <see cref="JsxFactory"/>.
@@ -124,6 +127,21 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// <c>solid-js</c> is a dependency and <c>react</c> is not.
     /// </summary>
     public bool UseSolid { get; set; }
+
+    private readonly ConcurrentQueue<BuildMessage> _messages = [];
+    private volatile bool _hasErrors;
+
+    /// <summary>The errors and warnings found so far, whether they were printed or not.</summary>
+    public IReadOnlyList<BuildMessage> Messages => [.. _messages];
+
+    /// <summary>Whether something is wrong with the project, i.e. the output would not work.</summary>
+    public bool HasErrors => _hasErrors;
+
+    internal void AddMessage(BuildMessage message)
+    {
+        _messages.Enqueue(message);
+        _hasErrors |= message.Severity == NetPack.Syntax.DiagnosticSeverity.Error;
+    }
 
     public ConcurrentDictionary<Node, Asset> Assets = [];
 

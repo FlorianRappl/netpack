@@ -29,4 +29,11 @@ internal readonly record struct ReferenceOptions(int? Width = null, int? Height 
 
     /// <summary>The import attributes, if there are any.</summary>
     public IReadOnlyList<ImportAttribute>? Attributes { get; init; }
+
+    /// <summary>
+    /// Whether the module can do without it, e.g. a <c>require</c> within a <c>try</c>, or
+    /// a link to something that may be provided by the server. If it is missing, that is
+    /// worth a warning but not an error.
+    /// </summary>
+    public bool IsOptional { get; init; }
 }

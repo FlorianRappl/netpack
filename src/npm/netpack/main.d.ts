@@ -108,6 +108,8 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   entryNames?: string;
   /** Base path/URL prepended to references to emitted files. */
   publicPath?: string;
+  /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
+  target?: string | string[];
   /** Text placed on top of the entry JS bundle, followed by a newline. */
   banner?: string;
   /** Third-party license handling (default "skip"). */
@@ -127,20 +129,22 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
 }
 
 export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions {
-  /** Port for the dev server (default 1234). */
-  port?: number;
   /** The host to bind to (default "localhost"). Use "0.0.0.0" for access from the network. */
   host?: string;
   /** The certificate (PEM) to serve via HTTPS. */
   certfile?: string;
   /** The private key (PEM) of the certificate, if it is not part of that file. */
   keyfile?: string;
+  /** Port for the dev server (default 1234). */
+  port?: number;
   minify?: boolean;
   external?: string[];
   shared?: string[];
   define?: Record<string, string>;
   alias?: Record<string, string>;
   loader?: Record<string, string>;
+  /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
+  target?: string | string[];
   /** Text placed on top of the entry JS bundle, followed by a newline. */
   banner?: string;
   /** How imported CSS is referenced (default "auto"). */

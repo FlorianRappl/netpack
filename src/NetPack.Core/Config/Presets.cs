@@ -101,6 +101,7 @@ public static class Presets
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
             result.Conditions ??= c.Conditions;
+            result.Target ??= c.Target;
             result.Packages ??= c.Packages;
             result.Banner ??= c.Banner;
             result.Licenses ??= c.Licenses;
@@ -152,6 +153,7 @@ public static class Presets
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,
             Conditions = overrides.Conditions ?? base_.Conditions,
+            Target = overrides.Target ?? base_.Target,
             Packages = overrides.Packages ?? base_.Packages,
             Banner = overrides.Banner ?? base_.Banner,
             Licenses = overrides.Licenses ?? base_.Licenses,

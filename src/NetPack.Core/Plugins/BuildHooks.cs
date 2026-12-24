@@ -81,6 +81,9 @@ public sealed class HookInvocation
     /// <summary>The module file this hook fired for (module-level hooks only).</summary>
     [JsonPropertyName("module")] public string? Module { get; set; }
 
+    /// <summary>What went wrong (<c>failed</c> and <c>failedModule</c> only).</summary>
+    [JsonPropertyName("error")] public string? Error { get; set; }
+
     /// <summary>Emitted assets (for asset-transforming hooks). On the return value,
     /// any entry with <see cref="HookAsset.Text"/> set replaces that asset.</summary>
     [JsonPropertyName("files")] public List<HookAsset>? Files { get; set; }
@@ -337,6 +340,7 @@ public static class PresetHooks
             Root = root,
             Dev = context.IsDevelopment,
             Module = modulePath,
+            Error = context.Error?.Message,
             Files = files,
             Options = scope.Options,
             Name = scope.Name,

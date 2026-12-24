@@ -35,33 +35,61 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private readonly PackageEntries _packageEntries = new();
     private readonly NodeJs _njs = new(root);
     private bool _devServer;
+    private bool _isWatching;
     private bool _quiet;
     private int _nextPostOrderIndex;
 
+    /// <summary>
+    /// Runs one of the compilers that need Node. The details of a failure are printed over
+    /// there, where they are known, so this only takes note of it.
+    /// </summary>
+    private async Task<JsonDocument> Transpile(string command, string file, params List<string> args)
+    {
+        var result = await _njs.RunCommand(command, args);
+
+        if (result.RootElement.ValueKind == JsonValueKind.Null)
+        {
+            _context.AddMessage(new BuildMessage(DiagnosticSeverity.Error, $"The {command} command failed.", file));
+        }
+
+        return result;
+    }
+
+    private void Report(BuildMessage message, string text)
+    {
+        _context.AddMessage(message);
+
+        if (!_quiet)
+        {
+            var severity = message.Severity == DiagnosticSeverity.Error ? "error" : "warning";
+            Console.Error.WriteLine($"[netpack] {severity}: {text}");
+        }
+    }
+
     private async Task<string> TranspileSass(string content, string file)
     {
-        var result = await _njs.RunCommand("sass", content, file);
+        var result = await Transpile("sass", file, content, file);
         var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
         return sass?.Css ?? "";
     }
 
     private async Task<string> TranspileLess(string content, string file)
     {
-        var result = await _njs.RunCommand("less", content, file);
+        var result = await Transpile("less", file, content, file);
         var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
         return sass?.Css ?? "";
     }
 
     private async Task<string> TranspilePostCss(string content, string file)
     {
-        var result = await _njs.RunCommand("postcss", content, file);
+        var result = await Transpile("postcss", file, content, file);
         var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
         return sass?.Css ?? "";
     }
 
     private async Task<string> TranspileCodegen(string file)
     {
-        var result = await _njs.RunCommand("codegen", file);
+        var result = await Transpile("codegen", file, file);
         return result.Deserialize(SourceGenerationContext.Default.String) ?? "";
     }
 
@@ -69,18 +97,19 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false)
+    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null)
     {
         var root = Path.GetDirectoryName(path)!;
         var packageRoot = FindRoot(root);
         var features = await FindFeatures(packageRoot);
-        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _quiet = quiet };
+        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _isWatching = devServer || isWatching, _quiet = quiet };
         traverse.Context.CodegenCache = codegenCache;
         traverse.Context.RenderCache = renderCache;
         traverse.Context.PassContext = passContext;
         traverse.Context.Snapshot = snapshot;
         traverse.Context.SplitChunks = splitChunks;
         traverse.Context.Platform = PlatformTargets.For(platform);
+        traverse.Context.Target = target ?? SyntaxTarget.Latest;
         traverse.Context.Defines = BuildDefines(defines, envVars, devServer, mode);
         traverse.Context.EnvVars = envVars ?? new Dictionary<string, string>();
         traverse._constants = new Constants([.. traverse.Context.Defines, .. traverse.Context.EnvVars.Select(m => KeyValuePair.Create($"import.meta.env.{m.Key}", m.Value))]);
@@ -213,7 +242,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Compiler + compilation lifecycle hooks fire before any module is built.
         FireSync(_context.Hooks?.Compiler.Initialize);
         await FireAsync(_context.Hooks?.Compiler.BeforeRun);
-        await FireAsync(_devServer ? _context.Hooks?.Compiler.WatchRun : _context.Hooks?.Compiler.Run);
+        await FireAsync(_isWatching ? _context.Hooks?.Compiler.WatchRun : _context.Hooks?.Compiler.Run);
         await FireAsync(_context.Hooks?.Compiler.BeforeCompile);
         FireSync(_context.Hooks?.Compiler.Compile);
         FireSync(_context.Hooks?.Compiler.ThisCompilation);
@@ -286,6 +315,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         if (pc is not null)
         {
             pc.Store(IncrementalPass.BuildModuleGraph, "completed", _context.Modules.Count);
+        }
+
+        foreach (var message in LinkChecker.Check(_context))
+        {
+            Report(message, message.ToString());
         }
 
         await FireAsync(_context.Hooks?.Compiler.FinishMake);
@@ -673,6 +707,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 bundle = default;
                 return false;
         }
+    }
+
+    /// <summary>The directory of the project that an entry point belongs to.</summary>
+    internal static string GetRoot(string file)
+    {
+        var directory = Path.GetDirectoryName(file)!;
+        return FindRoot(directory) ?? directory;
     }
 
     private static string? FindRoot(string root)
@@ -1437,10 +1478,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             case "css":
                 return StyleSheetLoader;
             default:
-                if (!_quiet)
-                {
-                    Console.Error.WriteLine("[netpack] warning: The type '{0}', which '{1}' requests for '{2}', is not known.", type, parent.FileName, name);
-                }
+                var unknown = $"The type '{type}', which '{parent.FileName}' requests for '{name}', is not known.";
+                Report(new BuildMessage(DiagnosticSeverity.Warning, unknown, parent.FileName), unknown);
 
                 return null;
         }
@@ -1474,9 +1513,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (found is null)
             {
-                if (!_quiet && !Directory.Exists(file))
+                if (!Directory.Exists(file))
                 {
-                    Console.Error.WriteLine("[netpack] warning: '{0}' refers to '{1}', which does not exist. The URL is left as it is.", parent.FileName, url);
+                    var missing = $"'{parent.FileName}' refers to '{url}', which does not exist. The URL is left as it is.";
+                    Report(new BuildMessage(DiagnosticSeverity.Warning, missing, parent.FileName), missing);
                 }
 
                 return null;
@@ -1519,7 +1559,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         if (name == DecoratorHelpers.ModuleName)
         {
-            return await AddDecoratorHelpers(bundle ?? parent.Host!, parent);
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-decorators.js", DecoratorHelpers.Code);
+        }
+
+        if (name == SyntaxHelpers.ModuleName)
+        {
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
         }
 
         if (_context.Aliases.TryGetValue(name, out var alias))
@@ -1679,11 +1724,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 return AddExternalReference(parent, builtin, variant.Attributes, isLazy: bundle is null);
             }
 
-            if (!_quiet)
-            {
-                Console.Error.WriteLine("[netpack] error: failed to process '{0}': {1}", parent.FileName, err.Message);
-            }
-
+            // An absolute URL in a page or stylesheet may as well be known to the server.
+            var isOptional = variant.IsOptional || (parent.Type is ".css" or ".html" && name.StartsWith('/'));
+            Report(
+                new BuildMessage(isOptional ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error, err.Message, parent.FileName),
+                $"failed to process '{parent.FileName}': {err.Message}");
             return null;
         }
     }
@@ -1708,9 +1753,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return await AddToBundle(bundle, file);
         }
 
-        if (!_quiet && !IsPublicFile(name))
+        if (!IsPublicFile(name))
         {
-            Console.Error.WriteLine("[netpack] error: failed to process '{0}': Could not find the stylesheet '{1}'.", parent.FileName, name);
+            var missing = $"Could not find the stylesheet '{name}'.";
+            Report(
+                new BuildMessage(name.StartsWith('/') ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error, missing, parent.FileName),
+                $"failed to process '{parent.FileName}': {missing}");
         }
 
         return null;
@@ -1958,7 +2006,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         using var source = new StreamReader(stream);
         var css = await source.ReadToEndAsync();
         var (imports, start) = CssReferences.ReadImports(css);
-        var sheet = CssWriter.Parse(css[start..], _browser);
+        var sheet = CssWriter.Parse(css[start..]);
         var visitor = new CssVisitor(bundle, current, ProcessReference, ProcessStyleImport);
         var fragment = await visitor.FindChildren(sheet, imports);
 
@@ -2002,7 +2050,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private async Task ProcessSvelte(Node current, byte[] bytes, Bundle bundle)
     {
         var content = Encoding.UTF8.GetString(bytes);
-        var response = await _njs.RunCommand("svelte", content, current.FileName);
+        var response = await Transpile("svelte", current.FileName, content, current.FileName);
         var result = response.Deserialize(SourceGenerationContext.Default.SvelteCommandResult);
         var source = result?.Js ?? "";
         var fragment = await ParseJsModule(bundle, current, source);
@@ -2191,13 +2239,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     private string ScopeVueStyle(string css, string scopeAttribute)
-        => CssModules.ApplyScope(CssWriter.Parse(css, _browser), scopeAttribute);
+        => CssModules.ApplyScope(CssWriter.Parse(css), scopeAttribute);
 
     private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null)
     {
         var options = ParserOptions.ForFile(current.FileName);
         var ast = Parser.ParseModule(content, current.FileName, options);
-        ReportSyntaxErrors(current, ast);
         _constants.Replace(ast, content);
         LowerDecorators(current, options, ast);
         LowerAutomaticJsx(current, content, ast);
@@ -2208,6 +2255,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             var (factory, fragmentFactory) = GetJsxFactories(content, isTypeScript: true);
             Visitors.TypeImportEraser.Erase(ast, [GetRootName(factory ?? "React"), GetRootName(fragmentFactory ?? "React")]);
         }
+
+        SyntaxLowering.Lower(ast, _context.Target);
+        ReportSyntaxErrors(current, ast);
 
         // Store parsed AST in cache for next rebuild.
         if (_buildCache is not null)
@@ -2229,6 +2279,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private void ReportSyntaxErrors(Node current, Syntax.Ast.SourceFile ast)
     {
+        foreach (var diagnostic in ast.Diagnostics)
+        {
+            _context.AddMessage(new BuildMessage(diagnostic.Severity, diagnostic.Message, current.FileName, diagnostic.Line, diagnostic.Column));
+        }
+
         if (_quiet || ast.Diagnostics.Count == 0)
         {
             return;
@@ -2363,14 +2418,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             if (isModule)
             {
-                (map, css) = CssModules.Rewrite(CssWriter.Parse(css, _browser), relative, hashClasses: true);
+                (map, css) = CssModules.Rewrite(CssWriter.Parse(css), relative, hashClasses: true);
 
-                sheets?.SetHashed(node, css, references, m => CssWriter.Parse(m, _browser));
+                sheets?.SetHashed(node, css, references, m => CssWriter.Parse(m));
 
                 if (isShared)
                 {
                     var urls = references.Select((m, i) => (m, i)).ToDictionary(m => CssWriter.GetReferenceName(m.i), m => m.m);
-                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css, _browser), urls)
+                    _context.CssFragments[bundle.Root] = new CssFragment(bundle.Root, CssWriter.Parse(css), urls)
                     {
                         ContentHash = Hash.OfContent(bundle.Name, css),
                     };
@@ -2493,21 +2548,22 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // Those of TypeScript do not exist in JavaScript.
         var isKnown = DecoratorLowering.Lower(ast, options.TypeScript ? _context.Decorators : default);
 
-        if (!isKnown && !_quiet)
+        if (!isKnown)
         {
-            Console.Error.WriteLine("[netpack] warning: The decorators for parameters in '{0}' are ignored, as they require the option 'experimentalDecorators' in the tsconfig.json.", current.FileName);
+            var ignored = $"The decorators for parameters in '{current.FileName}' are ignored, as they require the option 'experimentalDecorators' in the tsconfig.json.";
+            Report(new BuildMessage(DiagnosticSeverity.Warning, ignored, current.FileName), ignored);
         }
     }
 
-    /// <summary>Provides the module with the functions that apply decorators.</summary>
-    private async Task<Node> AddDecoratorHelpers(Bundle bundle, Node parent)
+    /// <summary>Provides the module with the functions that lowered syntax relies on.</summary>
+    private async Task<Node> AddHelpers(Bundle bundle, Node parent, string moduleName, string fileName, string code)
     {
-        var name = Path.Combine(_context.Root, "netpack-decorators.js");
-        var node = await _reserved.GetOrAdd(DecoratorHelpers.ModuleName, _ => new Lazy<Task<Node>>(async () =>
+        var name = Path.Combine(_context.Root, fileName);
+        var node = await _reserved.GetOrAdd(moduleName, _ => new Lazy<Task<Node>>(async () =>
         {
-            var node = new Node(name, DecoratorHelpers.Code.Length);
-            _context.JsFragments.TryAdd(node, await ParseJsModule(bundle, node, DecoratorHelpers.Code));
-            _context.Modules.TryAdd(DecoratorHelpers.ModuleName, node);
+            var node = new Node(name, code.Length);
+            _context.JsFragments.TryAdd(node, await ParseJsModule(bundle, node, code));
+            _context.Modules.TryAdd(moduleName, node);
             return node;
         })).Value;
         parent.Children.Add(node);
@@ -2707,7 +2763,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     // Platform, format, loaders, and conditions affect graph resolution, not the AST —
     // so they are not part of the key.
     private string ComputeContentHash(string filePath, string content)
-        => Hash.OfContent(filePath, $"{content}{_constants.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}");
+        => Hash.OfContent(filePath, $"{content}{_constants.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}");
 
     /// <summary>
     /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless
@@ -2745,7 +2801,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private async Task<string> CompileSolid(string content, string file)
     {
-        var response = await _njs.RunCommand("solid", content, file);
+        var response = await Transpile("solid", file, content, file);
         var result = response.Deserialize(SourceGenerationContext.Default.SolidCommandResult);
         return result?.Js ?? "";
     }
