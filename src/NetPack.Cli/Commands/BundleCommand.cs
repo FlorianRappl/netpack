@@ -1,10 +1,10 @@
 namespace NetPack.Commands;
 
 using System.Diagnostics;
-using System.Threading;
 using CommandLine;
 using NetPack.Graph;
 using NetPack.Graph.Writers;
+using NetPack.Plugins;
 using NetPack.Server;
 
 [Verb("bundle", HelpText = "Bundles the code starting at the given entry point.")]
@@ -224,9 +224,14 @@ public class BundleCommand : ICommand
 
         var platform = ParsePlatform(Platform);
 
-        var writer = await BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
+        await using var hooks = RunHooks.For(file, PresetArgs.Hooks, isWatching: Watch);
+        using var interruption = Watch ? new Interruption() : null;
 
-        if (Watch)
+        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
+
+        var writer = await Build();
+
+        if (interruption is not null)
         {
             if (writer.HasFailed)
             {
@@ -234,23 +239,24 @@ public class BundleCommand : ICommand
             }
 
             using var watcher = new FileWatcher<DiskResultWriter>(writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
-            watcher.Install(() =>
+            watcher.Install(async () =>
             {
                 if (ClearScreen)
                 {
                     Console.Clear();
                 }
 
-                return BuildOnce(file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
+                await hooks.Invalidate();
+                return await Build();
             });
             Console.WriteLine();
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
-            await Task.Delay(Timeout.Infinite);
+            await interruption.Requested;
         }
     }
 
     private async Task<DiskResultWriter> BuildOnce(
-        string file, string outdir, OutputOptions options,
+        RunHooks hooks, string file, string outdir, OutputOptions options,
         IReadOnlyDictionary<string, string> defines, IReadOnlyDictionary<string, string> aliases,
         IReadOnlyDictionary<string, string> loaders, bool externalPackages, NetPack.Graph.Platform platform,
         NetPack.Config.SplitChunksConfig? splitChunks)
@@ -266,13 +272,21 @@ public class BundleCommand : ICommand
             // Filling these is only worth it if there is going to be another build.
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
-            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css));
+            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch);
         var result = new DiskResultWriter(graph.Context, outdir);
 
         if (graph.Context.HasErrors)
         {
             // Nothing is written, so that the output of an earlier build stays usable.
-            return Watch ? result : throw new BuildFailedException(graph.Context.Messages);
+            var error = new BuildFailedException(graph.Context.Messages);
+
+            if (!Watch)
+            {
+                throw error;
+            }
+
+            await hooks.Fail(error);
+            return result;
         }
 
         if (Clean && !_isCleaned)

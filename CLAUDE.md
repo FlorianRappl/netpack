@@ -147,8 +147,8 @@ copy the shape):
   module (`NodeHookRunner`); `Traverse` fires the compiler/compilation/module
   lifecycle and `ResultWriter` fires the optimize/seal/emit/asset points. Every
   call site gates on the hook's tap `Count`, so a hook-less build pays nothing.
-  Run-level hooks (`invalid`/`watchClose`/`shutdown`/`failed`) are bindable but
-  reserved (no session-level hosting yet).
+  Run-level hooks (`invalid`/`watchClose`/`shutdown`/`failed`) belong to the command
+  instead of a build and are fired by `Plugins/RunHooks.cs`.
 - `NetPack.Core/Config/` owns it: `PresetConfig` (nullable option DTO +
   JSONC-tolerant source-gen context) and `Presets.Resolve` (standalone
   module resolution, recursive load with dedup/cycle-safety, first-write-wins
