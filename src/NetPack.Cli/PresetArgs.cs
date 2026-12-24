@@ -33,7 +33,17 @@ static class PresetArgs
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
-            "minify", "external", "shared", "define", "alias", "loader", "target", "banner", "licenses", "css", "port",
+            "minify",
+            "external",
+            "shared",
+            "define",
+            "alias",
+            "loader",
+            "target",
+            "banner",
+            "licenses",
+            "css",
+            "port",
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
