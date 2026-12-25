@@ -11,8 +11,8 @@ npm i -D netpack
 ```
 
 This pulls in the wrapper package (`netpack`) plus the platform package for
-your OS/architecture (`@netpack/linux-x64`, `@netpack/osx-arm64` or
-`@netpack/win-x64`). The wrapper just forwards to the native binary.
+your OS/architecture (`@netpack/linux-x64`, `@netpack/osx-arm64`, `@netpack/win-x64`,
+…). Linux, macOS and Windows are supported, each on x64 and ARM64. The wrapper just forwards to the native binary.
 
 ## Entry points
 

@@ -29,6 +29,7 @@
     "@netpack/linux-arm64": "0.10.0",
     "@netpack/linux-x64": "0.10.0",
     "@netpack/osx-arm64": "0.10.0",
+    "@netpack/osx-x64": "0.10.0",
     "@netpack/win-arm64": "0.10.0",
     "@netpack/win-x64": "0.10.0"
   },

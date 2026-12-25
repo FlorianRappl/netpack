@@ -228,7 +228,7 @@ and falls back to a full browser reload otherwise.
 - [x] Windows ARM64 (`win-arm64`) [npm package](https://www.npmjs.com/package/@netpack/win-arm64)
 - [x] Linux x64 (`linux-x64`) [npm package](https://www.npmjs.com/package/@netpack/linux-x64)
 - [x] Linux ARM64 (`linux-arm64`) [npm package](https://www.npmjs.com/package/@netpack/linux-arm64)
-- [ ] MacOS x64 (`osx-x64`)
+- [x] MacOS x64 (`osx-x64`) [npm package](https://www.npmjs.com/package/@netpack/osx-x64)
 - [x] MacOS ARM64 (`osx-arm64`) [npm package](https://www.npmjs.com/package/@netpack/osx-arm64)
 
 ## Documentation
