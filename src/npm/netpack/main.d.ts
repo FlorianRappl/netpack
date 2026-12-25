@@ -102,6 +102,8 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   define?: Record<string, string>;
   /** Import-specifier rewrites, e.g. `{ react: "preact/compat" }`. */
   alias?: Record<string, string>;
+  /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
+  provide?: Record<string, string>;
   /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   loader?: Record<string, string>;
   /** Naming template with `[name]`/`[hash]`, e.g. "[name]-[hash]". */
@@ -136,6 +138,8 @@ export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions 
   shared?: string[];
   define?: Record<string, string>;
   alias?: Record<string, string>;
+  /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
+  provide?: Record<string, string>;
   loader?: Record<string, string>;
   /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
   target?: string | string[];

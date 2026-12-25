@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <!-- Input of the MiniProjectTests and the SyntaxSnippetTests. -->
-    <Content Include="Projects/**;Syntax/**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Projects/**;Syntax/**;Polyfills/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

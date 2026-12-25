@@ -99,8 +99,14 @@ browser over a small SSE-based client:
 - if a module was added/removed, or something non-JS changed, it falls back
   to a full page reload.
 
-Accepts `--port` (default `1234`), plus `--minify`, `--external`, `--shared`,
-`--target` and `--banner` from `bundle`. Source maps are always on in dev.
+Accepts `--minify`, `--external`, `--shared`, `--target` and `--banner` from `bundle`, as well
+as:
+
+- `--port`: the port of the server (default `1234`)
+
+Source maps are always on in dev.
+
+#### React Fast Refresh
 
 When the `react-refresh` package is resolvable from your project, the dev
 server automatically enables React Fast Refresh instead of plain HMR for

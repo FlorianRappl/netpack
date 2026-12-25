@@ -28,12 +28,23 @@ static class PresetArgs
         ["bundle"] = new(StringComparer.Ordinal)
         {
             "outdir", "minify", "sourcemap", "clean", "external", "shared", "format",
-            "platform", "define", "alias", "loader", "entry-names", "public-path",
+            "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
             "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
-            "minify", "external", "shared", "define", "alias", "loader", "target", "banner", "licenses", "css", "port",
+            "minify",
+            "external",
+            "shared",
+            "define",
+            "alias",
+            "provide",
+            "loader",
+            "target",
+            "banner",
+            "licenses",
+            "css",
+            "port",
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
@@ -266,6 +277,7 @@ static class PresetArgs
 
         if (o.Define is { Count: > 0 }) yield return ("define", Pairs("--define", o.Define));
         if (o.Alias is { Count: > 0 }) yield return ("alias", Pairs("--alias", o.Alias));
+        if (o.Provide is { Count: > 0 }) yield return ("provide", Pairs("--provide", o.Provide));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
     }
 

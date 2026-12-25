@@ -43,6 +43,8 @@ public class BasePresetConfig
 
     [JsonPropertyName("alias")] public Dictionary<string, string>? Alias { get; set; }
 
+    [JsonPropertyName("provide")] public Dictionary<string, string>? Provide { get; set; }
+
     [JsonPropertyName("loader")] public Dictionary<string, string>? Loader { get; set; }
 
     [JsonPropertyName("entryNames")] public string? EntryNames { get; set; }

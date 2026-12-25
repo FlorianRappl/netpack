@@ -144,17 +144,65 @@ A dependency can do the same automatically for its own imports through the
 
 ### Bundled shims
 
-netpack ships small, dependency-free shims for the most common pure built-ins —
-`path`, `process`, `events`, and `querystring` — and a preset that wires them up:
+netpack ships small, dependency-free shims for common built-ins, and a preset that wires
+them up:
 
 ```sh
 npx netpack bundle src/main.js --preset netpack/node-polyfills
 ```
 
-That aliases each of those builtins (and their `node:` forms) to the shim. You can
-also alias one directly, e.g. `--alias path=netpack/browser/path.mjs`. For built-ins
-netpack doesn't shim (`fs`, `crypto`, `stream`, `buffer`, …), alias to an npm
-polyfill as above.
+That aliases each of these builtins (and their `node:` forms) to the shim. Only what is
+imported somewhere ends up in the bundle.
+
+| Module | What is covered |
+|---|---|
+| `buffer` | `Buffer` with all encodings, searching, and reading and writing of numbers. No `transcode`. |
+| `events` | `EventEmitter` and `once`. No `on` (the async iterator) and no warnings about leaks. |
+| `path` | Everything, with the semantics of POSIX. |
+| `process` | What libraries look for when they are loaded, and `nextTick`. The `env` is empty. |
+| `querystring` | `parse`, `stringify`, `escape`, `unescape`. |
+| `util` | `inspect`, `format`, `promisify`, `callbackify`, `inherits`, `deprecate`, `isDeepStrictEqual`, `types`, and the old `is…` functions. The line breaks of `inspect` may be different. |
+
+The global variables `Buffer`, `process` and `global` are available as well.
+
+`stream` and `crypto` are not part of it, as they would be larger than most applications.
+There are established packages for them, which work together with the preset:
+
+```sh
+npm i -D stream-browserify crypto-browserify
+```
+
+```jsonc
+// netpack.json
+{
+  "presets": ["netpack/node-polyfills"],
+  "alias": {
+    "stream": "stream-browserify",
+    "crypto": "crypto-browserify",
+    // The own aliases replace those of the preset, so repeat what is needed.
+    "buffer": "netpack/browser/buffer.cjs",
+    "events": "netpack/browser/events.cjs",
+    "util": "netpack/browser/util.cjs",
+    "process": "netpack/browser/process.cjs"
+  }
+}
+```
+
+For new code there is no need for `crypto`, as browsers have `crypto.subtle` and
+`crypto.getRandomValues`.
+
+You can also alias one directly, e.g. `--alias path=netpack/browser/path.cjs`. For built-ins
+netpack doesn't shim (`fs`, …), alias to an npm polyfill as above.
+
+### Global variables
+
+`--provide <name>=<module>` takes a global variable from a module, in every file that uses
+it without declaring it. Add `#` and the name of an export if it is not the module as a
+whole:
+
+```sh
+npx netpack bundle src/main.js --provide Buffer=buffer#Buffer --provide $=jquery
+```
 
 `__dirname` and `__filename` — the CommonJS path globals a browser doesn't have —
 are defined per module on `web` when a module references them, using the module's
