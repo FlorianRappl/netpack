@@ -187,7 +187,10 @@ per-file, a monorepo where each package has its own `tsconfig.json` (and its own
 
 With that, `import { Foo } from "@/components"` resolves to `src/components`.
 Targets are resolved relative to `baseUrl` (or the tsconfig's own directory when
-`baseUrl` is absent). Each `tsconfig.json` is parsed at most once and the
+`baseUrl` is absent). Both options may be inherited by `extends`, from a relative path
+or a package. As in TypeScript, `paths` replace the inherited ones as a whole, and
+everything is relative to the file that contains it. If a `tsconfig.json` has nothing
+but `references` (`"files": []`), the first of them with `paths` is used. Each `tsconfig.json` is parsed at most once and the
 directory lookup is cached, and the mapping is only consulted when a specifier
 doesn't resolve normally, so it adds no cost to regular imports. An explicit
 `--alias` still wins.
