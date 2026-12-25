@@ -113,6 +113,9 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `banner` | text |
 | `licenses` | text |
 | `port` | number |
+| `host` | text |
+| `certfile` | text |
+| `keyfile` | text |
 
 See
 [Getting started](./getting-started.md) and [Other features](./other-features.md)

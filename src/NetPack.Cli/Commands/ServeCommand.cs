@@ -41,6 +41,15 @@ public class ServeCommand : ICommand
     [Value(0, HelpText = "The entry point file where the bundler should start.")]
     public string FilePath { get; set; } = "";
 
+    [Option("host", Default = "localhost", HelpText = "The host to bind to. Use 0.0.0.0 to make the server available in the network.")]
+    public string Host { get; set; } = "localhost";
+
+    [Option("certfile", HelpText = "The certificate (PEM) to serve via HTTPS, e.g. created by mkcert.")]
+    public string? CertFile { get; set; }
+
+    [Option("keyfile", HelpText = "The private key (PEM) of the certificate, if it is not part of that file.")]
+    public string? KeyFile { get; set; }
+
     [Option("port", Default = 1234, HelpText = "The port where the development server should be running.")]
     public int Port { get; set; } = 1234;
 
@@ -218,6 +227,7 @@ public class ServeCommand : ICommand
         var proxy = new DevProxy(BundleCommand.ParseKeyValues(Proxy, "proxy"));
         await using var hooks = RunHooks.For(Path.Combine(Environment.CurrentDirectory, FilePath), PresetArgs.Hooks, isDevelopment: true, isWatching: true);
         using var interruption = new Interruption();
+        var address = new ServerAddress(Host, Port, CertFile, KeyFile);
         var initial = await hooks.Track(() => Compile(hooks));
         _factories = initial.Factories;
 
@@ -228,7 +238,6 @@ public class ServeCommand : ICommand
 
         using var watcher = new FileWatcher<MemoryResultWriter>(initial.Writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
 
-        var address = $"http://localhost:{Port}";
         var app = LiveServer.Create(address, watcher, () => _hmrMessage);
         proxy.Install(app);
 
@@ -293,23 +302,9 @@ public class ServeCommand : ICommand
         // app.Urls is only populated after the host has bound its addresses.
         app.Lifetime.ApplicationStarted.Register(() =>
         {
-            IEnumerable<string> urls = app.Urls.Count > 0 ? app.Urls : new[] { address };
-
             Console.WriteLine();
             Console.WriteLine("[netpack] Dev server running:");
-
-            foreach (var url in urls)
-            {
-                // Normalize wildcard binds to a link the user can actually click.
-                var shown = url
-                    .Replace("http://0.0.0.0", "http://localhost")
-                    .Replace("http://[::]", "http://localhost")
-                    .Replace("https://0.0.0.0", "https://localhost")
-                    .Replace("https://[::]", "https://localhost")
-                    .TrimEnd('/');
-                Console.WriteLine("            Local:   {0}/", shown);
-            }
-
+            ServerAddress.Print(app);
             Console.WriteLine();
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
         });

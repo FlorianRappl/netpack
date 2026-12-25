@@ -102,10 +102,28 @@ browser over a small SSE-based client:
 Accepts `--minify`, `--external`, `--shared`, `--target` and `--banner` from `bundle`, as well
 as:
 
+- `--host`, `--certfile`, `--keyfile`: see [Other devices and HTTPS](#other-devices-and-https)
 - `--port`: the port of the server (default `1234`)
 - `--proxy`: see [Using a backend](#using-a-backend)
 
 Source maps are always on in dev.
+
+#### Other devices and HTTPS
+
+The server is only available on your own computer, unless you use `--host 0.0.0.0`.
+netpack then also prints the address for other devices in the network, such as a phone.
+
+Some features of the browser need HTTPS if the page is not on `localhost`. Provide a
+certificate, e.g. from [mkcert](https://github.com/FiloSottile/mkcert), to use it:
+
+```sh
+mkcert -install
+mkcert -cert-file cert.pem -key-file key.pem localhost 192.168.1.5
+npx netpack serve src/index.html --host 0.0.0.0 --certfile cert.pem --keyfile key.pem
+```
+
+Without `--keyfile` the key has to be in the same file as the certificate. All three
+options also exist for `preview`.
 
 #### React Fast Refresh
 

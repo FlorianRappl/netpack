@@ -10,7 +10,7 @@ using NetPack.Json;
 
 static class LiveServer
 {
-    public static WebApplication Create<T>(string address, FileWatcher<T> watcher, Func<string>? message = null)
+    public static WebApplication Create<T>(ServerAddress address, FileWatcher<T> watcher, Func<string>? message = null)
         where T : IFileLocator
     {
         // Default behaviour (used by the analyzer): a plain change event that the
@@ -27,7 +27,7 @@ static class LiveServer
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, SourceGenerationContext.Default);
         });
         
-        builder.WebHost.UseUrls(address);
+        address.Apply(builder.WebHost);
         builder.Services.AddSingleton<IHostLifetime, NoopConsoleLifetime>();
         
         var app = builder.Build();

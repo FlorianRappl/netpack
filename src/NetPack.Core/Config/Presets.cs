@@ -109,6 +109,9 @@ public static class Presets
             result.Css ??= c.Css;
             result.Proxy ??= c.Proxy;
             result.Port ??= c.Port;
+            result.Host ??= c.Host;
+            result.CertFile ??= c.CertFile;
+            result.KeyFile ??= c.KeyFile;
             result.SplitChunks ??= c.SplitChunks;
 
             // Merge variants: same-name variants from different presets combine
@@ -160,6 +163,9 @@ public static class Presets
             Css = overrides.Css ?? base_.Css,
             Proxy = overrides.Proxy ?? base_.Proxy,
             Port = overrides.Port ?? base_.Port,
+            Host = overrides.Host ?? base_.Host,
+            CertFile = overrides.CertFile ?? base_.CertFile,
+            KeyFile = overrides.KeyFile ?? base_.KeyFile,
             SplitChunks = overrides.SplitChunks ?? base_.SplitChunks,
         };
     }

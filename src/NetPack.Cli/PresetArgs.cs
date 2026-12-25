@@ -46,6 +46,7 @@ static class PresetArgs
             "licenses",
             "css",
             "port",
+            "host", "certfile", "keyfile",
         },
         ["preview"] = new(StringComparer.Ordinal)
         {
@@ -274,6 +275,9 @@ static class PresetArgs
         if (o.Licenses is not null) yield return ("licenses", ["--licenses", o.Licenses]);
         if (o.Css is not null) yield return ("css", ["--css", o.Css]);
         if (o.Port is not null) yield return ("port", ["--port", o.Port.Value.ToString(CultureInfo.InvariantCulture)]);
+        if (o.Host is not null) yield return ("host", ["--host", o.Host]);
+        if (o.CertFile is not null) yield return ("certfile", ["--certfile", o.CertFile]);
+        if (o.KeyFile is not null) yield return ("keyfile", ["--keyfile", o.KeyFile]);
         if (o.SplitChunks is not null) yield return ("split-chunks", ["--split-chunks", System.Text.Json.JsonSerializer.Serialize(o.SplitChunks, SplitChunksSourceGenerationContext.Default.SplitChunksConfig)]);
 
         if (o.External is { Count: > 0 }) yield return ("external", Repeat("--external", o.External));
