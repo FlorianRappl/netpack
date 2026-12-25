@@ -1261,6 +1261,18 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         return result;
     }
 
+    // Path of a package within a node_modules folder -> where it actually is.
+    private readonly ConcurrentDictionary<string, string> _packageLocations = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Finds the folder of a package, which may only be linked in <c>node_modules</c>. As in
+    /// Node, it is the actual location that counts: pnpm puts the dependencies of a package
+    /// next to it over there, and no matter how many links lead to a package it must
+    /// only be bundled once.
+    /// </summary>
+    private string FindPackageLocation(string owner, string package)
+        => _packageLocations.GetOrAdd(CombinePath(owner, "node_modules", package), static (path, start) => PackageLinks.Follow(path, start), owner);
+
     private async ValueTask<string?> LookupInNodeModules(string? currentDir, string packageName, bool isRequire)
     {
         var (package, subpath) = SplitPackageSpecifier(packageName);
@@ -1269,7 +1281,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         {
             // The package root is the directory that owns package.json; its
             // "exports" field (when present) is the authoritative resolver.
-            var packageRoot = CombinePath(currentDir, "node_modules", package);
+            var packageRoot = FindPackageLocation(currentDir, package);
             var packageJsonPath = CombinePath(packageRoot, "package.json");
 
             if (File.Exists(packageJsonPath))
@@ -1313,7 +1325,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
             // Legacy filesystem resolution: subpaths of packages without
             // "exports", nested packages, and bare file references.
-            var nodeModulesPath = CombinePath(currentDir, "node_modules", packageName);
+            var nodeModulesPath = subpath == "." ? packageRoot : CombinePath(packageRoot, subpath);
 
             if (await ResolveFromFileSystem(nodeModulesPath, isPackage: true, isRequire) is { } result)
             {
@@ -1782,7 +1794,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         for (var owner = FindNodeModulesOwner(dir); owner is not null; owner = FindNodeModulesOwner(Directory.GetParent(owner)?.FullName))
         {
-            var root = CombinePath(owner, "node_modules", package);
+            var root = FindPackageLocation(owner, package);
             var packageJsonPath = CombinePath(root, "package.json");
             var dependency = File.Exists(packageJsonPath) ? await LoadDependency(packageJsonPath) : null;
             string?[] candidates =

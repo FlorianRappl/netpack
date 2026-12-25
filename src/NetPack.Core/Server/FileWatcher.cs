@@ -4,6 +4,11 @@ class FileWatcher<T> : IDisposable
     where T : IFileLocator
 {
     private readonly FileSystemWatcher _watcher;
+    private readonly string _root;
+    // Folder of a linked package outside of the root -> its watcher.
+    private readonly Dictionary<string, FileSystemWatcher> _linked = new(StringComparer.Ordinal);
+    private FileSystemEventHandler? _onChange;
+    private RenamedEventHandler? _onRename;
     private readonly Action<string>? _invalidateDirectory;
     private readonly object _lock = new();
     private readonly CancellationTokenSource _stop = new();
@@ -24,12 +29,15 @@ class FileWatcher<T> : IDisposable
         _source = result;
         _debounceMs = debounceMs;
         _invalidateDirectory = invalidateDirectory;
-        _watcher = new FileSystemWatcher(root ?? Environment.CurrentDirectory)
-        {
-            IncludeSubdirectories = true,
-            EnableRaisingEvents = true,
-        };
+        _root = root ?? Environment.CurrentDirectory;
+        _watcher = Watch(_root);
     }
+
+    private static FileSystemWatcher Watch(string directory) => new(directory)
+    {
+        IncludeSubdirectories = true,
+        EnableRaisingEvents = true,
+    };
 
     public T Result => _result;
 
@@ -53,11 +61,59 @@ class FileWatcher<T> : IDisposable
             }
         }
 
-        _watcher.Changed += OnChange;
-        _watcher.Created += OnChange;
-        _watcher.Deleted += OnChange;
-        _watcher.Renamed += OnChange;
+        _onChange = OnChange;
+        _onRename = OnChange;
+        Attach(_watcher);
+        WatchLinkedPackages();
     }
+
+    private void Attach(FileSystemWatcher watcher)
+    {
+        watcher.Changed += _onChange;
+        watcher.Created += _onChange;
+        watcher.Deleted += _onChange;
+        watcher.Renamed += _onRename;
+    }
+
+    /// <summary>
+    /// The packages of a workspace are next to the one that is built, i.e. outside of what is
+    /// watched. There is one watcher per package, as the system only provides a few. What
+    /// was installed does not change while somebody works on the project.
+    /// </summary>
+    private void WatchLinkedPackages()
+    {
+        foreach (var directory in _source.Directories)
+        {
+            if (IsWithin(_root, directory) || directory.Split('/', '\\').Contains("node_modules") || FindPackage(directory) is not { } package)
+            {
+                continue;
+            }
+
+            lock (_lock)
+            {
+                if (!_disposed && !_linked.Keys.Any(m => IsWithin(m, package)) && !IsWithin(package, _root))
+                {
+                    var watcher = Watch(package);
+                    Attach(watcher);
+                    _linked.Add(package, watcher);
+                }
+            }
+        }
+    }
+
+    private static string? FindPackage(string? directory)
+    {
+        while (directory is not null && !File.Exists(Path.Combine(directory, "package.json")))
+        {
+            directory = Path.GetDirectoryName(directory);
+        }
+
+        return directory;
+    }
+
+    private static bool IsWithin(string directory, string path)
+        => path.StartsWith(directory, StringComparison.Ordinal)
+            && (path.Length == directory.Length || Path.EndsInDirectorySeparator(directory) || path[directory.Length] == Path.DirectorySeparatorChar);
 
     /// <summary>
     /// Tells whether a change may have an effect on the result. A file that appears or
@@ -155,6 +211,7 @@ class FileWatcher<T> : IDisposable
             Console.WriteLine("[netpack] File change detected — rebuilding ...");
             var result = await trigger();
             _source = result;
+            WatchLinkedPackages();
 
             if (result.HasFailed)
             {
@@ -198,6 +255,12 @@ class FileWatcher<T> : IDisposable
         // finish, so nothing runs a build after Dispose returns — e.g. against files
         // the caller is about to delete.
         _watcher.Dispose();
+
+        foreach (var watcher in _linked.Values)
+        {
+            watcher.Dispose();
+        }
+
         inFlight.Wait(TimeSpan.FromSeconds(5));
     }
 }

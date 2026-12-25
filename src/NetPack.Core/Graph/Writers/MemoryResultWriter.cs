@@ -33,6 +33,8 @@ sealed class MemoryResultWriter(BundlerContext context) : ResultWriter(context),
         return _watchIndex.ContainsDirectory(fullPath);
     }
 
+    IEnumerable<string> IFileLocator.Directories => _watchIndex.Directories;
+
     protected override Stream OpenWrite(string name)
     {
         return new MemoryStream();

@@ -41,6 +41,8 @@ sealed class DiskResultWriter(BundlerContext context, string target) : ResultWri
     /// change warrants a rebuild.</summary>
     public bool HasFile(string fullPath) => _watchIndex.ContainsFile(fullPath);
 
+    public IEnumerable<string> Directories => _watchIndex.Directories;
+
     public bool HasDirectory(string fullPath)
         => _watchIndex.ContainsDirectory(fullPath);
 }

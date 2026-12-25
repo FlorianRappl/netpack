@@ -104,6 +104,17 @@ A package can refer to its own files via its name (if it has `exports`) or via t
 `#names` in the [`imports` field](https://nodejs.org/api/packages.html#subpath-imports)
 of its `package.json`.
 
+### Linked packages
+
+A package that is only linked in `node_modules` is identified by its actual location,
+as in Node. This is what the layout of pnpm relies on, where the dependencies of a package
+are found next to that location. The package is bundled once, however many links lead
+to it.
+
+The packages of a workspace are linked as well. They are treated like the code of the
+project, including the closest `tsconfig.json`, and `serve` and `bundle --watch` also notice
+changes in there.
+
 ## The `browser` object-map (web)
 
 Besides the string form above (a whole-package browser entry), the `browser` field
