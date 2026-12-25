@@ -104,6 +104,7 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `alias` | object |
 | `provide` | object |
 | `loader` | object |
+| `proxy` | object |
 | `entryNames` | text |
 | `publicPath` | text |
 | `conditions` | array |

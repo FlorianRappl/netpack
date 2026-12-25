@@ -103,6 +103,7 @@ Accepts `--minify`, `--external`, `--shared`, `--target` and `--banner` from `bu
 as:
 
 - `--port`: the port of the server (default `1234`)
+- `--proxy`: see [Using a backend](#using-a-backend)
 
 Source maps are always on in dev.
 
@@ -111,6 +112,27 @@ Source maps are always on in dev.
 When the `react-refresh` package is resolvable from your project, the dev
 server automatically enables React Fast Refresh instead of plain HMR for
 component modules — see [React & JSX](./react-and-jsx.md).
+
+#### Using a backend
+
+Requests can be forwarded to another server, so that the page can use its backend as if
+both were the same:
+
+```sh
+npx netpack serve src/index.html --proxy /api=http://localhost:5000
+```
+
+A request for `/api/users` then leads to `http://localhost:5000/api/users`. Repeat the option
+for further servers, where the longest matching path wins. An address with a path, e.g.
+`http://localhost:5000/v1`, results in `/v1/api/users`. WebSockets and server-sent events work
+as well. The original host is available as `X-Forwarded-Host`. If the server cannot be
+reached, the response is a `502` with the reason.
+
+In a [preset](./configuration.md) it is an object, which `preview` uses, too:
+
+```json
+{ "proxy": { "/api": "http://localhost:5000" } }
+```
 
 ### `analyze` — inspect the bundle graph
 

@@ -40,11 +40,16 @@ static class PresetArgs
             "alias",
             "provide",
             "loader",
+            "proxy",
             "target",
             "banner",
             "licenses",
             "css",
             "port",
+        },
+        ["preview"] = new(StringComparer.Ordinal)
+        {
+            "proxy",
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
@@ -117,8 +122,9 @@ static class PresetArgs
 
         var present = PresentOptionNames(passthrough);
 
-        // If no variants, return single arg set (original behavior).
-        if (resolved.Options.Variants is null || resolved.Options.Variants.Count == 0)
+        // If no variants, return single arg set (original behavior). There is only one
+        // folder to preview, however many of them were built.
+        if (args[0] == "preview" || resolved.Options.Variants is null || resolved.Options.Variants.Count == 0)
         {
             var injected = new List<string>();
 
@@ -279,6 +285,7 @@ static class PresetArgs
         if (o.Alias is { Count: > 0 }) yield return ("alias", Pairs("--alias", o.Alias));
         if (o.Provide is { Count: > 0 }) yield return ("provide", Pairs("--provide", o.Provide));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
+        if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
     }
 
     private static string[] Repeat(string flag, IEnumerable<string> values)

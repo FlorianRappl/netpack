@@ -23,6 +23,7 @@ static class Arguments
         "alias",
         "provide",
         "loader",
+        "proxy",
         "conditions",
         "target",
     };
@@ -34,6 +35,7 @@ static class Arguments
         "alias",
         "provide",
         "loader",
+        "proxy",
     };
 
     /// <summary>The options that go without a value.</summary>

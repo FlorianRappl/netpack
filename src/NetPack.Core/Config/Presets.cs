@@ -107,6 +107,7 @@ public static class Presets
             result.Banner ??= c.Banner;
             result.Licenses ??= c.Licenses;
             result.Css ??= c.Css;
+            result.Proxy ??= c.Proxy;
             result.Port ??= c.Port;
             result.SplitChunks ??= c.SplitChunks;
 
@@ -157,6 +158,7 @@ public static class Presets
             Banner = overrides.Banner ?? base_.Banner,
             Licenses = overrides.Licenses ?? base_.Licenses,
             Css = overrides.Css ?? base_.Css,
+            Proxy = overrides.Proxy ?? base_.Proxy,
             Port = overrides.Port ?? base_.Port,
             SplitChunks = overrides.SplitChunks ?? base_.SplitChunks,
         };
