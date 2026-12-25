@@ -271,6 +271,30 @@ public class WatchModeTests : IDisposable
     }
 
     [Fact]
+    public async Task Too_many_changes_at_once_lead_to_a_rebuild()
+    {
+        await Setup();
+        var invalidated = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var rebuilt = new TaskCompletionSource();
+        _watcher!.Dispose();
+        _watcher = new FileWatcher<MemoryResultWriter>(_writer!, 50, _dir, invalidated.Enqueue);
+        InstallWatcher(() =>
+        {
+            rebuilt.TrySetResult();
+            return Task.FromResult(_writer!);
+        });
+
+        // Anything else is only reported, as nothing has changed for sure.
+        _watcher.OnError(this, new ErrorEventArgs(new IOException("No more watches.")));
+        await Task.Delay(300);
+        Assert.False(rebuilt.Task.IsCompleted);
+
+        _watcher.OnError(this, new ErrorEventArgs(new InternalBufferOverflowException()));
+        await rebuilt.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(_dir!, invalidated);
+    }
+
+    [Fact]
     public void Listings_are_forgotten_along_with_what_is_below()
     {
         var root = Directory.CreateTempSubdirectory("netpack-list-").FullName;

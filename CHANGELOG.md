@@ -26,15 +26,56 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--css link`, `style`, `none`, and `export` have the documented effect. The default
   (`auto`) works as before.
 - `import.meta.env.MODE`, `DEV`, and `PROD`.
+- `--target` lowers newer syntax for older browsers and runtimes, e.g. `es2020` or
+  `chrome100,safari15`. The default is still to leave the syntax as it is (#33).
+- `--proxy /api=http://localhost:5000` for `serve` and `preview`, including server-sent
+  events and WebSockets (#34).
+- `serve --host`, and HTTPS for `serve` and `preview` with `--certfile` and `--keyfile` (#35).
+- `--provide` takes a global variable from a module where it is used without being declared,
+  e.g. `--provide Buffer=buffer#Buffer` (#44).
+- The preset `netpack/node-polyfills` covers `buffer` and `util`, as well as the globals
+  `Buffer`, `process`, and `global` (#44).
+- Unused calls annotated with `/*@__PURE__*/` and unused JSX elements are removed (#37).
+- The hooks `failed`, `invalid`, `watchClose`, and `shutdown` are called (#53).
+- Support for macOS on Intel (`@netpack/osx-x64`) (#52).
 
 ### Changed
 
+- A build with errors fails (**breaking**): missing modules, syntax errors and failing
+  compilers were only printed. Now `bundle` exits with 1 and writes nothing, while the watch
+  mode and the dev server keep the last good result. The library reports the messages (#29).
+- Importing a name that a module does not export is an error, or a warning within packages.
+  For the browser there is a warning if the argument of `require` is only known at
+  runtime (#31).
 - With `experimentalDecorators` the fields of classes in TypeScript files are assigned
   instead of defined, unless `useDefineForClassFields` or `target` say otherwise.
+- The polyfills are CommonJS modules, so that `require("events")` is the class. The `.mjs`
+  files still exist (#44).
+- `serve`, `bundle --watch`, and the interactive `analyze` end with the exit code 0 when they
+  are asked to stop (#53).
 - Faster builds of large projects: the modules within a bundle are lowered, mangled and
-  printed in parallel, and parsing and resolving allocate far less memory.
+  printed in parallel, parsing and resolving allocate far less memory, and the garbage
+  collector uses at most four heaps instead of one per CPU.
 - `Node.Children` and `Node.References` in the library are a `NodeCollection` instead of a
-  `ConcurrentBag<Node>`.
+  `ConcurrentBag<Node>` (**breaking**).
+
+### Fixed
+
+- `paths` and `baseUrl` are inherited in the `tsconfig.json` (`extends`), and found via
+  `references` (#32).
+- Packages that are linked, e.g. by pnpm or a workspace, are resolved to their actual
+  location: their dependencies are found, they are bundled once, and changes to those of a
+  workspace are noticed (#30).
+- Builds with several stylesheets failed from time to time with "An item with the same key has
+  already been added" (#29).
+- The valid code `a! / b` and `<A<T>/>` was reported as an error (#29).
+- A build that needs Node.js (Sass, LESS, PostCSS, hooks, ...) waited forever if it could not be
+  started or ended early. Now it fails and tells why.
+- Watch mode and dev server: changes to files that are only known to Sass, LESS, or PostCSS,
+  such as partials, lead to a rebuild. If too many files change at once nothing is missed, and
+  there is a message if the system cannot watch all files.
+- Watch mode and dev server: the memory in use kept growing with each rebuild.
+- LESS: `@import` and `url()` are relative to the stylesheet.
 
 
 ## [0.9.0] — 2026-12-23

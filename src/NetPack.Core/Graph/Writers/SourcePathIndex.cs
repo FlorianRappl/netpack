@@ -14,11 +14,11 @@ internal sealed class SourcePathIndex
         _files = new HashSet<string>(StringComparer.Ordinal);
         _directories = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var module in context.Modules.Values)
+        foreach (var fileName in context.Modules.Values.Select(m => m.FileName).Concat(context.WatchedFiles.Keys))
         {
-            _files.Add(module.FileName);
+            _files.Add(fileName);
 
-            var directory = Path.GetDirectoryName(module.FileName);
+            var directory = Path.GetDirectoryName(fileName);
             if (!string.IsNullOrEmpty(directory))
             {
                 _directories.Add(directory);

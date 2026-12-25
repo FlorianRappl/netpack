@@ -50,11 +50,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         if (result.RootElement.ValueKind == JsonValueKind.Null)
         {
-            _context.AddMessage(new BuildMessage(DiagnosticSeverity.Error, $"The {command} command failed.", file));
+            ReportFailedCommand(command, file);
         }
 
         return result;
     }
+
+    private void ReportFailedCommand(string command, string file)
+        => _context.AddMessage(new BuildMessage(DiagnosticSeverity.Error, $"The {command} command failed.", file));
 
     private void Report(BuildMessage message, string text)
     {
@@ -67,26 +70,33 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
     }
 
-    private async Task<string> TranspileSass(string content, string file)
+    /// <summary>
+    /// Compiles a stylesheet. What it is made from (e.g. the partials of Sass) is only known
+    /// to the compiler and not a part of the graph, but has to be watched nevertheless.
+    /// </summary>
+    private async Task<string> TranspileStyle(string command, string content, string file)
     {
-        var result = await Transpile("sass", file, content, file);
-        var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
-        return sass?.Css ?? "";
+        var response = await _njs.RunCommand(command, content, file);
+        var result = response.Deserialize(SourceGenerationContext.Default.SassCommandResult);
+
+        foreach (var source in result?.Files ?? [])
+        {
+            _context.WatchedFiles.TryAdd(Path.GetFullPath(source, _context.Root), true);
+        }
+
+        if (result is null or { Failed: true })
+        {
+            ReportFailedCommand(command, file);
+        }
+
+        return result?.Css ?? "";
     }
 
-    private async Task<string> TranspileLess(string content, string file)
-    {
-        var result = await Transpile("less", file, content, file);
-        var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
-        return sass?.Css ?? "";
-    }
+    private Task<string> TranspileSass(string content, string file) => TranspileStyle("sass", content, file);
 
-    private async Task<string> TranspilePostCss(string content, string file)
-    {
-        var result = await Transpile("postcss", file, content, file);
-        var sass = result.Deserialize(SourceGenerationContext.Default.SassCommandResult);
-        return sass?.Css ?? "";
-    }
+    private Task<string> TranspileLess(string content, string file) => TranspileStyle("less", content, file);
+
+    private Task<string> TranspilePostCss(string content, string file) => TranspileStyle("postcss", content, file);
 
     private async Task<string> TranspileCodegen(string file)
     {
@@ -2778,7 +2788,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     // Platform, format, loaders, and conditions affect graph resolution, not the AST —
     // so they are not part of the key.
     private string ComputeContentHash(string filePath, string content)
-        => Hash.OfContent(filePath, $"{content}{_constants.GetKey(content)}{_provided.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}");
+        => Hash.OfContent(filePath, content, $"{_constants.GetKey(content)}{_provided.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}");
 
     /// <summary>
     /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless

@@ -390,6 +390,11 @@ npx netpack bundle src/index.html --outdir dist --watch
 It writes to disk (no dev server, no HMR) and runs until interrupted — handy when
 another process serves `dist/`.
 
+Files that only a style compiler knows, such as the partials of Sass or what LESS
+imports, are watched, too. On Linux the number of watches is limited; if the
+project exceeds it there is a message, and `fs.inotify.max_user_watches` has to be
+increased.
+
 ## Bundle analyzer
 
 Covered in full in [Bundle analyzer](./analyzer.md) — the interactive

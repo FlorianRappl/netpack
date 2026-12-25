@@ -151,6 +151,10 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
 
     public ConcurrentDictionary<string, Node> Modules = [];
 
+    /// <summary>Files that have an influence on the result without being a module, e.g. the
+    /// partials of a Sass stylesheet.</summary>
+    internal ConcurrentDictionary<string, bool> WatchedFiles { get; } = [];
+
     public ConcurrentDictionary<string, string> Aliases = [];
 
     /// <summary>

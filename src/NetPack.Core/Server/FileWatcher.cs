@@ -9,6 +9,8 @@ class FileWatcher<T> : IDisposable
     private readonly Dictionary<string, FileSystemWatcher> _linked = new(StringComparer.Ordinal);
     private FileSystemEventHandler? _onChange;
     private RenamedEventHandler? _onRename;
+    private Func<Task<T>>? _trigger;
+    private readonly HashSet<string> _errors = [];
     private readonly Action<string>? _invalidateDirectory;
     private readonly object _lock = new();
     private readonly CancellationTokenSource _stop = new();
@@ -33,11 +35,62 @@ class FileWatcher<T> : IDisposable
         _watcher = Watch(_root);
     }
 
-    private static FileSystemWatcher Watch(string directory) => new(directory)
+    private FileSystemWatcher Watch(string directory)
     {
-        IncludeSubdirectories = true,
-        EnableRaisingEvents = true,
-    };
+        var watcher = new FileSystemWatcher(directory)
+        {
+            IncludeSubdirectories = true,
+            // Only matters on Windows, where the default is soon exceeded by, e.g., a checkout.
+            InternalBufferSize = 64 * 1024,
+        };
+
+        // Already needed when it starts, as this is when the system may run out of watches.
+        watcher.Error += OnError;
+        watcher.EnableRaisingEvents = true;
+        return watcher;
+    }
+
+    /// <summary>
+    /// Handles what would otherwise look like nothing has changed. If there were too many
+    /// changes at once nobody knows which ones, so everything is considered to be affected.
+    /// </summary>
+    internal void OnError(object sender, ErrorEventArgs e)
+    {
+        var error = e.GetException();
+
+        if (error is InternalBufferOverflowException)
+        {
+            string[] directories;
+
+            lock (_lock)
+            {
+                directories = [_root, .. _linked.Keys];
+            }
+
+            foreach (var directory in directories)
+            {
+                _invalidateDirectory?.Invoke(directory);
+            }
+
+            if (_trigger is { } trigger)
+            {
+                Schedule(trigger);
+            }
+
+            return;
+        }
+
+        lock (_lock)
+        {
+            // Comes once per directory if there are not enough watches.
+            if (_disposed || !_errors.Add(error.Message))
+            {
+                return;
+            }
+        }
+
+        Console.Error.WriteLine($"[netpack] Some changes may go unnoticed, as watching the files failed: {error.Message}");
+    }
 
     public T Result => _result;
 
@@ -61,6 +114,7 @@ class FileWatcher<T> : IDisposable
             }
         }
 
+        _trigger = trigger;
         _onChange = OnChange;
         _onRename = OnChange;
         Attach(_watcher);

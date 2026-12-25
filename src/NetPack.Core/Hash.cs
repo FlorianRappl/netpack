@@ -16,29 +16,82 @@ public static class Hash
         return ToKey(hash);
     }
 
+    // Small enough for the pool to keep one per thread.
+    private const int BufferSize = 16 * 1024;
+
     /// <summary>
     /// A digest over the UTF-8 bytes of <c>{name}:{content}</c>, without materializing
     /// that combined text. It decides whether something cached is still valid, so it is
     /// longer than what is used in file names.
+    ///
+    /// The content may consist of several parts. They are encoded piece by piece: a buffer
+    /// for all of it would be kept by the pool, for each thread that ever had a large file.
     /// </summary>
-    public static string OfContent(string name, string content)
+    public static string OfContent(string name, params ReadOnlySpan<string> content)
     {
-        var encoding = Encoding.UTF8;
-        var buffer = ArrayPool<byte>.Shared.Rent(encoding.GetMaxByteCount(name.Length + 1 + content.Length));
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        var encoder = Encoding.UTF8.GetEncoder();
+        var sha = default(IncrementalHash);
+        var used = 0;
 
         try
         {
-            var length = encoding.GetBytes(name, buffer);
-            buffer[length++] = (byte)':';
-            length += encoding.GetBytes(content, buffer.AsSpan(length));
+            Append(name, flush: true);
+            Append(":", flush: true);
+
+            foreach (var part in content)
+            {
+                Append(part, flush: false);
+            }
+
+            Append("", flush: true);
 
             Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-            SHA256.HashData(buffer.AsSpan(0, length), hash);
+
+            if (sha is null)
+            {
+                SHA256.HashData(buffer.AsSpan(0, used), hash);
+            }
+            else
+            {
+                sha.AppendData(buffer, 0, used);
+                sha.GetHashAndReset(hash);
+            }
+
             return Convert.ToHexString(hash[..16]).ToLowerInvariant();
         }
         finally
         {
+            sha?.Dispose();
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        void Append(ReadOnlySpan<char> text, bool flush)
+        {
+            while (true)
+            {
+                // Needs some space even for a single character.
+                if (buffer.Length - used < 16)
+                {
+                    sha ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    sha.AppendData(buffer, 0, used);
+                    used = 0;
+                }
+
+                encoder.Convert(text, buffer.AsSpan(used), flush, out var chars, out var bytes, out var completed);
+                text = text[chars..];
+                used += bytes;
+
+                if (completed)
+                {
+                    return;
+                }
+
+                // There was no space for the next character.
+                sha ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                sha.AppendData(buffer, 0, used);
+                used = 0;
+            }
         }
     }
 

@@ -208,4 +208,26 @@ public class BuildPipelineTests
         Assert.StartsWith(await Hash.ComputeHash(stream), Hash.OfContent("/a/b.js", content));
         Assert.NotEqual(Hash.OfContent("/a/b.js", content), Hash.OfContent("/a/c.js", content));
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(16 * 1024)]
+    [InlineData(100_000)]
+    public async Task Content_hash_does_not_depend_on_how_the_content_is_split(int length)
+    {
+        // Four bytes each, which start at any position of the buffer because of the prefix.
+        for (var prefix = 0; prefix < 5; prefix++)
+        {
+            var content = new string('x', prefix) + string.Concat(Enumerable.Repeat("😀", length / 4)) + "ü";
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes($"a:{content}"));
+            var expected = Hash.OfContent("a", content);
+            var middle = content.Length / 2;
+
+            Assert.StartsWith(await Hash.ComputeHash(stream), expected);
+            // Might be in the middle of a character.
+            Assert.Equal(expected, Hash.OfContent("a", content[..middle], content[middle..]));
+            Assert.Equal(expected, Hash.OfContent("a", content[..(middle / 2 + 1)], "", content[(middle / 2 + 1)..]));
+        }
+    }
 }

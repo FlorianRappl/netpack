@@ -36,6 +36,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- By default there is a heap (and a GC thread) per CPU. As a build is over after two or
+         three collections, bringing that many threads together costs more than they gain:
+         with 16 CPUs four heaps are about a fifth faster for a large graph. Fewer CPUs mean fewer heaps. The
+         threads may run anywhere, as the first four CPUs could be busy. -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="4" />
+    <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../NetPack.Core/NetPack.Core.csproj" />
   </ItemGroup>
 
