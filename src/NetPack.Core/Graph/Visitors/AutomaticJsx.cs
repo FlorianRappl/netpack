@@ -76,7 +76,7 @@ internal sealed class AutomaticJsx : AstRewriter
             // In `<a {...props} key="b" />` it depends on the order whose key it is. The new
             // functions do not know about that.
             properties.Add(CreateProperty("key", key));
-            return At(new CallExpression(Use("createElement"), [type, new ObjectExpression(properties), .. children], false), node);
+            return At(new CallExpression(Use("createElement"), [type, new ObjectExpression(properties), .. children], false) { IsPure = true }, node);
         }
 
         return Create(node, type, properties, key, children);
@@ -107,7 +107,7 @@ internal sealed class AutomaticJsx : AstRewriter
                 CreateProperty("fileName", new StringLiteral(_fileName, _fileName)),
                 CreateProperty("lineNumber", CreateNumber(line + 1)),
                 CreateProperty("columnNumber", CreateNumber(column + 1))]));
-            return At(new CallExpression(Use("jsxDEV"), arguments, false), origin);
+            return At(new CallExpression(Use("jsxDEV"), arguments, false) { IsPure = true }, origin);
         }
 
         if (key is not null)
@@ -115,7 +115,7 @@ internal sealed class AutomaticJsx : AstRewriter
             arguments.Add(key);
         }
 
-        return At(new CallExpression(Use(isStatic ? "jsxs" : "jsx"), arguments, false), origin);
+        return At(new CallExpression(Use(isStatic ? "jsxs" : "jsx"), arguments, false) { IsPure = true }, origin);
     }
 
     private Expression GetValue(JsxAttribute node) => node.Value switch

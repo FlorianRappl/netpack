@@ -140,8 +140,9 @@ public sealed class Tokenizer
     public Token Next()
     {
         _precededByNewLine = false;
+        _isAnnotated = false;
         SkipTrivia();
-        _flags = TokenFlags.None;
+        _flags = _isAnnotated ? TokenFlags.PureAnnotation : TokenFlags.None;
         _tokenStart = _pos;
         _tokenLine = _line;
         _tokenColumn = Column(_pos);
@@ -235,13 +236,28 @@ public sealed class Tokenizer
         }
     }
 
+    // Whether there is a `/*@__PURE__*/` (or with a `#`) in front of the current token.
+    private bool _isAnnotated;
+
+    private void CheckAnnotation(int start)
+    {
+        var comment = _source.AsSpan(start, _pos - start);
+
+        if (comment.IndexOf("__PURE__") is var index and > 0 && comment[index - 1] is '@' or '#')
+        {
+            _isAnnotated = true;
+        }
+    }
+
     private void SkipLineComment()
     {
+        var start = _pos;
         _pos += 2;
         while (!AtEnd && !CharUtil.IsLineTerminator(Current))
         {
             _pos++;
         }
+        CheckAnnotation(start);
     }
 
     private void SkipBlockComment()
@@ -254,6 +270,7 @@ public sealed class Tokenizer
             if (c == '*' && Peek() == '/')
             {
                 _pos += 2;
+                CheckAnnotation(start);
                 return;
             }
 

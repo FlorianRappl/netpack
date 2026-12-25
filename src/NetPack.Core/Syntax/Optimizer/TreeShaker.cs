@@ -42,6 +42,11 @@ public static class TreeShaker
 
         foreach (var statement in statements)
         {
+            if (IsUnusedPureCall(statement))
+            {
+                continue;
+            }
+
             var info = Classify(statement, isTargetPure);
             infos.Add(info);
             foreach (var name in info.Declares)
@@ -211,6 +216,11 @@ public static class TreeShaker
         return false;
     }
 
+    // Nothing else, as a statement like `"use strict"` has a meaning.
+    private static bool IsUnusedPureCall(Statement statement)
+        => statement is ExpressionStatement { Expression: CallExpression { IsPure: true } or NewExpression { IsPure: true } } expression
+            && IsPure(expression.Expression);
+
     private static bool IsPureStatement(Statement statement) => statement switch
     {
         ImportDeclaration or ExportAllDeclaration or TypeOnlyDeclaration
@@ -222,6 +232,7 @@ public static class TreeShaker
         ExportDefaultDeclaration { Declaration: Expression expr } => IsPure(expr),
         ExportDefaultDeclaration { Declaration: ClassDeclaration cls } => IsPureClass(cls),
         ExportDefaultDeclaration => true,
+        ExpressionStatement => IsUnusedPureCall(statement),
         _ => false,
     };
 
@@ -429,8 +440,39 @@ public static class TreeShaker
         ArrayExpression array => AllPureNullable(array.Elements),
         ObjectExpression obj => IsPureObject(obj),
         TemplateLiteral template => AllPure(template.Expressions),
+        CallExpression { IsPure: true } call => AllPure(call.Arguments),
+        NewExpression { IsPure: true } creation => AllPure(creation.Arguments),
+        // Becomes a call that creates an element, without rendering anything.
+        JsxElement element => AllPureJsx(element.OpeningElement.Attributes) && AllPureJsx(element.Children),
+        JsxFragment fragment => AllPureJsx(fragment.Children),
         _ => false,
     };
+
+    private static bool AllPureJsx(IList<Node> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            var isPure = node switch
+            {
+                JsxText => true,
+                JsxAttribute { Value: null or JsxText } => true,
+                JsxAttribute { Value: JsxExpressionContainer value } => IsPureContainer(value),
+                JsxAttribute { Value: Expression value } => IsPure(value),
+                JsxExpressionContainer value => IsPureContainer(value),
+                Expression value => IsPure(value),
+                _ => false, // `{...props}` may run a getter
+            };
+
+            if (!isPure)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsPureContainer(JsxExpressionContainer container) => container.Expression is null || IsPure(container.Expression);
 
     private static bool AllPure(IList<Expression> expressions)
     {

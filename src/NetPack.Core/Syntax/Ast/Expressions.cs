@@ -221,6 +221,11 @@ public sealed class CallExpression : Expression
     public Expression Callee { get; set; }
     public IList<Expression> Arguments { get; set; }
     public bool Optional { get; set; }
+
+    /// <summary>Whether the call has no side effects, apart from those of the arguments, so
+    /// that it is not needed if nobody uses the result (<c>/*@__PURE__*/</c>).</summary>
+    public bool IsPure { get; set; }
+
     public override NodeKind Kind => NodeKind.CallExpression;
 }
 
@@ -233,6 +238,10 @@ public sealed class NewExpression : Expression
     }
     public Expression Callee { get; set; }
     public IList<Expression> Arguments { get; set; }
+    /// <summary>Whether the constructor has no side effects, apart from those of the arguments, so
+    /// that it is not needed if nobody uses the result (<c>/*@__PURE__*/</c>).</summary>
+    public bool IsPure { get; set; }
+
     public override NodeKind Kind => NodeKind.NewExpression;
 }
 

@@ -21,6 +21,17 @@ netpack can tell so from its code or if the package says so via
 `false`, or the files (also patterns such as `"*.css"` or `"./src/**/*.js"`) that do
 have some.
 
+The result of a function call may be unused, but the call itself could do something and
+is kept. Put `/*@__PURE__*/` (or `/*#__PURE__*/`) in front of it if that is not the case:
+
+```js
+export const theme = /*@__PURE__*/ createTheme({ dark: true });
+export const store = /*@__PURE__*/ new Store();
+```
+
+The arguments still count, i.e. the call is only removed if they have no side effects
+either. JSX elements are treated like that without any annotation.
+
 ## Dynamic `require()` / `import()`
 
 A `require()` or `import()` whose argument is a **constant string** is bundled

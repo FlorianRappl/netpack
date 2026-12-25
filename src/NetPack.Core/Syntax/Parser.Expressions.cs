@@ -228,8 +228,24 @@ public sealed partial class Parser
 
     private Expression ParseLeftHandSide()
     {
-        var expr = ParsePrimary();
-        return ParseCallMemberChain(expr);
+        var isPure = (_current.Flags & TokenFlags.PureAnnotation) != 0;
+        var expr = ParseCallMemberChain(ParsePrimary());
+
+        if (isPure)
+        {
+            // It is about the last call of `/*@__PURE__*/ a.b().c()`, which includes the others.
+            switch (expr)
+            {
+                case CallExpression call:
+                    call.IsPure = true;
+                    break;
+                case NewExpression creation:
+                    creation.IsPure = true;
+                    break;
+            }
+        }
+
+        return expr;
     }
 
     // `@a [b]() {}` is a decorator for a method with a computed name.
