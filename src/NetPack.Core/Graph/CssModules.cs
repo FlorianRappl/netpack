@@ -61,7 +61,7 @@ public static class CssModules
         {
             if (rule is ICssStyleRule style)
             {
-                style.SelectorText = ClassSelectorRegex.Replace(style.SelectorText, match =>
+                var selector = ClassSelectorRegex.Replace(style.SelectorText, match =>
                 {
                     if (!match.Groups[1].Success)
                     {
@@ -78,6 +78,15 @@ public static class CssModules
 
                     return $".{match.Groups[1].Value}_{suffix}";
                 });
+
+                // Declarations that follow a nested rule, or are directly within a nested
+                // `@media`, are a rule for `&`. Setting its selector would write it as such,
+                // but contrary to the declarations `&` does not match pseudo-elements.
+                if (selector != style.SelectorText)
+                {
+                    style.SelectorText = selector;
+                }
+
                 RewriteRules(style.Rules, suffix, map);
             }
             else if (rule is ICssGroupingRule grouping)

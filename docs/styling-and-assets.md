@@ -137,6 +137,26 @@ Every `url()` to a local file (also in `image-set()`, `@font-face` and custom
 properties) leads to the emitted asset. Fragments (`#id`), `data:` URLs, and
 files of the [`public/` folder](./images-and-assets.md) are left alone.
 
+## Nesting
+
+[Nested rules](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_nesting) need no
+preprocessor. They stay nested in the output, i.e. they are not lowered for older browsers:
+
+```css
+.card {
+  color: black;
+
+  > h2 { margin: 0; }
+  &:hover { color: blue; }
+
+  @container (min-width: 40rem) {
+    background: url("./wide.png");
+  }
+}
+```
+
+Class names of [CSS Modules](#css-modules) and references to files are found on every level.
+
 ## CSS Modules
 
 Whether a CSS import is treated as a **CSS module** depends on how you

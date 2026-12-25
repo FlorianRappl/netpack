@@ -2,7 +2,6 @@ namespace NetPack.Graph;
 
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using AngleSharp;
 using AngleSharp.Css;
 using AngleSharp.Css.Dom;
@@ -128,10 +127,7 @@ internal static class CssWriter
         return index > 0 && url[index - 1] == '?' ? (url[..(index - 1)], url[(index - 1)..]) : (url[..index], url[index..]);
     }
 
-    /// <summary>
-    /// Writes the rules of a stylesheet. Contrary to the stylesheet itself, this includes
-    /// nested rules.
-    /// </summary>
+    /// <summary>Writes the rules of a stylesheet.</summary>
     public static string Print(ICssStyleSheet sheet, bool minify)
         => string.Join(minify ? "" : "\n", sheet.Rules.Select(rule => Print(rule, minify)).Where(m => m.Length > 0));
 
@@ -147,40 +143,10 @@ internal static class CssWriter
 
     private static string Print(ICssRule rule, bool minify)
     {
-        var formatter = minify ? new MinifyStyleFormatter() : CssStyleFormatter.Instance;
-
-        if (!HasNestedRules(rule))
-        {
-            var text = rule.ToCss(formatter);
-            // Some rules are considered empty by the formatter although they are not.
-            return text.Length > 0 || rule is ICssStyleRule or ICssGroupingRule ? text : rule.ToCss(CssStyleFormatter.Instance);
-        }
-
-        var (rules, start) = rule is ICssStyleRule style
-            ? (style.Rules, style.Style.Length > 0 ? rule.ToCss(formatter).TrimEnd()[..^1].TrimEnd() + ";" : $"{style.SelectorText} {{")
-            : (((ICssGroupingRule)rule).Rules, GetHeader(rule));
-        var sb = new StringBuilder(minify ? start.Replace(" {", "{") : start);
-
-        foreach (var nested in rules)
-        {
-            sb.Append(minify ? "" : " ").Append(Print(nested, minify));
-        }
-
-        return sb.Append(minify ? "}" : " }").ToString();
+        var text = rule.ToCss(minify ? new MinifyStyleFormatter() : CssStyleFormatter.Instance);
+        // Some rules are considered empty by the formatter although they are not.
+        return text.Length > 0 || rule is ICssStyleRule or ICssGroupingRule ? text : rule.ToCss(CssStyleFormatter.Instance);
     }
-
-    private static string GetHeader(ICssRule rule)
-    {
-        var text = rule.ToCss(CssStyleFormatter.Instance);
-        return text[..(text.IndexOf('{') + 1)];
-    }
-
-    private static bool HasNestedRules(ICssRule rule) => rule switch
-    {
-        ICssStyleRule style => style.Rules.Length > 0,
-        ICssGroupingRule group => group.Rules.Any(HasNestedRules),
-        _ => false,
-    };
 
     private static void Collect(
         BundlerContext context, Node node, List<Node> path, List<string> conditions,

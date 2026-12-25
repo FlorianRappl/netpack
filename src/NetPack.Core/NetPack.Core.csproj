@@ -46,8 +46,8 @@
          bundler (and the Vue/Astro SFC compilers) are built on. Native image
          processing (SkiaSharp) is NOT referenced here — it is provided by a
          consumer through the public IAssetProcessor interface. -->
-    <PackageReference Include="AngleSharp" Version="1.11.3" />
-    <PackageReference Include="AngleSharp.Css" Version="1.6.1" />
+    <PackageReference Include="AngleSharp" Version="1.11.4" />
+    <PackageReference Include="AngleSharp.Css" Version="1.6.2" />
   </ItemGroup>
 
   <ItemGroup>
