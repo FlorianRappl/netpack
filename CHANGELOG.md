@@ -6,7 +6,12 @@ All notable changes to **netpack** are documented here. The format is based on [
 
 ## [Unreleased]
 
-### Added
+
+## [0.10.0] — 2026-12-28
+
+### What's Changed
+
+#### Added
 
 - The automatic JSX runtime: `"jsx": "react-jsx"` / `"react-jsxdev"` and `jsxImportSource` in the `tsconfig.json`, as well as the pragmas `@jsxRuntime` and `@jsxImportSource`.
 - `new URL('./file', import.meta.url)` adds the file to the output. Workers, shared workers, service workers, and worklets that are started this way get a self-contained bundle.
@@ -23,7 +28,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - The hooks `failed`, `invalid`, `watchClose`, and `shutdown` are called (#53).
 - Support for macOS on Intel (`@netpack/osx-x64`) (#52).
 
-### Changed
+#### Changed
 
 - A build with errors fails (**breaking**): missing modules, syntax errors and failing compilers were only printed. Now `bundle` exits with 1 and writes nothing, while the watch mode and the dev server keep the last good result. The library reports the messages (#29).
 - Importing a name that a module does not export is an error, or a warning within packages. For the browser there is a warning if the argument of `require` is only known at runtime (#31).
@@ -33,7 +38,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Faster builds of large projects: the modules within a bundle are lowered, mangled and   printed in parallel, parsing and resolving allocate far less memory, and the garbage collector uses at most four heaps instead of one per CPU.
 - `Node.Children` and `Node.References` in the library are a `NodeCollection` instead of a `ConcurrentBag<Node>` (**breaking**).
 
-### Fixed
+#### Fixed
 
 - `paths` and `baseUrl` are inherited in the `tsconfig.json` (`extends`), and found via `references` (#32).
 - Packages that are linked, e.g. by pnpm or a workspace, are resolved to their actual   location: their dependencies are found, they are bundled once, and changes to those of a workspace are noticed (#30).
@@ -45,6 +50,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - LESS: `@import` and `url()` are relative to the stylesheet.
 - Nested CSS: rules that start with the name of an element (`a:hover { }`) and declarations in a nested `@container`, `@layer`, `@scope`, or `@starting-style` were lost, `> .b` applied to all descendants, and declarations after a nested rule were moved in front of it.
 
+**Full Changelog**: https://github.com/FlorianRappl/netpack/compare/v0.9.0...v0.10.0
 
 ## [0.9.0] — 2026-12-23
 
@@ -305,7 +311,8 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Optimization: tree shaking and minification.
 - Extensive HMR support.
 
-[Unreleased]: https://github.com/FlorianRappl/netpack/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/FlorianRappl/netpack/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/FlorianRappl/netpack/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/FlorianRappl/netpack/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/FlorianRappl/netpack/compare/v0.8.1...v0.8.2
 [0.8.0]: https://github.com/FlorianRappl/netpack/compare/v0.7.0...v0.8.0
