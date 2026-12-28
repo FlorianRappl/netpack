@@ -1,6 +1,6 @@
 {
   "name": "netpack",
-  "version": "0.8.2",
+  "version": "0.10.0",
   "description": "The blazing fast bundler and optimizer that just works for most web projects.",
   "repository": {
     "type": "git",
@@ -10,10 +10,13 @@
     "postinstall": "node dist/install.js"
   },
   "main": "dist/main.js",
+  "sideEffects": false,
   "types": "main.d.ts",
   "files": [
     "dist",
     "cli",
+    "browser",
+    "node-polyfills.json",
     "main.d.ts"
   ],
   "engines": {
@@ -23,11 +26,12 @@
     "netpack": "cli/netpack.js"
   },
   "optionalDependencies": {
-    "@netpack/linux-arm64": "0.8.2",
-    "@netpack/linux-x64": "0.8.2",
-    "@netpack/osx-arm64": "0.8.2",
-    "@netpack/win-arm64": "0.8.2",
-    "@netpack/win-x64": "0.8.2"
+    "@netpack/linux-arm64": "0.10.0",
+    "@netpack/linux-x64": "0.10.0",
+    "@netpack/osx-arm64": "0.10.0",
+    "@netpack/osx-x64": "0.10.0",
+    "@netpack/win-arm64": "0.10.0",
+    "@netpack/win-x64": "0.10.0"
   },
   "license": "MIT"
 }

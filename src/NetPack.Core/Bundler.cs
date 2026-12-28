@@ -40,7 +40,7 @@ public sealed record BundleOptions
     public LicenseMode Licenses { get; init; } = LicenseMode.Skip;
 
     /// <summary>How imported CSS is referenced (<c>--css</c>). Defaults to
-    /// <see cref="CssMode.Auto"/> (link for an HTML entry, none for a JS/TS entry).</summary>
+    /// <see cref="CssMode.Auto"/>, where each module applies the styles it imports.</summary>
     public CssMode Css { get; init; } = CssMode.Auto;
 
     /// <summary>Import specifiers to keep external (not bundled).</summary>
@@ -55,8 +55,17 @@ public sealed record BundleOptions
     /// <summary>Import-specifier rewrites (<c>--alias</c>).</summary>
     public IReadOnlyDictionary<string, string>? Alias { get; init; }
 
+    /// <summary>Global variables that come from a module (<c>--provide</c>), e.g.
+    /// <c>Buffer</c> from <c>buffer#Buffer</c>.</summary>
+    public IReadOnlyDictionary<string, string>? Provide { get; init; }
+
     /// <summary>Per-extension loader overrides (<c>--loader</c>).</summary>
     public IReadOnlyDictionary<string, string>? Loader { get; init; }
+
+    /// <summary>What the output has to run in (<c>--target</c>), e.g. <c>es2020</c> or
+    /// <c>chrome100</c>. By default the syntax stays as it is.</summary>
+    /// <seealso cref="SyntaxTarget.Parse"/>
+    public IEnumerable<string>? Target { get; init; }
 
     /// <summary>Extra <c>package.json</c> <c>exports</c> conditions.</summary>
     public IEnumerable<string>? Conditions { get; init; }
@@ -81,7 +90,14 @@ public sealed record BundleOptions
 }
 
 /// <summary>The result of a bundle: emitted-file metadata plus each file's bytes.</summary>
-public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDictionary<string, byte[]> Outputs);
+public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDictionary<string, byte[]> Outputs)
+{
+    /// <summary>What was wrong with the project, both errors and warnings.</summary>
+    public IReadOnlyList<BuildMessage> Messages { get; init; } = [];
+
+    /// <summary>False if there was an error, in which case the outputs are incomplete.</summary>
+    public bool Success => Messages.All(m => m.Severity != Syntax.DiagnosticSeverity.Error);
+}
 
 /// <summary>
 /// The public entry point for using netpack as a library. Bundles a project
@@ -110,9 +126,10 @@ public static class Bundler
         entryPath, options.Externals, options.Shared, platform: options.Platform,
         defines: options.Define, aliases: options.Alias, loaders: options.Loader,
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
-        splitChunks: options.SplitChunks, cssMode: options.Css);
+        splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target), provide: options.Provide);
 
-    /// <summary>Bundles the project and returns every emitted file in memory.</summary>
+    /// <summary>Bundles the project and returns every emitted file in memory. Check
+    /// <see cref="BundleResult.Success"/> before making use of them.</summary>
     public static async Task<BundleResult> BundleAsync(string entryPath, BundleOptions? options = null)
     {
         options ??= new BundleOptions();
@@ -120,17 +137,25 @@ public static class Bundler
         var writer = new MemoryResultWriter(graph.Context);
         var files = await writer.WriteOut(ToOutputOptions(options));
         var outputs = files.ToDictionary(file => file.Name, file => writer.GetFile(file.Name) ?? []);
-        return new BundleResult(files, outputs);
+        return new BundleResult(files, outputs) { Messages = graph.Context.Messages };
     }
 
     /// <summary>Bundles the project and writes every emitted file to
     /// <paramref name="outputDirectory"/> (created if it does not exist),
     /// returning the emitted-file report.</summary>
+    /// <exception cref="BuildFailedException">The project has errors. Nothing is written
+    /// then, so whatever was in the directory before stays as it is.</exception>
     public static async Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
         string entryPath, string outputDirectory, BundleOptions? options = null)
     {
         options ??= new BundleOptions();
         using var graph = await BuildGraph(entryPath, options);
+
+        if (graph.Context.HasErrors)
+        {
+            throw new BuildFailedException(graph.Context.Messages);
+        }
+
         Directory.CreateDirectory(outputDirectory);
         var outputOpts = ToOutputOptions(options);
         var writer = new DiskResultWriter(graph.Context, outputDirectory);

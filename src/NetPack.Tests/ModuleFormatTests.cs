@@ -22,7 +22,7 @@ public class ModuleFormatTests
     }
 
     [Theory]
-    [InlineData(ModuleFormat.Esm, "export default")]
+    [InlineData(ModuleFormat.Esm, "as default }")]
     [InlineData(ModuleFormat.CommonJs, "module.exports")]
     [InlineData(ModuleFormat.Umd, "define.amd")]
     [InlineData(ModuleFormat.SystemJs, "System.register")]

@@ -1,10 +1,10 @@
 namespace NetPack.Commands;
 
 using System.Diagnostics;
-using System.Threading;
 using CommandLine;
 using NetPack.Graph;
 using NetPack.Graph.Writers;
+using NetPack.Plugins;
 using NetPack.Server;
 
 [Verb("bundle", HelpText = "Bundles the code starting at the given entry point.")]
@@ -17,6 +17,7 @@ public class BundleCommand : ICommand
     private static readonly CodegenCache _codegenCache = new();
     private static readonly RenderCache _renderCache = new();
     private static readonly PassContext _passContext = new();
+    private static readonly ModuleIdMap _moduleIds = new();
 
     [Value(0, HelpText = "The entry point file where the bundler should start.")]
     public string FilePath { get; set; } = "";
@@ -51,6 +52,9 @@ public class BundleCommand : ICommand
     [Option("alias", HelpText = "Rewrite an import specifier, e.g. --alias react=preact/compat or --alias @=./src.")]
     public IEnumerable<string> Alias { get; set; } = [];
 
+    [Option("provide", HelpText = "Take a global variable from a module where it is used, e.g. --provide Buffer=buffer#Buffer.")]
+    public IEnumerable<string> Provide { get; set; } = [];
+
     [Option("loader", HelpText = "Override how a file extension is handled, e.g. --loader .svg=text (js, jsx, ts, tsx, json, css, text, base64, dataurl, file, copy, empty).")]
     public IEnumerable<string> Loader { get; set; } = [];
 
@@ -62,6 +66,9 @@ public class BundleCommand : ICommand
 
     [Option("banner", Default = "", HelpText = "Text placed on top of the entry JS bundle, followed by a newline, e.g. --banner \"// (c) 2026 Acme\". Empty by default.")]
     public string Banner { get; set; } = "";
+
+    [Option("target", HelpText = "What the output has to run in, e.g. es2020 or chrome100,safari15. Newer syntax is replaced; missing functions are not added. Default: esnext, i.e. no change.")]
+    public IEnumerable<string> Target { get; set; } = [];
 
     [Option("licenses", Default = "skip", HelpText = "Third-party license handling: skip (default), preamble (keep legal comments in each bundle head), json (write licenses.json), or spdx (write licenses.spdx).")]
     public string Licenses { get; set; } = "skip";
@@ -87,11 +94,16 @@ public class BundleCommand : ICommand
     [Option("preload", Default = true, HelpText = "Emit <link rel=\"modulepreload\"> for shared JS bundles (use --no-preload to disable).")]
     public bool Preload { get; set; } = true;
 
+    [Option("no-preload", HelpText = "Do not emit <link rel=\"modulepreload\">.")]
+    public bool NoPreload { get; set; } = false;
+
     [Option("inline-limit", Default = 0, HelpText = "Maximum size in bytes to inline assets as data URIs instead of emitting files (0 = disabled).")]
     public int InlineLimit { get; set; } = 0;
 
     [Option("split-chunks", HelpText = "splitChunks configuration as JSON, e.g. --split-chunks '{\"cacheGroups\":{\"vendors\":{\"test\":\"**/node_modules/**\",\"name\":\"vendors\"}}}'.")]
     public string? SplitChunksJson { get; set; }
+
+    private bool _isCleaned;
 
     private static bool ParsePackages(string packages) => packages.ToLowerInvariant() switch
     {
@@ -99,6 +111,18 @@ public class BundleCommand : ICommand
         "bundle" or "" => false,
         _ => throw new InvalidOperationException($"Unknown --packages '{packages}'. Available: bundle, external."),
     };
+
+    internal static SyntaxTarget ParseTarget(IEnumerable<string> targets)
+    {
+        try
+        {
+            return SyntaxTarget.Parse(targets);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+    }
 
     /// <summary>Parses repeated <c>key=value</c> option entries (split on the
     /// first <c>=</c>) into a dictionary; later entries win on duplicate keys.</summary>
@@ -187,16 +211,6 @@ public class BundleCommand : ICommand
         var loaders = ParseKeyValues(Loader, "loader");
         var externalPackages = ParsePackages(Packages);
 
-        // Load .env files and merge with --define overrides
-        var envDefines = EnvLoader.LoadFromDirectory(Environment.CurrentDirectory);
-        var mergedDefines = new Dictionary<string, string>(envDefines);
-
-        // --define overrides .env values
-        foreach (var (key, value) in defines)
-        {
-            mergedDefines[key] = value;
-        }
-
         var options = new OutputOptions
         {
             IsOptimizing = Minify,
@@ -207,41 +221,45 @@ public class BundleCommand : ICommand
             PublicPath = PublicPath,
             Banner = Banner,
             Licenses = ParseLicenses(Licenses),
-            EnableModulePreload = Preload,
+            EnableModulePreload = Preload && !NoPreload,
             InlineLimit = InlineLimit,
         };
 
         var platform = ParsePlatform(Platform);
 
-        if (Clean && Directory.Exists(outdir))
+        await using var hooks = RunHooks.For(file, PresetArgs.Hooks, isWatching: Watch);
+        using var interruption = Watch ? new Interruption() : null;
+
+        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
+
+        var writer = await Build();
+
+        if (interruption is not null)
         {
-            Directory.Delete(outdir, true);
-        }
+            if (writer.HasFailed)
+            {
+                Console.Error.WriteLine("[netpack] Build failed: The project has errors.");
+            }
 
-        Directory.CreateDirectory(outdir);
-
-        var writer = await BuildOnce(file, outdir, options, mergedDefines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
-
-        if (Watch)
-        {
             using var watcher = new FileWatcher<DiskResultWriter>(writer, WatchDelay, invalidateDirectory: _resolutionCache.Invalidate);
-            watcher.Install(() =>
+            watcher.Install(async () =>
             {
                 if (ClearScreen)
                 {
                     Console.Clear();
                 }
 
-                return BuildOnce(file, outdir, options, mergedDefines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson));
+                await hooks.Invalidate();
+                return await Build();
             });
             Console.WriteLine();
             Console.WriteLine("[netpack] Watching for changes — press Ctrl+C to stop.");
-            await Task.Delay(Timeout.Infinite);
+            await interruption.Requested;
         }
     }
 
     private async Task<DiskResultWriter> BuildOnce(
-        string file, string outdir, OutputOptions options,
+        RunHooks hooks, string file, string outdir, OutputOptions options,
         IReadOnlyDictionary<string, string> defines, IReadOnlyDictionary<string, string> aliases,
         IReadOnlyDictionary<string, string> loaders, bool externalPackages, NetPack.Graph.Platform platform,
         NetPack.Config.SplitChunksConfig? splitChunks)
@@ -251,11 +269,36 @@ public class BundleCommand : ICommand
         Log.Debug($"[netpack] options: minify={Minify}, sourcemap={SourceMap}, format={Format}, packages={Packages}, outdir={outdir}");
         using var graph = await Traverse.From(
             file, Externals, Shared, platform: platform,
-            defines: defines, aliases: aliases, loaders: loaders,
-            conditions: Conditions, externalPackages: externalPackages, directoryFiles: Watch ? _resolutionCache : null,
-            buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext,
-            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css));
+            defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders,
+            conditions: Conditions, externalPackages: externalPackages, target: ParseTarget(Target),
+            moduleIds: Watch ? _moduleIds : null, directoryFiles: Watch ? _resolutionCache : null,
+            // Filling these is only worth it if there is going to be another build.
+            buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
+            renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
+            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"));
         var result = new DiskResultWriter(graph.Context, outdir);
+
+        if (graph.Context.HasErrors)
+        {
+            // Nothing is written, so that the output of an earlier build stays usable.
+            var error = new BuildFailedException(graph.Context.Messages);
+
+            if (!Watch)
+            {
+                throw error;
+            }
+
+            await hooks.Fail(error);
+            return result;
+        }
+
+        if (Clean && !_isCleaned)
+        {
+            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
+            _isCleaned = true;
+        }
+
+        Directory.CreateDirectory(outdir);
         var emitted = await result.WriteOut(options);
         watch.Stop();
 
@@ -272,9 +315,8 @@ public class BundleCommand : ICommand
         }
 
         var nameWidth = Math.Max(files.Max(f => f.Name.Length), "total".Length);
-        var sizeStrings = files.ToDictionary(f => f.Name, f => SizeFormatter.Human(f.Size));
         var totalHuman = SizeFormatter.Human(files.Sum(f => f.Size));
-        var sizeWidth = Math.Max(sizeStrings.Values.Max(s => s.Length), totalHuman.Length);
+        var sizeWidth = Math.Max(files.Max(f => SizeFormatter.Human(f.Size).Length), totalHuman.Length);
 
         Console.WriteLine();
         Console.WriteLine("[netpack] Emitted {0} file{1} to '{2}' in {3} ms (minify: {4}, sourcemap: {5}):",
@@ -289,7 +331,7 @@ public class BundleCommand : ICommand
                 : "";
             Console.WriteLine("  {0}   {1}{2}",
                 f.Name.PadRight(nameWidth),
-                sizeStrings[f.Name].PadLeft(sizeWidth),
+                SizeFormatter.Human(f.Size).PadLeft(sizeWidth),
                 modules);
         }
 

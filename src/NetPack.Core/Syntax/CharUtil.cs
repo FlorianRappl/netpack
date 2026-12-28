@@ -85,29 +85,61 @@ internal static class CharUtil
         return IsUnicodeIdentifierPart(c);
     }
 
-    private static bool IsUnicodeIdentifierStart(char c)
+    /// <summary>True when <paramref name="name"/> can be written as it is where a property
+    /// is named, i.e. in <c>a.name</c> or <c>{ name: 1 }</c> (which includes keywords).</summary>
+    public static bool IsIdentifierName(string name)
     {
-        var category = CharUnicodeInfo.GetUnicodeCategory(c);
-        return category is UnicodeCategory.UppercaseLetter
+        if (name.Length == 0 || !IsIdentifierStart(name[0]))
+        {
+            return false;
+        }
+
+        foreach (var c in name)
+        {
+            if (!IsIdentifierPart(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>True when a surrogate pair at <paramref name="index"/> may start an
+    /// identifier (letters outside of the basic plane, e.g. mathematical ones).</summary>
+    public static bool IsAstralIdentifierStart(string source, int index)
+        => IsSurrogatePair(source, index) && IsStartCategory(CharUnicodeInfo.GetUnicodeCategory(source, index));
+
+    /// <summary>True when a surrogate pair at <paramref name="index"/> may continue an identifier.</summary>
+    public static bool IsAstralIdentifierPart(string source, int index)
+        => IsSurrogatePair(source, index) && IsPartCategory(CharUnicodeInfo.GetUnicodeCategory(source, index));
+
+    private static bool IsSurrogatePair(string source, int index)
+        => char.IsHighSurrogate(source[index]) && index + 1 < source.Length && char.IsLowSurrogate(source[index + 1]);
+
+    // Besides the categories, Unicode lists a few characters explicitly
+    // (Other_ID_Start / Other_ID_Continue).
+    private static bool IsUnicodeIdentifierStart(char c)
+        => IsStartCategory(CharUnicodeInfo.GetUnicodeCategory(c))
+            || (int)c is 0x1885 or 0x1886 or 0x2118 or 0x212E or 0x309B or 0x309C;
+
+    private static bool IsUnicodeIdentifierPart(char c)
+        => IsPartCategory(CharUnicodeInfo.GetUnicodeCategory(c))
+            || IsUnicodeIdentifierStart(c)
+            || (int)c is 0x00B7 or 0x0387 or (>= 0x1369 and <= 0x1371) or 0x19DA or 0x30FB or 0xFF65;
+
+    private static bool IsStartCategory(UnicodeCategory category)
+        => category is UnicodeCategory.UppercaseLetter
             or UnicodeCategory.LowercaseLetter
             or UnicodeCategory.TitlecaseLetter
             or UnicodeCategory.ModifierLetter
             or UnicodeCategory.OtherLetter
             or UnicodeCategory.LetterNumber;
-    }
 
-    private static bool IsUnicodeIdentifierPart(char c)
-    {
-        var category = CharUnicodeInfo.GetUnicodeCategory(c);
-        return category is UnicodeCategory.UppercaseLetter
-            or UnicodeCategory.LowercaseLetter
-            or UnicodeCategory.TitlecaseLetter
-            or UnicodeCategory.ModifierLetter
-            or UnicodeCategory.OtherLetter
-            or UnicodeCategory.LetterNumber
-            or UnicodeCategory.NonSpacingMark
+    private static bool IsPartCategory(UnicodeCategory category)
+        => IsStartCategory(category)
+            || category is UnicodeCategory.NonSpacingMark
             or UnicodeCategory.SpacingCombiningMark
             or UnicodeCategory.DecimalDigitNumber
             or UnicodeCategory.ConnectorPunctuation;
-    }
 }

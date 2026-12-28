@@ -392,11 +392,7 @@ public class CssModuleTests
                 await File.WriteAllTextAsync(Path.Combine(dir, name), content);
             }
 
-            // These cases exercise the inline CSS-module path (class hashing +
-            // runtime <style> injection), so pin the mode to `style`; the default
-            // for a bare JS entry is now `none` (the build-time split).
-            using var graph = await Traverse.From(
-                Path.Combine(dir, entry), Array.Empty<string>(), Array.Empty<string>(), cssMode: CssMode.Style);
+            using var graph = await Traverse.From(Path.Combine(dir, entry));
             var bundle = graph.Context.Bundles.Values.OfType<JsBundle>().First(b => b.IsPrimary);
             return bundle.Stringify(new OutputOptions { IsOptimizing = false, IsReloading = false });
         }

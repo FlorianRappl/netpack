@@ -17,8 +17,9 @@ using AngleSharp.Css.Dom;
 /// </summary>
 public static class CssModules
 {
-    // Matches a class selector `.name` (interpreted regex keeps this AOT-safe).
-    private static readonly Regex ClassSelectorRegex = new(@"\.(-?[A-Za-z_][A-Za-z0-9_-]*)");
+    // Matches a class selector `.name` (interpreted regex keeps this AOT-safe), or a
+    // string, in which a dot has no meaning: `a[href$=".pdf"]`.
+    private static readonly Regex ClassSelectorRegex = new(@"""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\.((?:-?(?:[A-Za-z_]|[^\x00-\x7F]|\\.)|--)(?:[A-Za-z0-9_-]|[^\x00-\x7F]|\\.)*)");
 
     // Reserved words that cannot be used as `export const <name>` bindings; such
     // class names are still reachable through the default export map.
@@ -31,6 +32,8 @@ public static class CssModules
         "typeof", "var", "void", "while", "with", "yield", "let", "static",
         "await", "async", "implements", "interface", "package", "private",
         "protected", "public",
+        // Used by the generated module itself.
+        "__css", "__el",
     ];
 
     /// <summary>
@@ -49,9 +52,7 @@ public static class CssModules
             RewriteRules(sheet.Rules, suffix, map);
         }
 
-        using var writer = new StringWriter();
-        sheet.ToCss(writer, new MinifyStyleFormatter());
-        return (map, writer.ToString());
+        return (map, CssWriter.Print(sheet, true));
     }
 
     private static void RewriteRules(IEnumerable<ICssRule> rules, string suffix, Dictionary<string, string> map)
@@ -60,9 +61,14 @@ public static class CssModules
         {
             if (rule is ICssStyleRule style)
             {
-                style.SelectorText = ClassSelectorRegex.Replace(style.SelectorText, match =>
+                var selector = ClassSelectorRegex.Replace(style.SelectorText, match =>
                 {
-                    var name = match.Groups[1].Value;
+                    if (!match.Groups[1].Success)
+                    {
+                        return match.Value;
+                    }
+
+                    var name = match.Groups[1].Value.Replace("\\", "");
 
                     if (!map.TryGetValue(name, out var hashed))
                     {
@@ -70,8 +76,18 @@ public static class CssModules
                         map[name] = hashed;
                     }
 
-                    return $".{hashed}";
+                    return $".{match.Groups[1].Value}_{suffix}";
                 });
+
+                // Declarations that follow a nested rule, or are directly within a nested
+                // `@media`, are a rule for `&`. Setting its selector would write it as such,
+                // but contrary to the declarations `&` does not match pseudo-elements.
+                if (selector != style.SelectorText)
+                {
+                    style.SelectorText = selector;
+                }
+
+                RewriteRules(style.Rules, suffix, map);
             }
             else if (rule is ICssGroupingRule grouping)
             {
@@ -89,9 +105,7 @@ public static class CssModules
     public static string ApplyScope(ICssStyleSheet sheet, string scopeAttribute)
     {
         ScopeRules(sheet.Rules, scopeAttribute);
-        using var writer = new StringWriter();
-        sheet.ToCss(writer, new MinifyStyleFormatter());
-        return writer.ToString();
+        return CssWriter.Print(sheet, true);
     }
 
     private static void ScopeRules(IEnumerable<ICssRule> rules, string scopeAttribute)
@@ -100,7 +114,8 @@ public static class CssModules
         {
             if (rule is ICssStyleRule style)
             {
-                var selectors = style.SelectorText.Split(',');
+                // Nested rules are within the scope already.
+                var selectors = SplitSelectors(style.SelectorText);
                 style.SelectorText = string.Join(", ", selectors.Select(s => AppendScope(s.Trim(), scopeAttribute)));
             }
             else if (rule is ICssGroupingRule grouping)
@@ -108,6 +123,49 @@ public static class CssModules
                 ScopeRules(grouping.Rules, scopeAttribute);
             }
         }
+    }
+
+    // A comma may also be part of a selector, as in `:is(.a, .b)`.
+    private static List<string> SplitSelectors(string text)
+    {
+        var selectors = new List<string>();
+        var start = 0;
+        var depth = 0;
+        var quote = '\0';
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+
+            if (c == '\\')
+            {
+                i++;
+            }
+            else if (quote != '\0')
+            {
+                quote = c == quote ? '\0' : quote;
+            }
+            else if (c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c is '(' or '[')
+            {
+                depth++;
+            }
+            else if (c is ')' or ']')
+            {
+                depth--;
+            }
+            else if (c == ',' && depth == 0)
+            {
+                selectors.Add(text[start..i]);
+                start = i + 1;
+            }
+        }
+
+        selectors.Add(text[start..]);
+        return selectors;
     }
 
     private static string AppendScope(string selector, string scopeAttribute)
@@ -121,21 +179,27 @@ public static class CssModules
     }
 
     /// <summary>
-    /// Builds the virtual JavaScript module for a CSS import. It exports the
-    /// class-name map (named exports for identifier-safe names, plus a default
-    /// export object covering every class). When <paramref name="inject"/> is set
-    /// (the default) it also injects the CSS at runtime via a &lt;style&gt; element;
-    /// when it is clear the module is a class-map-only shim and the CSS itself is
-    /// emitted as a separate <c>.css</c> file (the <c>--css link</c>/<c>none</c>
-    /// build-time split).
+    /// Builds the virtual JavaScript module for a CSS import: it injects the CSS
+    /// at runtime and exports the class-name map (named exports for identifier-safe
+    /// names, plus a default export object covering every class).
     /// </summary>
-    public static string GenerateModule(string css, IReadOnlyDictionary<string, string> map, bool inject = true)
+    public static string GenerateModule(string css, IReadOnlyDictionary<string, string> map)
+        => GenerateModuleWithReferences(css, map, 0);
+
+    /// <summary>
+    /// The same for a CSS text that refers to files, see <see cref="CssWriter.GetText"/>.
+    /// A location is relative to the script, while the browser would relate it to the
+    /// page, so it is up to the module to insert it. Without a text the module does not
+    /// inject anything, for styles that the page contains already.
+    /// </summary>
+    internal static string GenerateModuleWithReferences(string? css, IReadOnlyDictionary<string, string> map, int references)
     {
         var sb = new StringBuilder();
 
-        if (inject)
+        if (css is not null)
         {
-            sb.Append("const __css = ").Append(JsString(css)).Append(";\n");
+            var text = AppendReferences(sb, css, references);
+            sb.Append("const __css = ").Append(text).Append(";\n");
             sb.Append("if (typeof document !== \"undefined\") {\n");
             sb.Append("  const __el = document.createElement(\"style\");\n");
             sb.Append("  __el.textContent = __css;\n");
@@ -145,7 +209,7 @@ public static class CssModules
 
         foreach (var (name, hashed) in map)
         {
-            if (IsIdentifier(name))
+            if (IsIdentifier(name) && !name.StartsWith("__u", StringComparison.Ordinal))
             {
                 sb.Append("export const ").Append(name).Append(" = ").Append(JsString(hashed)).Append(";\n");
             }
@@ -162,6 +226,45 @@ public static class CssModules
         sb.Append(" };\n");
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Generates the module for <c>import sheet from "./a.css" with { type: "css" }</c>,
+    /// which does not apply the styles, but provides them as a <c>CSSStyleSheet</c>.
+    /// </summary>
+    internal static string GenerateStyleSheet(string css, int references)
+    {
+        var sb = new StringBuilder();
+        var text = AppendReferences(sb, css, references);
+        sb.Append("const __sheet = new CSSStyleSheet();\n");
+        sb.Append("__sheet.replaceSync(").Append(text).Append(");\n");
+        sb.Append("export default __sheet;\n");
+        return sb.ToString();
+    }
+
+    /// <summary>Generates a module that only provides the text, see
+    /// <see cref="CssMode.Export"/>.</summary>
+    internal static string GenerateText(string css, int references)
+    {
+        var sb = new StringBuilder();
+        var text = AppendReferences(sb, css, references);
+        sb.Append("export const styles = ").Append(text).Append(";\n");
+        return sb.ToString();
+    }
+
+    // Imports the files that the styles refer to, and returns an expression for the text.
+    private static string AppendReferences(StringBuilder sb, string css, int references)
+    {
+        var text = JsString(css);
+
+        for (var i = 0; i < references; i++)
+        {
+            var name = CssWriter.GetReferenceName(i);
+            sb.Append("import __u").Append(i).Append(" from ").Append(JsString(name)).Append(";\n");
+            text = text.Replace(name, $"\" + __u{i} + \"");
+        }
+
+        return text;
     }
 
     // Encodes a string as a JavaScript/JSON double-quoted literal. Written by

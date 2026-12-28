@@ -22,6 +22,8 @@ class Metadata(Traverse graph, MemoryResultWriter compilation, AuditReport? audi
         return ((IFileLocator)_compilation).HasDirectory(fullPath);
     }
 
+    IEnumerable<string> IFileLocator.Directories => ((IFileLocator)_compilation).Directories;
+
     public string Stringify()
     {
         var context = _graph.Context;

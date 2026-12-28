@@ -233,6 +233,20 @@ public class MetafileTests
         Assert.Equal("import-statement", appInput.Value.Imports![0].Kind);
     }
 
+    [Fact]
+    public async Task Imports_tell_how_they_refer_to_the_module()
+    {
+        var container = await BuildAndGetMetafile(
+            ("index.html", "<script type=\"module\" src=\"./app.js\"></script>"),
+            ("app.js", "import './a.js'; export * from './b.js'; require('./c.js'); import('./d.js');"),
+            ("a.js", ""), ("b.js", ""), ("c.js", ""), ("d.js", ""));
+
+        var imports = container.Inputs!.First(i => i.Key.EndsWith("app.js")).Value.Imports!;
+        Assert.Equal(
+            ["./a.js import-statement", "./b.js import-statement", "./c.js require-call", "./d.js dynamic-import"],
+            imports.Select(m => $"{m.Original} {m.Kind}").Order());
+    }
+
     // -- Test 8: CSS imported from JS appears in metafile --------------------
 
     [Fact]

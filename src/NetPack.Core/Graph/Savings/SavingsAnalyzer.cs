@@ -236,7 +236,8 @@ internal static class SavingsAnalyzer
         foreach (var (assetNode, asset) in context.Assets)
         {
             var size = asset.Content.Length;
-            if (size <= 0 || !assetBundles.TryGetValue(assetNode, out var users) || users.Count == 0)
+            // What is in the public folder is there to be a file.
+            if (size <= 0 || asset.StaticPath is not null || !assetBundles.TryGetValue(assetNode, out var users) || users.Count == 0)
             {
                 continue;
             }

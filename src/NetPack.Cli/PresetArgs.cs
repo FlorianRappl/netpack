@@ -28,16 +28,33 @@ static class PresetArgs
         ["bundle"] = new(StringComparer.Ordinal)
         {
             "outdir", "minify", "sourcemap", "clean", "external", "shared", "format",
-            "platform", "define", "alias", "loader", "entry-names", "public-path",
-            "conditions", "packages", "banner", "licenses", "css", "split-chunks",
+            "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
+            "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
-            "minify", "external", "shared", "define", "alias", "loader", "banner", "licenses", "css", "port",
+            "minify",
+            "external",
+            "shared",
+            "define",
+            "alias",
+            "provide",
+            "loader",
+            "proxy",
+            "target",
+            "banner",
+            "licenses",
+            "css",
+            "port",
+            "host", "certfile", "keyfile",
+        },
+        ["preview"] = new(StringComparer.Ordinal)
+        {
+            "proxy",
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
-            "external", "shared", "banner", "licenses", "css", "port",
+            "external", "shared", "target", "banner", "licenses", "css", "port",
         },
     };
 
@@ -106,8 +123,9 @@ static class PresetArgs
 
         var present = PresentOptionNames(passthrough);
 
-        // If no variants, return single arg set (original behavior).
-        if (resolved.Options.Variants is null || resolved.Options.Variants.Count == 0)
+        // If no variants, return single arg set (original behavior). There is only one
+        // folder to preview, however many of them were built.
+        if (args[0] == "preview" || resolved.Options.Variants is null || resolved.Options.Variants.Count == 0)
         {
             var injected = new List<string>();
 
@@ -257,15 +275,21 @@ static class PresetArgs
         if (o.Licenses is not null) yield return ("licenses", ["--licenses", o.Licenses]);
         if (o.Css is not null) yield return ("css", ["--css", o.Css]);
         if (o.Port is not null) yield return ("port", ["--port", o.Port.Value.ToString(CultureInfo.InvariantCulture)]);
+        if (o.Host is not null) yield return ("host", ["--host", o.Host]);
+        if (o.CertFile is not null) yield return ("certfile", ["--certfile", o.CertFile]);
+        if (o.KeyFile is not null) yield return ("keyfile", ["--keyfile", o.KeyFile]);
         if (o.SplitChunks is not null) yield return ("split-chunks", ["--split-chunks", System.Text.Json.JsonSerializer.Serialize(o.SplitChunks, SplitChunksSourceGenerationContext.Default.SplitChunksConfig)]);
 
         if (o.External is { Count: > 0 }) yield return ("external", Repeat("--external", o.External));
         if (o.Shared is { Count: > 0 }) yield return ("shared", Repeat("--shared", o.Shared));
+        if (o.Target is { Count: > 0 }) yield return ("target", Repeat("--target", o.Target));
         if (o.Conditions is { Count: > 0 }) yield return ("conditions", Repeat("--conditions", o.Conditions));
 
         if (o.Define is { Count: > 0 }) yield return ("define", Pairs("--define", o.Define));
         if (o.Alias is { Count: > 0 }) yield return ("alias", Pairs("--alias", o.Alias));
+        if (o.Provide is { Count: > 0 }) yield return ("provide", Pairs("--provide", o.Provide));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
+        if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
     }
 
     private static string[] Repeat(string flag, IEnumerable<string> values)

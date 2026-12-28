@@ -1,0 +1,451 @@
+##### order
+=== main.ts
+const log = (...a: any[]) => console.log(...a);
+const e = <T>(name: string, value?: T): any => { log('eval', name); return value ?? ((v: any, c: any) => { log('apply', name, c.kind, String(c.name), c.static, c.private, typeof v); c.addInitializer(function (this: any) { log('init', name, typeof this); }); }); };
+const key = (name: string) => { log('key', name); return name; };
+class Base { constructor() { log('base'); } }
+const getBase = () => { log('heritage'); return Base; };
+@e('class1') @e('class2')
+class A extends getBase() {
+  @e('field') a = log('a');
+  @e('m1') @e('m2') m() {}
+  @e('computed') [key('k1')]() {}
+  [key('k2')] = log('k2');
+  @e('static field') static s = log('s');
+  @e('static method') static sm() {}
+  @e('getter') get g() { return 1; }
+  @e('setter') set g(v) {}
+  @e('accessor') accessor x = log('x');
+  @e('static accessor') static accessor sx = log('sx');
+  b = log('b');
+  @e('last') c;
+  static { log('block'); }
+  constructor() { log('before'); super(); log('after'); }
+}
+log('done');
+new A();
+=== expected
+eval class1
+eval class2
+heritage
+eval field
+eval m1
+eval m2
+eval computed
+key k1
+key k2
+eval static field
+eval static method
+eval getter
+eval setter
+eval accessor
+eval static accessor
+eval last
+apply static method method sm true false function
+apply static accessor accessor sx true false object
+apply m2 method m false false function
+apply m1 method m false false function
+apply computed method k1 false false function
+apply getter getter g false false function
+apply setter setter g false false function
+apply accessor accessor x false false object
+apply static field field s true false undefined
+apply field field a false false undefined
+apply last field c false false undefined
+apply class2 class A undefined undefined function
+apply class1 class A undefined undefined function
+init static method function
+s
+init static field function
+sx
+init static accessor function
+block
+init class2 function
+init class1 function
+done
+before
+base
+init m2 object
+init m1 object
+init computed object
+init getter object
+init setter object
+a
+init field object
+k2
+x
+init accessor object
+b
+init last object
+after
+##### values
+=== main.ts
+const twice = (f: any, c: any) => function (this: any, ...a: any[]) { return f.apply(this, a) * 2; };
+const plus = (n: number) => (_: any, c: any) => (v: any) => (v ?? 0) + n;
+const get = (f: any) => function (this: any) { return `get ${f.call(this)}`; };
+const set = (f: any) => function (this: any, v: any) { f.call(this, v + 1); };
+const acc = ({ get, set }: any, c: any) => ({ get() { return get.call(this) * 10; }, set(v: any) { set.call(this, v + 1); }, init(v: any) { return v + 100; } });
+class Base { m() { return 1; } get v() { return 5; } }
+class A extends Base {
+  @twice m() { return super.m() + 1; }
+  @twice static s() { return 4; }
+  @plus(1) @plus(2) x = 1;
+  @plus(5) y;
+  @plus(5) static z = 2;
+  @get get v() { return super.v; }
+  #w = 1;
+  @get get w() { return this.#w; }
+  @set set w(v) { this.#w = v; }
+  @acc accessor q = 1;
+  @acc static accessor r = 2;
+  @plus(3) 'some-key' = 1;
+  @plus(3) 5 = 1;
+  accessor plain = 'plain';
+  static accessor sp = 'static';
+}
+const a = new A(); a.w = 5; 
+console.log(a.m(), A.s(), a.x, a.y, A.z, a.v, a.w, a['some-key'], a[5]);
+console.log(a.q, A.r, a.plain, A.sp, Object.keys(a), Object.keys(A));
+a.q = 1; A.r = 1; a.plain = 'x'; A.sp = 'y';
+console.log(a.q, A.r, a.plain, A.sp);
+console.log(A.prototype.m.name, Object.getOwnPropertyDescriptor(A.prototype, 'q')!.enumerable);
+=== expected
+4 8 4 5 7 get 5 get 6 4 4
+1010 1020 plain static [ '5', 'x', 'y', 'some-key' ] [ 'z' ]
+20 20 x y
+ false
+##### private
+=== main.ts
+const contexts: any[] = [];
+const keep = (v: any, c: any) => { contexts.push(c); };
+const wrap = (f: any, c: any) => { contexts.push(c); return function (this: any, ...a: any[]) { return `<${f.apply(this, a)}>`; }; };
+class Base { hi() { return 'base'; } }
+class A extends Base {
+  @wrap #m(x: number) { return `${super.hi()} ${x}`; }
+  @wrap static #s() { return 's'; }
+  @keep #f = 1;
+  #v = 2;
+  @wrap get #g() { return this.#v; }
+  @keep set #g(v) { this.#v = v; }
+  @keep accessor #a = 7;
+  @keep static accessor #sa = 8;
+  run() { this.#g = 3; this.#a++; A.#sa++; return [this.#m(1), A.#s(), this.#f, this.#g, this.#a, A.#sa, #m in this, #a in this]; }
+}
+const a = new A();
+console.log(a.run().join());
+for (const c of contexts) console.log(c.kind, c.name, c.static, c.private, Object.keys(c.access).join(), c.access.has(c.static ? A : a), c.access.has({}));
+console.log(contexts.find(c => c.name === '#f').access.get(a), contexts.find(c => c.name === '#m').access.get(a).call(a, 2));
+contexts.find(c => c.name === '#f').access.set(a, 9);
+console.log(a.run()[2], Object.getOwnPropertyNames(A.prototype).join(), Object.getOwnPropertyNames(A).join());
+=== expected
+<base 1>,<s>,1,<3>,8,9,true,true
+method #s true true has,get true false
+accessor #sa true true has,get,set true false
+method #m false true has,get true false
+getter #g false true has,get true false
+setter #g false true has,set true false
+accessor #a false true has,get,set true false
+field #f false true has,get,set true false
+1 <base 2>
+9 constructor,run length,name,prototype
+##### class-replacement
+=== main.ts
+const registry: any[] = [];
+const sub = (C: any, c: any): any => { registry.push(c.name); return class extends C { extra = 1; static tag = 'sub'; }; };
+const reg = (C: any, c: any) => { c.addInitializer(function (this: any) { registry.push(this.tag, this === A); }); };
+@sub @reg
+export class A {
+  static self = this;
+  static named = A;
+  static make() { return new A(); }
+  static tag = 'orig';
+  is(x: any) { return x instanceof A; }
+}
+console.log(registry.join(), (A.make() as any).extra, A.self === A, A.named === A, A.tag, new A().is(new A()));
+const B = @sub class { static x = 1; };
+const C = @sub class Named { me() { return Named; } };
+console.log(registry.join(), new C().me() === C, (B as any).x);
+let D = class { @((v: any, c: any) => { registry.push(c.name); }) m() {} };
+console.log(D.name.length > 0, new D().constructor === D, registry.at(-1));
+const list = [1, 2].map(n => class { @((v: any, c: any) => () => n) x = 0; });
+console.log(new list[0]().x, new list[1]().x);
+=== expected
+A,sub,true 1 true true sub true
+A,sub,true,B,Named true 1
+true true m
+1 2
+##### default-exports
+=== main.ts
+import One, { b } from './one';
+import Two from './two';
+import * as three from './three';
+console.log(One.name, new One().v, b, Two.name, (Two as any).seen, Object.keys(three).sort().join(), new three.Z().z);
+=== one.ts
+const v = (_: any, c: any) => () => c.name;
+export default class { @v v; }
+export const b = 1;
+=== two.ts
+const seen = (C: any, c: any) => { C.seen = c.name; };
+export default @seen class Two {}
+=== three.ts
+const v = (_: any, c: any) => () => c.name;
+@((C: any) => C) export class Y {}
+export class Z { @v z; }
+export { Z as Z2 };
+=== expected
+default v 1 Two Two Y,Z,Z2 z
+##### metadata-and-errors
+=== main.ts
+(Symbol as any).metadata ??= Symbol('metadata');
+const meta = (k: string, v: any) => (_: any, c: any) => { c.metadata[k] = v; };
+@meta('class', 1) class A { @meta('m', 2) m() {} @meta('x', 3) x; }
+@meta('own', 4) class B extends A {}
+class C extends B {}
+const m = (B as any)[(Symbol as any).metadata];
+console.log(m.own, m.m, m.x, Object.keys(m).join(), (C as any)[(Symbol as any).metadata] === m, Object.keys((A as any)[(Symbol as any).metadata]).join());
+const attempt = (f: () => any) => { try { f(); console.log('ok'); } catch (e: any) { console.log(e.constructor.name); } };
+attempt(() => { class X { @((() => 1) as any) m() {} } });
+attempt(() => { class X { @((() => undefined) as any) m() {} } });
+attempt(() => { class X { @(5 as any) m() {} } });
+let late: any; attempt(() => { class X { @((_: any, c: any) => { late = c; }) m() {} } });
+attempt(() => late.addInitializer(() => {}));
+attempt(() => { @((() => 1) as any) class X { } });
+attempt(() => { class X { @((() => ({ get: 1 })) as any) accessor a; } });
+=== expected
+4 2 3 own true m,x,class
+TypeError
+ok
+TypeError
+ok
+TypeError
+TypeError
+TypeError
+##### names-and-scopes
+=== main.ts
+const id = (v: any, c: any) => v && undefined;
+const k = Symbol('sym');
+const names: any[] = [];
+const see = (v: any, c: any) => { names.push(typeof c.name === 'symbol' ? c.name.description : c.name); };
+class A {
+  @id fn = () => {}; @id cls = class {}; @id named = function foo() {};
+  @see [k]() { return 1; } @see [1 + 1] = 3; @see static ['st' + 'at'] = 4; @see 0x10 = 1;
+}
+const a: any = new A();
+console.log(a.fn.name, a.cls.name, a.named.name, a[k](), a[2], (A as any).stat, a[16], names.join());
+for (const i of [1, 2, 3]) { class L { @((_: any) => (v: any) => v + i) x = 10; static n = i; } setTimeout(() => console.log(new L().x, L.n)); }
+function outer(this: any) { class T { @(((o: any) => (_: any) => () => o)(this)) x; } return new T().x; }
+console.log(outer.call('me') == 'me');
+switch (1 as number) { case 1: class S { @see s() {} } console.log(names.at(-1)); }
+class E extends (null as any) { @see static m() {} }
+console.log(names.at(-1));
+=== expected
+fn cls foo 1 3 4 1 sym,stat,2,16
+true
+s
+m
+11 1
+12 2
+13 3
+##### await skip=cjs,umd,system
+=== main.ts
+const dec = async (n: number) => (v: any, c: any) => () => n;
+const one = class { @(await dec(1)) x; };
+class Two { @(await dec(2)) x; [await Promise.resolve('y')] = 3; }
+console.log(new one().x, new Two().x, (new Two() as any).y, one.name);
+=== expected
+1 2 3 one
+##### javascript
+=== main.js
+const log = [];
+function dec(v, c) { log.push(c.kind, c.name); }
+export class A { @dec m() {} @dec accessor a = 1; accessor = 2; static accessor
+  b = 3; }
+@dec export class B {}
+const a = new A();
+console.log(log.join(), a.a, a.accessor, a.b, Object.keys(A).join());
+=== expected
+method,m,accessor,a,class,B 1 2 3 accessor
+##### commonjs
+=== main.cts
+const log: any[] = [];
+const dec = (v: any, c: any) => { log.push(c.kind); };
+class A { @dec m() {} }
+exports.A = A;
+console.log(log.join());
+=== expected
+method
+##### legacy-order
+=== main.ts
+const log = (...a: any[]) => console.log(...a);
+const d = (n: string): any => { log('eval', n); return (t: any, k: any, x: any) => log('apply', n, typeof t, String(k), typeof x === 'object' ? Object.keys(x).join() : x); };
+const key = (s: string) => { log('key', s); return s; };
+@d('c1') @d('c2')
+class A {
+  constructor(@d('p0') a: number, @d('p1') private b: string) {}
+  @d('sf') static s = 1;
+  @d('f') f = 1;
+  @d('m') @d('m2') m(@d('mp') x: any, y: any, @d('mp2') z: any) {}
+  @d('g') get g() { return 1; } set g(v) {}
+  @d('sm') static sm() {}
+  @d('ck') [key('k')]() {}
+  @d('cf') [key('kf')] = 1;
+  @d('acc') accessor acc = 1;
+}
+log(Object.keys(new A(1, 'b')).join(), A.s, new A(1, 'b').acc);
+=== tsconfig.json
+{ "compilerOptions": { "experimentalDecorators": true } }
+=== expected
+key k
+key kf
+eval f
+apply f object f undefined
+eval m
+eval m2
+eval mp
+eval mp2
+apply mp2 object m 2
+apply mp object m 0
+apply m2 object m value,writable,enumerable,configurable
+apply m object m value,writable,enumerable,configurable
+eval g
+apply g object g get,set,enumerable,configurable
+eval ck
+apply ck object k value,writable,enumerable,configurable
+eval cf
+apply cf object kf undefined
+eval acc
+apply acc object acc get,set,enumerable,configurable
+eval sf
+apply sf function s undefined
+eval sm
+apply sm function sm value,writable,enumerable,configurable
+eval c1
+eval c2
+eval p0
+eval p1
+apply p1 function undefined 1
+apply p0 function undefined 0
+apply c2 function undefined undefined
+apply c1 function undefined undefined
+b,f,kf 1 1
+##### legacy-values
+=== main.ts
+const observed = (t: any, k: string) => { const s = '_' + k; Object.defineProperty(t, k, { get() { return this[s]; }, set(v) { this[s] = `observed ${v}`; }, configurable: true, enumerable: true }); };
+const twice = (t: any, k: string, x: any) => ({ ...x, value(this: any, ...a: any[]) { return x.value.apply(this, a) * 2; } });
+const sub = (C: any): any => class extends C { extra = 1; };
+class Base { base = 'b'; }
+class A extends Base {
+  @observed x = 'x';
+  @observed declare y: string;
+  @observed z: string;
+  plain; val = this.p + 1; ['comp' + 1] = 2; 'quo-ted' = 3; 7 = 4;
+  #priv = this.val; static st = 5; static own = A.st;
+  constructor(x: string, public p: number) { super(); this.y = x; }
+  @twice m() { return this.#priv; }
+}
+const a: any = new A('inner', 1);
+console.log(a.x, a.y, a.z, a.val, a.comp1, a['quo-ted'], a[7], a.p, a.m(), A.st, A.own, a.base);
+console.log(Object.keys(a).join(), 'plain' in a);
+@sub class B { static me = B; self() { return B; } q = 1; w = () => this.q; }
+console.log((new B() as any).extra, new B().self() === B, B.me === B, new B().w());
+export default @sub class C {}
+console.log((new C() as any).extra);
+=== tsconfig.json
+{ "compilerOptions": { "experimentalDecorators": true, "target": "es2021" } }
+=== expected
+observed x observed inner undefined 2 2 3 4 1 4 5 5 b
+7,base,p,_x,val,comp1,quo-ted,_y false
+1 true false 1
+1
+##### legacy-define
+=== main.ts
+const keys: any[] = [];
+const dec = (t: any, k: any, x?: any) => { keys.push(k); };
+class A { @dec a; b; @dec static c = 1; constructor(@((t: any, k: any, i: number) => { keys.push(k, i); }) private d: any) {} }
+console.log(Object.keys(new A(1)).join(), keys.join());
+=== tsconfig.json
+{ "compilerOptions": { "experimentalDecorators": true, "target": "es2022" } }
+=== expected
+d,a,b a,c,,0
+##### legacy-metadata
+=== main.ts
+const store = new Map<any, any>();
+const id = (t: any, k: any) => `${typeof t === 'function' ? t.id : t.constructor.id}.${String(k ?? '')}`;
+(Reflect as any).metadata = (key: string, value: any) => (t: any, k: any) => { store.set(`${id(t, k)} ${key}`, value); };
+const dec = (...a: any[]): any => {};
+const show = (v: any): any => Array.isArray(v) ? `[${v.map(show)}]` : typeof v === 'function' ? v.id ?? v.name : String(v);
+interface I { a: string } type T = { a: 1 }; enum En { A }
+class Dep { static id = 'Dep'; } namespace NS { export class In { static id = 'In'; } }
+@dec class A<G> {
+  static id = 'A';
+  constructor(a: Dep, private readonly b: string, c: I, d?: NS.In, ...rest: number[]) {}
+  @dec a: string; @dec b: number | null; @dec c: string | number; @dec d: Date; @dec e: Dep[]; @dec f: () => void; @dec g: T; @dec h: G;
+  @dec i: Promise<string>; @dec j; @dec k: 'x' | 'y'; @dec l: [string]; @dec m: any; @dec n: boolean | undefined; @dec o: bigint; @dec p: I['a']; @dec q: { a: string }; @dec r: typeof store; @dec s: readonly string[]; @dec t: Map<string, Dep>; @dec u: 5; @dec v: Missing.Thing; @dec w: `a${string}`; @dec x: null; @dec y: (string); @dec z: NS.In;
+  @dec m1(a: string, @dec b: Dep): void {} @dec async m2() {} @dec m3(): Promise<Dep[]> { return null!; } @dec m4(x): x is string { return true; } @dec m5({ a }: I = { a: '' }): string[] { return []; }
+  @dec get acc(): number { return 1; } set acc(v) {}
+  @dec set only(v: Dep) {}
+  @dec static st: string;
+}
+for (const [k, v] of store) console.log(k, show(v));
+=== tsconfig.json
+{ "compilerOptions": { "experimentalDecorators": true, "emitDecoratorMetadata": true } }
+=== expected
+A.a design:type String
+A.b design:type Number
+A.c design:type Object
+A.d design:type Date
+A.e design:type Array
+A.f design:type Function
+A.g design:type Object
+A.h design:type Object
+A.i design:type Promise
+A.j design:type Object
+A.k design:type String
+A.l design:type Array
+A.m design:type Object
+A.n design:type Boolean
+A.o design:type BigInt
+A.p design:type Object
+A.q design:type Object
+A.r design:type Object
+A.s design:type Array
+A.t design:type Map
+A.u design:type Number
+A.v design:type Object
+A.w design:type String
+A.x design:type undefined
+A.y design:type String
+A.z design:type In
+A.m1 design:returntype undefined
+A.m1 design:paramtypes [String,Dep]
+A.m1 design:type Function
+A.m2 design:returntype Promise
+A.m2 design:paramtypes []
+A.m2 design:type Function
+A.m3 design:returntype Promise
+A.m3 design:paramtypes []
+A.m3 design:type Function
+A.m4 design:returntype Boolean
+A.m4 design:paramtypes [Object]
+A.m4 design:type Function
+A.m5 design:returntype Array
+A.m5 design:paramtypes [Object]
+A.m5 design:type Function
+A.acc design:paramtypes [Object]
+A.acc design:type Number
+A.only design:paramtypes [Dep]
+A.only design:type Dep
+A.st design:type String
+A. design:paramtypes [Dep,String,Object,In,Number]
+##### legacy-scope
+=== main.ts
+const x = 'outer';
+const dec = (t: any, k: any) => {};
+class Base { constructor(public b = 1) {} }
+class A extends Base { @dec x = x; y = this.p; f = () => this.y; constructor(x: string, private p: number) { 'use strict'; super(); const y = 5; } }
+class B extends Base { @dec z = this.b; }
+console.log(new A('inner', 2).x, new A('inner', 2).f(), new B().z, Object.keys(new A('', 1)).join());
+=== tsconfig.json
+{ "compilerOptions": { "experimentalDecorators": true } }
+=== expected
+outer 2 1 b,p,x,y,f

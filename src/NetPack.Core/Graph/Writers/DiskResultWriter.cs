@@ -8,9 +8,18 @@ sealed class DiskResultWriter(BundlerContext context, string target) : ResultWri
     private readonly string _target = target;
     private readonly SourcePathIndex _watchIndex = new(context);
 
+    public bool HasFailed { get; } = context.HasErrors;
+
     protected override Stream OpenWrite(string name)
     {
         var fileName = Path.Combine(_target, name);
+
+        if (name.Contains('/'))
+        {
+            // Only the files of `public/` keep their directories.
+            Directory.CreateDirectory(Path.GetDirectoryName(fileName)!);
+        }
+
         // File.Create truncates an existing file to zero length first. File.OpenWrite
         // (FileMode.OpenOrCreate) would leave any trailing bytes from a previous,
         // longer build in place — corrupting a bundle whenever a rebuild produces a
@@ -31,6 +40,8 @@ sealed class DiskResultWriter(BundlerContext context, string target) : ResultWri
     /// part in this build — used by watch mode to decide whether a filesystem
     /// change warrants a rebuild.</summary>
     public bool HasFile(string fullPath) => _watchIndex.ContainsFile(fullPath);
+
+    public IEnumerable<string> Directories => _watchIndex.Directories;
 
     public bool HasDirectory(string fullPath)
         => _watchIndex.ContainsDirectory(fullPath);

@@ -43,6 +43,8 @@ public class BasePresetConfig
 
     [JsonPropertyName("alias")] public Dictionary<string, string>? Alias { get; set; }
 
+    [JsonPropertyName("provide")] public Dictionary<string, string>? Provide { get; set; }
+
     [JsonPropertyName("loader")] public Dictionary<string, string>? Loader { get; set; }
 
     [JsonPropertyName("entryNames")] public string? EntryNames { get; set; }
@@ -53,13 +55,22 @@ public class BasePresetConfig
 
     [JsonPropertyName("packages")] public string? Packages { get; set; }
 
+    [JsonPropertyName("target")] public List<string>? Target { get; set; }
     [JsonPropertyName("banner")] public string? Banner { get; set; }
 
     [JsonPropertyName("licenses")] public string? Licenses { get; set; }
 
     [JsonPropertyName("css")] public string? Css { get; set; }
 
+    [JsonPropertyName("proxy")] public Dictionary<string, string>? Proxy { get; set; }
+
     [JsonPropertyName("port")] public int? Port { get; set; }
+
+    [JsonPropertyName("host")] public string? Host { get; set; }
+
+    [JsonPropertyName("certfile")] public string? CertFile { get; set; }
+
+    [JsonPropertyName("keyfile")] public string? KeyFile { get; set; }
 
     [JsonPropertyName("splitChunks")] public SplitChunksConfig? SplitChunks { get; set; }
 }

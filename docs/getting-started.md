@@ -11,8 +11,8 @@ npm i -D netpack
 ```
 
 This pulls in the wrapper package (`netpack`) plus the platform package for
-your OS/architecture (`@netpack/linux-x64`, `@netpack/osx-arm64` or
-`@netpack/win-x64`). The wrapper just forwards to the native binary.
+your OS/architecture (`@netpack/linux-x64`, `@netpack/osx-arm64`, `@netpack/win-x64`,
+…). Linux, macOS and Windows are supported, each on x64 and ARM64. The wrapper just forwards to the native binary.
 
 ## Entry points
 
@@ -78,7 +78,8 @@ npx netpack bundle src/index.html
 | `--outdir <dir>` | `dist` | Where to write the output. |
 | `--minify` | off | Minify the emitted JS/CSS/HTML. |
 | `--sourcemap` | off | Emit a `.js.map` next to each JS bundle. |
-| `--clean` | off | Delete `--outdir` before writing. |
+| `--clean` | off | Delete `--outdir` before writing (refused if it contains the sources). |
+| `--target <targets>` | `esnext` | What the output has to run in, e.g. `es2020` or `chrome100,safari15`. Newer syntax is replaced. See [Target](./other-features.md#target---target). |
 | `--banner <text>` | — | Text placed on top of the entry JS bundle, followed by a newline. Empty banners are discarded. See [Banner](./other-features.md#banner---banner). |
 | `--licenses <mode>` | `skip` | Third-party license handling: `skip`, `preamble`, `json`, or `spdx`. See [Licenses](./other-features.md#licenses---licenses). |
 | `--external <name>` | — | Repeatable. Don't bundle this import; leave it as a real `import` for the browser/import map to resolve. |
@@ -98,12 +99,58 @@ browser over a small SSE-based client:
 - if a module was added/removed, or something non-JS changed, it falls back
   to a full page reload.
 
-Accepts `--port` (default `1234`), plus `--minify`, `--external`, `--shared`
-and `--banner` from `bundle`. Source maps are always on in dev.
+Accepts `--minify`, `--external`, `--shared`, `--target` and `--banner` from `bundle`, as well
+as:
+
+- `--host`, `--certfile`, `--keyfile`: see [Other devices and HTTPS](#other-devices-and-https)
+- `--port`: the port of the server (default `1234`)
+- `--proxy`: see [Using a backend](#using-a-backend)
+
+Source maps are always on in dev.
+
+#### Other devices and HTTPS
+
+The server is only available on your own computer, unless you use `--host 0.0.0.0`.
+netpack then also prints the address for other devices in the network, such as a phone.
+
+Some features of the browser need HTTPS if the page is not on `localhost`. Provide a
+certificate, e.g. from [mkcert](https://github.com/FiloSottile/mkcert), to use it:
+
+```sh
+mkcert -install
+mkcert -cert-file cert.pem -key-file key.pem localhost 192.168.1.5
+npx netpack serve src/index.html --host 0.0.0.0 --certfile cert.pem --keyfile key.pem
+```
+
+Without `--keyfile` the key has to be in the same file as the certificate. All three
+options also exist for `preview`.
+
+#### React Fast Refresh
 
 When the `react-refresh` package is resolvable from your project, the dev
 server automatically enables React Fast Refresh instead of plain HMR for
 component modules — see [React & JSX](./react-and-jsx.md).
+
+#### Using a backend
+
+Requests can be forwarded to another server, so that the page can use its backend as if
+both were the same:
+
+```sh
+npx netpack serve src/index.html --proxy /api=http://localhost:5000
+```
+
+A request for `/api/users` then leads to `http://localhost:5000/api/users`. Repeat the option
+for further servers, where the longest matching path wins. An address with a path, e.g.
+`http://localhost:5000/v1`, results in `/v1/api/users`. WebSockets and server-sent events work
+as well. The original host is available as `X-Forwarded-Host`. If the server cannot be
+reached, the response is a `502` with the reason.
+
+In a [preset](./configuration.md) it is an object, which `preview` uses, too:
+
+```json
+{ "proxy": { "/api": "http://localhost:5000" } }
+```
 
 ### `analyze` — inspect the bundle graph
 
@@ -126,7 +173,7 @@ failing the run.
 | --- | --- |
 | `--outfile <file>` | Write the metadata as JSON instead of printing it. |
 | `--interactive` | Start a small local server (default port `8080`) with a visual explorer of the bundle graph, and keep recompiling on change. |
-| `--audit` | Audit dependencies for known vulnerabilities (default on; `--audit false` to disable). |
+| `--audit` | Audit dependencies for known vulnerabilities (default on; `--no-audit` to disable). |
 | `--external`, `--shared` | Same meaning as in `bundle`. |
 
 ### `graph` / `inspect`
@@ -153,6 +200,48 @@ For an HTML entry point, netpack writes:
 
 `bundle` prints a summary table of every emitted file, its size, and (for
 JS/CSS bundles) how many modules went into it.
+
+### Mistakes in the source
+
+A syntax error is reported with its position and the line in question:
+
+```
+[netpack] error: Unexpected token ';'.
+   --> src/app.ts:2:11
+       1 | const a = 1;
+  >    2 | const b = ;
+         |           ^
+```
+
+The same goes for names that a module does not export:
+
+```
+[netpack] error: src/app.ts:1:10: "./api" has no export named "getUsers".
+```
+
+Such errors, as well as a module or file that cannot be found and a failure of one of
+the compilers (Sass, PostCSS, Svelte, …), make the build fail. In this case
+
+- `bundle` exits with the code `1` and writes nothing. The output of an earlier build
+  stays as it is, even with `--clean`.
+- `bundle --watch` and `serve` report the problem and continue with the last good result
+  until it is corrected.
+
+A **warning** has no influence on the exit code. That is all you get if
+
+- a `require()` or `import()` within a `try` block that has a `catch`, or an `import()`
+  that is directly followed by `.catch()`, leads nowhere. Packages look for optional
+  dependencies this way.
+- a link (`<a href>`) or an absolute URL (`/config.js`) in a page or stylesheet does not
+  match a file, as it may be known to the server.
+- a missing name is imported by a package, or by TypeScript with `verbatimModuleSyntax`
+  where it might be a type. For CommonJS modules it is not known what they export.
+- the argument of a `require()` is only known at runtime while the code is made for the
+  browser, which has no `require`. There is no warning if the module checks for that by
+  `typeof require`.
+
+If a module is really meant to be provided by someone else, declare it as
+[`--external`](./importmaps-and-externals.md).
 
 ## Metafile JSON
 

@@ -10,60 +10,50 @@ public static class CssOrdering
 {
     /// <summary>
     /// Detects ordering conflicts among CSS modules imported by multiple chunk
-    /// groups in different relative orders. Uses per-bundle CSS import lists
-    /// built during graph traversal (already in declaration order).
+    /// groups in different relative orders. Uses the per-bundle CSS import lists
+    /// (already in the order of evaluation).
     /// </summary>
     public static IEnumerable<CssOrderConflict> DetectConflicts(BundlerContext context)
     {
         var conflicts = new List<CssOrderConflict>();
 
+        var positions = context.CssPerBundleOrder.ToDictionary(
+            m => m.Key,
+            m => m.Value.Select((node, index) => (node, index)).ToDictionary(n => n.node, n => n.index));
+
         // Check all pairs of CSS nodes that appear in at least two bundles
-        var allCssNodes = context.CssImportedByBundles.Keys.ToList();
+        var nodes = context.CssImportedByBundles
+            .Where(m => m.Value.Count > 1)
+            .Select(m => m.Key)
+            .OrderBy(m => m.PostOrderIndex)
+            .ToList();
 
-        for (var i = 0; i < allCssNodes.Count; i++)
+        for (var i = 0; i < nodes.Count; i++)
         {
-            for (var j = i + 1; j < allCssNodes.Count; j++)
+            for (var j = i + 1; j < nodes.Count; j++)
             {
-                var nodeA = allCssNodes[i];
-                var nodeB = allCssNodes[j];
+                var (nodeA, nodeB) = (nodes[i], nodes[j]);
+                var bundlesA = context.CssImportedByBundles[nodeA];
+                var bundlesB = context.CssImportedByBundles[nodeB];
+                var isBefore = false;
+                var isAfter = false;
 
-                var bundlesA = context.CssImportedByBundles.GetValueOrDefault(nodeA);
-                var bundlesB = context.CssImportedByBundles.GetValueOrDefault(nodeB);
-
-                if (bundlesA is null || bundlesB is null) continue;
-
-                var common = bundlesA.Intersect(bundlesB).ToList();
-                if (common.Count < 2) continue;
-
-                // Check relative order in each common bundle using CssPerBundleOrder
-                // (already in declaration order — no re-sorting needed)
-                int? consistentOrder = null;
-
-                foreach (var bundle in common)
+                foreach (var bundle in bundlesA)
                 {
-                    if (!context.CssPerBundleOrder.TryGetValue(bundle, out var list))
+                    if (bundlesB.Contains(bundle))
                     {
-                        continue;
+                        var isOrdered = positions[bundle][nodeA] < positions[bundle][nodeB];
+                        isBefore |= isOrdered;
+                        isAfter |= !isOrdered;
                     }
+                }
 
-                    var posA = list.IndexOf(nodeA);
-                    var posB = list.IndexOf(nodeB);
-                    if (posA < 0 || posB < 0) continue;
-
-                    var orderAB = posA < posB ? 1 : -1;
-
-                    if (consistentOrder is null)
-                    {
-                        consistentOrder = orderAB;
-                    }
-                    else if (consistentOrder != orderAB)
-                    {
-                        conflicts.Add(new CssOrderConflict(
-                            nodeA, nodeB,
-                            [.. bundlesA.Select(b => b.Name)],
-                            [.. bundlesB.Select(b => b.Name)]));
-                        break;
-                    }
+                if (isBefore && isAfter)
+                {
+                    conflicts.Add(new CssOrderConflict(
+                        nodeA, nodeB,
+                        [.. bundlesA.Select(b => b.Name)],
+                        [.. bundlesB.Select(b => b.Name)]));
                 }
             }
         }

@@ -97,15 +97,21 @@ public static class Presets
             result.Platform ??= c.Platform;
             result.Define ??= c.Define;
             result.Alias ??= c.Alias;
+            result.Provide ??= c.Provide;
             result.Loader ??= c.Loader;
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
             result.Conditions ??= c.Conditions;
+            result.Target ??= c.Target;
             result.Packages ??= c.Packages;
             result.Banner ??= c.Banner;
             result.Licenses ??= c.Licenses;
             result.Css ??= c.Css;
+            result.Proxy ??= c.Proxy;
             result.Port ??= c.Port;
+            result.Host ??= c.Host;
+            result.CertFile ??= c.CertFile;
+            result.KeyFile ??= c.KeyFile;
             result.SplitChunks ??= c.SplitChunks;
 
             // Merge variants: same-name variants from different presets combine
@@ -145,15 +151,21 @@ public static class Presets
             Platform = overrides.Platform ?? base_.Platform,
             Define = overrides.Define ?? base_.Define,
             Alias = overrides.Alias ?? base_.Alias,
+            Provide = overrides.Provide ?? base_.Provide,
             Loader = overrides.Loader ?? base_.Loader,
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,
             Conditions = overrides.Conditions ?? base_.Conditions,
+            Target = overrides.Target ?? base_.Target,
             Packages = overrides.Packages ?? base_.Packages,
             Banner = overrides.Banner ?? base_.Banner,
             Licenses = overrides.Licenses ?? base_.Licenses,
             Css = overrides.Css ?? base_.Css,
+            Proxy = overrides.Proxy ?? base_.Proxy,
             Port = overrides.Port ?? base_.Port,
+            Host = overrides.Host ?? base_.Host,
+            CertFile = overrides.CertFile ?? base_.CertFile,
+            KeyFile = overrides.KeyFile ?? base_.KeyFile,
             SplitChunks = overrides.SplitChunks ?? base_.SplitChunks,
         };
     }

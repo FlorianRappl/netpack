@@ -142,12 +142,16 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   define?: Record<string, string>;
   /** Import-specifier rewrites, e.g. `{ react: "preact/compat" }`. */
   alias?: Record<string, string>;
+  /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
+  provide?: Record<string, string>;
   /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   loader?: Record<string, string>;
   /** Naming template with `[name]`/`[hash]`, e.g. "[name]-[hash]". */
   entryNames?: string;
   /** Base path/URL prepended to references to emitted files. */
   publicPath?: string;
+  /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
+  target?: string | string[];
   /** Text placed on top of the entry JS bundle, followed by a newline. */
   banner?: string;
   /** Third-party license handling (default "skip"). */
@@ -167,14 +171,26 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
 }
 
 export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions {
+  /** The host to bind to (default "localhost"). Use "0.0.0.0" for access from the network. */
+  host?: string;
+  /** The certificate (PEM) to serve via HTTPS. */
+  certfile?: string;
+  /** The private key (PEM) of the certificate, if it is not part of that file. */
+  keyfile?: string;
   /** Port for the dev server (default 1234). */
   port?: number;
+  /** Forwards requests to other servers, by the beginning of the path. */
+  proxy?: Record<string, string>;
   minify?: boolean;
   external?: string[];
   shared?: string[];
   define?: Record<string, string>;
   alias?: Record<string, string>;
+  /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
+  provide?: Record<string, string>;
   loader?: Record<string, string>;
+  /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
+  target?: string | string[];
   /** Text placed on top of the entry JS bundle, followed by a newline. */
   banner?: string;
   /** How imported CSS is referenced (default "auto"). */
@@ -260,7 +276,7 @@ function buildArgs(options: Record<string, unknown>): string[] {
 
 const MARK_START = /\[netpack\] (?:Starting build|Bundling '|File change detected)/;
 const MARK_DONE = /\[netpack\] (?:Everything bundled!|Rebuild complete\.|Emitted \d|Nothing was emitted\.)/;
-const MARK_FAIL = /\[netpack\] Rebuild failed:?\s*(.*)$/;
+const MARK_FAIL = /\[netpack\] (?:Build|Rebuild) failed:?\s*(.*)$/;
 const MARK_DURATION = /\bin (\d+) ms\b/;
 
 function hasEvents(e?: BuildEvents): boolean {

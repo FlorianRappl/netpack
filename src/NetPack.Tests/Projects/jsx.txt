@@ -1,0 +1,217 @@
+##### classic
+=== main.jsx
+/** @jsx h */ /** @jsxFrag Fragment */
+const Fragment = 'frag'; const h = (type, props, ...children) => ({ type: typeof type === 'function' ? type.name : type, props, children });
+const ui = { Box: function Box() {} }; const props = { a: 1, key: 'k' }; const A = 1;
+console.log(JSON.stringify([<div id="x" data-y='a "quoted" &amp; b' z={2} flag>text {A} more  <b/>{' '}
+  line two
+  <ui.Box {...props} {...{ b: 2 }} c />
+</div>, <><i>1</i>{[1, 2].map(n => <u key={n}>{n}</u>)}{/* nothing */}</>, <svg:path xlink:href="#a" />, <my-el>&nbsp;&copy;&#65;&unknown;</my-el>]).replaceAll("\u00a0", "~"));
+=== expected
+[{"type":"div","props":{"id":"x","data-y":"a \"quoted\" & b","z":2,"flag":true},"children":["text ",1," more  ",{"type":"b","props":null,"children":[]}," ","line two",{"type":"Box","props":{"a":1,"key":"k","b":2,"c":true},"children":[]}]},{"type":"frag","props":null,"children":[{"type":"i","props":null,"children":["1"]},[{"type":"u","props":{"key":1},"children":[1]},{"type":"u","props":{"key":2},"children":[2]}]]},{"type":"svg:path","props":{"xlink:href":"#a"},"children":[]},{"type":"my-el","props":null,"children":["~©A&unknown;"]}]
+##### react
+=== main.jsx
+import React from 'react'; import { App } from './app.jsx'; console.log(React.render(<App name="x" />));
+=== app.jsx
+import React, { Fragment, useMemo } from 'react'; const Item = ({ v }) => <li>{v}</li>; export function App({ name }) { const list = useMemo(() => [1, 2]); return <Fragment><h1 title={<b>t</b>.type}>{name}</h1><>{list.map(v => <Item v={v} />)}</></Fragment>; }
+=== package.json
+{ "type": "module", "dependencies": { "react": "1" } }
+=== node_modules/react/package.json
+{ "name": "react", "version": "1.0.0", "main": "index.js" }
+=== node_modules/react/index.js
+var F = exports.Fragment = Symbol('f'); exports.useMemo = function (f) { return f(); };
+exports.createElement = function (type, props) { return { type: type, props: Object.assign({}, props, { children: [].slice.call(arguments, 2) }) }; };
+exports.render = function r(e) { if (Array.isArray(e)) return e.map(r).join(''); if (e === null || typeof e !== 'object') return String(e); if (typeof e.type === 'function') return r(e.type(e.props)); var inner = r(e.props.children); if (e.type === F) return inner; var t = e.props.title ? ' title=' + e.props.title : ''; return '<' + e.type + t + '>' + inner + '</' + e.type + '>'; };
+=== expected
+<h1 title=b>x</h1><li>1</li><li>2</li>
+##### used-only-in-jsx
+=== main.jsx
+import React from './react.js'; import { Icon, icons } from './icons.jsx'; const Local = () => 'local'; console.log(JSON.stringify([<Icon />, <icons.a render={<Local />} />, <Local>{<Icon />}</Local>]));
+=== react.js
+const React = { createElement: (t, p, ...c) => [typeof t === 'function' ? t() : t, p, c] }; export default React; export const unused = 1;
+=== icons.jsx
+export const Icon = () => 'icon'; export const icons = { a: () => 'icon a' }; export const Unused = () => 'unused';
+=== expected
+[["icon",null,[]],["icon a",{"render":["local",null,[]]},[]],["local",null,[["icon",null,[]]]]]
+##### all-kinds
+=== main.js
+import cases, { after } from './cases.tsx'; for (const c of [...cases, ...after]) console.log(JSON.stringify(c));
+=== cases.tsx
+import * as React from "react";
+const x: any = "X", y: any = { p: 1 }, list = ["l1", "l2"], on = true;
+const Foo: any = function Foo() { }, _Bar: any = function _Bar() { }, $Baz: any = function $Baz() { }, ns: any = { Foo, deep: { Bar: _Bar }, div: Foo };
+function Gen<T>(p: any) { return null as any; }
+export default [
+  <div />,
+  <div></div>,
+  <div> </div>,
+  <div>  two  spaces  </div>,
+  <div>
+  </div>,
+  <div>
+    Hello
+    World
+  </div>,
+  <div>
+    Hello   World
+
+    next paragraph
+  </div>,
+  <p><b>a</b> <i>b</i></p>,
+  <p><b>a</b> text <i>b</i> more</p>,
+  <p>
+    <b>a</b> text
+    <i>b</i>
+    , then
+  </p>,
+  <p>{x} {x}</p>,
+  <p>{x}{x}</p>,
+  <p>{x}, {x}; {x}.</p>,
+  <p> {x} </p>,
+  <p>
+    {x}
+    {" "}
+    {x}
+  </p>,
+  <p>a{/* comment */}b</p>,
+  <p>{/* only */}</p>,
+  <p>
+    {/* one */}
+    text // not a comment
+    /* neither is this */
+  </p>,
+  <p><br />// after an element</p>,
+  <p><br />/* after an element */ done</p>,
+  <p>it's "quoted" and `ticked` ${"{"}</p>,
+  <p>(unbalanced [ brackets</p>,
+  on ? (<p>:( don't</p>) : (<p>) can't</p>),
+  <p>&nbsp;&copy;&amp;&lt;&gt;&quot;&eacute;&euro;&hellip;&mdash;</p>,
+  <p>&#169;&#xA9;&#x1F600; &unknown; & b &; &amp;nbsp; a&b;c</p>,
+  <p> &nbsp; </p>,
+  <p>= 5</p>,
+  <p>==</p>,
+  <b>=</b>,
+  <p>1 + 1 = 2; a / b / c</p>,
+  <a href="a\b" title='it"s' pattern="\d+\\n" data-x="&amp;&quot;&nbsp;" />,
+  <a className="
+    one
+    two
+  " id="x" />,
+  <a b c={1} d={"s"} e={'\n'} f={`t${x}`} g={() => <i>{x}</i>} h={{ a: 1 }} i=<u /> />,
+  <a b="1"c="2" />,
+  <a {...y} b="1" {...{ c: 2 }} />,
+  <a {...y}/>,
+  <a {...y}>t</a>,
+  <Foo />, <_Bar />, <$Baz />, <ns.Foo />, <ns.deep.Bar a="1">t</ns.deep.Bar>, <ns.div />,
+  <my-element some-attr="1" />, <svg xlink:href="#a" xml:lang="en"><a:b /></svg>, <h1>t</h1>,
+  <></>, <>a <b>c</b> d</>, <><i /></>, <><></></>,
+  <Gen<string> />, <Gen<string> a="1" />, <Gen<Array<{ a: 1 }>> a="1">t</Gen>, <Gen<string>>t</Gen>, <Gen<string>/>,
+  <ul>{list.map((l) => <li key={l}>{l} item</li>)}</ul>,
+  <ul>{...list}</ul>,
+  <p>{on && <b>yes</b>} {!on && <b>no</b>}</p>,
+  <p>{on ? <b>yes</b> : <i>no</i>}</p>,
+  <p>{on ? "a" : "b"} / {list.length > 1 ? <b>&gt;</b> : null}</p>,
+  <p>a{"{"}b{"}"}c</p>,
+  <p>{(x as string)}{x!}{(<b />)}</p>,
+  <p>ünï 😀 日本</p>,
+  <p>	tab	bed	</p>,
+  (<div>
+    <span>nested <em>deep <b>er</b></em></span> tail
+  </div>),
+  <input value={x} disabled onChange={(e: any) => { if (e < 1) return; }} />,
+  <p>a
+    b</p>,
+  <p>a <br />
+    b</p>,
+  <p>a{" "}
+    <b>b</b>{" "}
+    c</p>,
+  <code>{`a
+  b`}</code>,
+  <div aria-label="x">{x < 3 ? 1 : 2}</div>,
+  <Foo render={<b>a</b>} other={<>f</>}>{(v: number): any => <i>{v}</i>}</Foo>,
+];
+const generic = <T,>(v: T) => <b>{v as any}</b>;
+const generic2 = <T extends string>(v: T): any => <b>{v}</b>;
+export const after = [generic(1), generic2("q"), <b>1</b>, 4 / 2];
+=== node_modules/react/index.js
+const show = v => typeof v === 'function' ? 'fn' : v;
+exports.createElement = (type, props, ...children) => ({ t: typeof type === 'function' ? 'component' : type, p: props && Object.fromEntries(Object.entries(props).map(([k, v]) => [k, show(v)])), c: children.map(show) });
+exports.Fragment = 'FRAG';
+=== expected
+{"t":"div","p":null,"c":[]}
+{"t":"div","p":null,"c":[]}
+{"t":"div","p":null,"c":[" "]}
+{"t":"div","p":null,"c":["  two  spaces  "]}
+{"t":"div","p":null,"c":[]}
+{"t":"div","p":null,"c":["Hello World"]}
+{"t":"div","p":null,"c":["Hello   World next paragraph"]}
+{"t":"p","p":null,"c":[{"t":"b","p":null,"c":["a"]}," ",{"t":"i","p":null,"c":["b"]}]}
+{"t":"p","p":null,"c":[{"t":"b","p":null,"c":["a"]}," text ",{"t":"i","p":null,"c":["b"]}," more"]}
+{"t":"p","p":null,"c":[{"t":"b","p":null,"c":["a"]}," text",{"t":"i","p":null,"c":["b"]},", then"]}
+{"t":"p","p":null,"c":["X"," ","X"]}
+{"t":"p","p":null,"c":["X","X"]}
+{"t":"p","p":null,"c":["X",", ","X","; ","X","."]}
+{"t":"p","p":null,"c":[" ","X"," "]}
+{"t":"p","p":null,"c":["X"," ","X"]}
+{"t":"p","p":null,"c":["a","b"]}
+{"t":"p","p":null,"c":[]}
+{"t":"p","p":null,"c":["text // not a comment /* neither is this */"]}
+{"t":"p","p":null,"c":[{"t":"br","p":null,"c":[]},"// after an element"]}
+{"t":"p","p":null,"c":[{"t":"br","p":null,"c":[]},"/* after an element */ done"]}
+{"t":"p","p":null,"c":["it's \"quoted\" and `ticked` $","{"]}
+{"t":"p","p":null,"c":["(unbalanced [ brackets"]}
+{"t":"p","p":null,"c":[":( don't"]}
+{"t":"p","p":null,"c":[" ©&<>\"é€…—"]}
+{"t":"p","p":null,"c":["©©😀 &unknown; & b &; &nbsp; a&b;c"]}
+{"t":"p","p":null,"c":["   "]}
+{"t":"p","p":null,"c":["= 5"]}
+{"t":"p","p":null,"c":["=="]}
+{"t":"b","p":null,"c":["="]}
+{"t":"p","p":null,"c":["1 + 1 = 2; a / b / c"]}
+{"t":"a","p":{"href":"a\\b","title":"it\"s","pattern":"\\d+\\\\n","data-x":"&\" "},"c":[]}
+{"t":"a","p":{"className":"\n    one\n    two\n  ","id":"x"},"c":[]}
+{"t":"a","p":{"b":true,"c":1,"d":"s","e":"\n","f":"tX","g":"fn","h":{"a":1},"i":{"t":"u","p":null,"c":[]}},"c":[]}
+{"t":"a","p":{"b":"1","c":"2"},"c":[]}
+{"t":"a","p":{"p":1,"b":"1","c":2},"c":[]}
+{"t":"a","p":{"p":1},"c":[]}
+{"t":"a","p":{"p":1},"c":["t"]}
+{"t":"component","p":null,"c":[]}
+{"t":"component","p":null,"c":[]}
+{"t":"component","p":null,"c":[]}
+{"t":"component","p":null,"c":[]}
+{"t":"component","p":{"a":"1"},"c":["t"]}
+{"t":"component","p":null,"c":[]}
+{"t":"my-element","p":{"some-attr":"1"},"c":[]}
+{"t":"svg","p":{"xlink:href":"#a","xml:lang":"en"},"c":[{"t":"a:b","p":null,"c":[]}]}
+{"t":"h1","p":null,"c":["t"]}
+{"t":"FRAG","p":null,"c":[]}
+{"t":"FRAG","p":null,"c":["a ",{"t":"b","p":null,"c":["c"]}," d"]}
+{"t":"FRAG","p":null,"c":[{"t":"i","p":null,"c":[]}]}
+{"t":"FRAG","p":null,"c":[{"t":"FRAG","p":null,"c":[]}]}
+{"t":"component","p":null,"c":[]}
+{"t":"component","p":{"a":"1"},"c":[]}
+{"t":"component","p":{"a":"1"},"c":["t"]}
+{"t":"component","p":null,"c":["t"]}
+{"t":"component","p":null,"c":[]}
+{"t":"ul","p":null,"c":[[{"t":"li","p":{"key":"l1"},"c":["l1"," item"]},{"t":"li","p":{"key":"l2"},"c":["l2"," item"]}]]}
+{"t":"ul","p":null,"c":["l1","l2"]}
+{"t":"p","p":null,"c":[{"t":"b","p":null,"c":["yes"]}," ",false]}
+{"t":"p","p":null,"c":[{"t":"b","p":null,"c":["yes"]}]}
+{"t":"p","p":null,"c":["a"," / ",{"t":"b","p":null,"c":[">"]}]}
+{"t":"p","p":null,"c":["a","{","b","}","c"]}
+{"t":"p","p":null,"c":["X","X",{"t":"b","p":null,"c":[]}]}
+{"t":"p","p":null,"c":["ünï 😀 日本"]}
+{"t":"p","p":null,"c":["\ttab\tbed\t"]}
+{"t":"div","p":null,"c":[{"t":"span","p":null,"c":["nested ",{"t":"em","p":null,"c":["deep ",{"t":"b","p":null,"c":["er"]}]}]}," tail"]}
+{"t":"input","p":{"value":"X","disabled":true,"onChange":"fn"},"c":[]}
+{"t":"p","p":null,"c":["a b"]}
+{"t":"p","p":null,"c":["a ",{"t":"br","p":null,"c":[]},"b"]}
+{"t":"p","p":null,"c":["a"," ",{"t":"b","p":null,"c":["b"]}," ","c"]}
+{"t":"code","p":null,"c":["a\n  b"]}
+{"t":"div","p":{"aria-label":"x"},"c":[2]}
+{"t":"component","p":{"render":{"t":"b","p":null,"c":["a"]},"other":{"t":"FRAG","p":null,"c":["f"]}},"c":["fn"]}
+{"t":"b","p":null,"c":[1]}
+{"t":"b","p":null,"c":["q"]}
+{"t":"b","p":null,"c":["1"]}
+2

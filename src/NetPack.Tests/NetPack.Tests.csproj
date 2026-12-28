@@ -11,9 +11,25 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
-    <PackageReference Include="xunit" Version="2.9.2" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="CommandLineParser" Version="2.9.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Input of the MiniProjectTests and the SyntaxSnippetTests. -->
+    <Content Include="Projects/**;Syntax/**;Polyfills/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The CLI has another target framework, so only what does not depend on it is tested here. -->
+    <Compile Include="../NetPack.Cli/Arguments.cs;../NetPack.Cli/OutputDirectory.cs;../NetPack.Cli/PresetArgs.cs;../NetPack.Cli/Commands/ICommand.cs;../NetPack.Cli/Commands/BundleCommand.cs" LinkBase="Cli" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../NetPack.Cli/Server/*.cs" LinkBase="Cli" />
   </ItemGroup>
 
   <ItemGroup>

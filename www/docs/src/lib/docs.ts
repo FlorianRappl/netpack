@@ -39,6 +39,7 @@ const NAV_GROUPS: { label: string; ids: string[] }[] = [
       'native-federation',
       'styling-and-assets',
       'images-and-assets',
+      'workers',
     ],
   },
   {

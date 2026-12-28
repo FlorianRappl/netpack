@@ -32,6 +32,10 @@ public enum TokenFlags
     /// <summary>The identifier contained a unicode escape (<c>A</c>). Such
     /// identifiers cannot be treated as keywords.</summary>
     UnicodeEscape = 1 << 5,
+
+    /// <summary>One of the comments in front of the token is <c>/*@__PURE__*/</c>, i.e. the
+    /// call that starts here can be removed if nobody needs the result.</summary>
+    PureAnnotation = 1 << 6,
 }
 
 /// <summary>

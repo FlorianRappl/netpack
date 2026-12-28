@@ -268,7 +268,9 @@ public static class VueSfc
                 case VariableStatement variable:
                     foreach (var declarator in variable.Declarations)
                     {
-                        CollectPatternNames(declarator.Id, AddBinding);
+                        var names = new List<string>();
+                        BindingNames.Collect(declarator.Id, names);
+                        names.ForEach(AddBinding);
                         RewriteMacroCall(setup, declarator.Init, edits, ref propsExpr, ref emitsExpr, ref usesMergeDefaults);
                     }
                     break;
@@ -439,49 +441,6 @@ public static class VueSfc
 
     /// <summary>Collects the identifier names bound by a (possibly destructuring)
     /// binding target.</summary>
-    private static void CollectPatternNames(AstNode target, System.Action<string> add)
-    {
-        switch (target)
-        {
-            case Identifier id:
-                add(id.Name);
-                break;
-
-            case ObjectExpression obj:
-                foreach (var member in obj.Properties)
-                {
-                    if (member is Property property)
-                    {
-                        CollectPatternNames(property.Value ?? property.Key, add);
-                    }
-                    else if (member is SpreadElement spread)
-                    {
-                        CollectPatternNames(spread.Argument, add);
-                    }
-                }
-                break;
-
-            case ArrayExpression arr:
-                foreach (var element in arr.Elements)
-                {
-                    if (element is not null)
-                    {
-                        CollectPatternNames(element, add);
-                    }
-                }
-                break;
-
-            case SpreadElement spread:
-                CollectPatternNames(spread.Argument, add);
-                break;
-
-            case AssignmentExpression assignment:
-                // Destructuring default, e.g. `{ a = 1 }` / `[b = 2]`.
-                CollectPatternNames(assignment.Left, add);
-                break;
-        }
-    }
-
     private static string ApplyEdits(string source, List<Edit> edits)
     {
         if (edits.Count == 0)

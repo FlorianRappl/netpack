@@ -54,11 +54,10 @@ public static class Helpers
 
     public static readonly HashSet<string> BundleTypes = [".css", ".js", ".html"];
 
+    /// <summary>What a file is processed as. The order is the one in which the extensions
+    /// are tried if a reference comes without; code goes first.</summary>
     public static readonly Dictionary<string, string> ExtensionMap = new()
     {
-        { ".json", ".json" },
-        { ".webmanifest", ".json" },
-        { ".codegen", ".codegen" },
         { ".ts", ".js" },
         { ".cts", ".js" },
         { ".mts", ".js" },
@@ -67,6 +66,7 @@ public static class Helpers
         { ".jsx", ".js" },
         { ".js", ".js" },
         { ".cjs", ".js" },
+        { ".json", ".json" },
         { ".vue", ".js" },
         { ".svelte", ".js" },
         { ".astro", ".js" },
@@ -75,7 +75,9 @@ public static class Helpers
         { ".css", ".css" },
         { ".sass", ".css" },
         { ".scss", ".css" },
-        { ".less", ".css" }
+        { ".less", ".css" },
+        { ".codegen", ".codegen" },
+        { ".webmanifest", ".json" }
     };
     
     public static string CombinePath(string parent, string sub)

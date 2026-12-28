@@ -52,6 +52,10 @@ await Bundler.WriteToDirectoryAsync("src/index.html", "dist",
     new BundleOptions { Minify = true, SourceMaps = true });
 ```
 
+If the project has errors, `WriteToDirectoryAsync` throws a `BuildFailedException` and
+writes nothing. `BundleAsync` returns what it has got; look at `result.Success` before
+using it. Either way `Messages` contains the errors and warnings with file and position.
+
 `BundleResult` exposes `Files` (the emitted-file report — name, size, module
 count) and `Outputs` (a `name → byte[]` map of the contents).
 
@@ -68,6 +72,7 @@ optional, so `new BundleOptions()` is a valid production-ESM build.
 | `Platform` | `Platform.Web` | `Web`, `Node`, `Deno` — see [platforms](./platforms.md) |
 | `EntryNames` | `[name]` | naming template, e.g. `[name]-[hash]` for cache-busting |
 | `PublicPath` | `""` | base URL/path prepended to emitted-file references |
+| `Target` | — | what the output has to run in, e.g. `es2020` or `chrome100` (see [target](./other-features.md#target---target)) |
 | `Banner` | `""` | text placed on top of each entry JS bundle, followed by a newline |
 | `Licenses` | `Skip` | third-party license handling: `Skip`, `Preamble`, `Json`, `Spdx` |
 | `Externals` | empty | import specifiers to keep external |

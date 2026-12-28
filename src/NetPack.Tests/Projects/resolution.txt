@@ -1,0 +1,260 @@
+##### file-before-directory cjs
+=== main.js
+console.log(require('./utils'), require('./utils/'), require('./data'), require('./only'), require('./text.min'), require('./pkg'), require('./pkg/sub'), require('./extless'));
+=== utils.js
+module.exports = ['file', require('./utils/index'), require('./utils/inner')];
+=== utils/index.js
+module.exports = 'directory';
+=== utils/inner.js
+module.exports = [require('.'), require('..'), require('./'), require('../')].map(m => typeof m === 'object' ? 'other' : m);
+=== utils/index.json
+"never"
+=== index.js
+module.exports = { root: true };
+=== data.js
+module.exports = 'data.js';
+=== data.json
+"data.json"
+=== only.json
+{ "only": "json" }
+=== text.min.js
+module.exports = 'min';
+=== pkg/package.json
+{ "main": "lib/start" }
+=== pkg/lib/start.js
+module.exports = 'start';
+=== pkg/index.js
+module.exports = 'not this one';
+=== pkg/sub/package.json
+{ "main": "./missing.js" }
+=== pkg/sub/index.js
+module.exports = 'sub index';
+=== extless/index.json
+{ "a": 1 }
+##### packages cjs
+=== main.js
+console.log(require('plain'), require('plain/fp'), require('plain/fp/deep'), require('plain/dir'), require('main-dir'), require('no-ext'), require('missing-main'), require('@scope/name'), require('@scope/name/sub'), require('nested'));
+=== node_modules/plain/index.js
+module.exports = 'plain';
+=== node_modules/plain/fp.js
+module.exports = 'fp file';
+=== node_modules/plain/fp/deep.js
+module.exports = 'fp/deep';
+=== node_modules/plain/dir/index.js
+module.exports = 'dir index';
+=== node_modules/main-dir/package.json
+{ "name": "main-dir", "main": "./lib" }
+=== node_modules/main-dir/lib/index.js
+module.exports = 'lib index';
+=== node_modules/no-ext/package.json
+{ "main": "main" }
+=== node_modules/no-ext/main.js
+module.exports = 'no ext';
+=== node_modules/missing-main/package.json
+{ "name": "missing-main", "source": "src/index.ts", "main": "index.js" }
+=== node_modules/missing-main/index.js
+module.exports = 'fallback';
+=== node_modules/@scope/name/package.json
+{ "name": "@scope/name", "main": "a.js" }
+=== node_modules/@scope/name/a.js
+module.exports = 'scoped';
+=== node_modules/@scope/name/sub.js
+module.exports = 'scoped sub';
+=== node_modules/nested/index.js
+module.exports = [require('plain'), require('other')];
+=== node_modules/nested/node_modules/plain/index.js
+module.exports = 'nested plain';
+=== node_modules/other/index.js
+module.exports = 'hoisted';
+##### exports-field
+=== main.js
+import a from 'pkg'; import b from 'pkg/feature'; import c from 'pkg/lib/x.js'; import d from 'pkg/deep/one/two'; import e from 'sugar'; import f from 'pkg/package.json' with { type: 'json' }; console.log(a, b, c, d, e, f.name);
+=== node_modules/pkg/package.json
+{ "name": "pkg", "main": "wrong.js", "exports": { ".": { "types": "./types.d.ts", "import": { "never": "./no.js", "default": "./esm.mjs" }, "default": "./cjs.js" }, "./feature": ["not-a-path", "./feature.mjs"], "./lib/*.js": "./src/*.mjs", "./deep/*": "./src/deep/*.mjs", "./deep/private/*": null, "./package.json": "./package.json" } }
+=== node_modules/pkg/esm.mjs
+export default 'esm';
+=== node_modules/pkg/cjs.js
+module.exports = 'cjs';
+=== node_modules/pkg/feature.mjs
+export default 'feature';
+=== node_modules/pkg/src/x.mjs
+export default 'x';
+=== node_modules/pkg/src/deep/one/two.mjs
+export default 'one/two';
+=== node_modules/sugar/package.json
+{ "exports": "./main.mjs" }
+=== node_modules/sugar/main.mjs
+export default 'sugar';
+##### imports-field
+=== main.js
+import a from '#a'; import b from '#lib/b.js'; import { sep } from '#path'; import c from '#dep'; import self from 'own/feature'; import styles from 'uses-imports'; console.log(a, b, typeof sep, c, self, styles);
+=== package.json
+{ "name": "own", "type": "module", "exports": { "./feature": "./src/feature.js" }, "imports": { "#a": { "node": "./src/a-node.js", "default": "./src/a.js" }, "#lib/*": "./src/*", "#path": "path", "#dep": "dep" } }
+=== src/a-node.js
+export default 'a for node';
+=== src/a.js
+export default 'a';
+=== src/b.js
+import a from '#a'; export default `b with ${a}`;
+=== src/feature.js
+export default 'own feature';
+=== node_modules/dep/package.json
+{ "name": "dep", "type": "module", "exports": "./index.js", "imports": { "#inner": "./inner.js" } }
+=== node_modules/dep/index.js
+import inner from '#inner'; export default inner;
+=== node_modules/dep/inner.js
+export default 'dep inner';
+=== node_modules/uses-imports/package.json
+{ "name": "uses-imports", "type": "module", "main": "index.js", "imports": { "#styles": "./vendor/styles.js" } }
+=== node_modules/uses-imports/index.js
+export { default } from '#styles';
+=== node_modules/uses-imports/vendor/styles.js
+export default 'styles';
+##### side-effect-patterns
+=== main.js
+import { v } from 'lib'; console.log(v, globalThis.seen.sort());
+=== node_modules/lib/package.json
+{ "name": "lib", "type": "module", "main": "index.js", "sideEffects": ["./index.js", "*.setup.js", "./deep/**/*.js", "one/{two,three}.js"] }
+=== node_modules/lib/index.js
+import './a.setup.js'; import './sub/b.setup.js'; import './deep/x/y/z.js'; import './deep/direct.js'; import './one/two.js'; export const v = 'v';
+=== node_modules/lib/a.setup.js
+(globalThis.seen ??= []).push('a');
+=== node_modules/lib/sub/b.setup.js
+(globalThis.seen ??= []).push('b');
+=== node_modules/lib/deep/x/y/z.js
+(globalThis.seen ??= []).push('z');
+=== node_modules/lib/deep/direct.js
+(globalThis.seen ??= []).push('direct');
+=== node_modules/lib/one/two.js
+(globalThis.seen ??= []).push('two');
+##### import-and-require-conditions
+=== main.mjs
+import f, { kind } from 'dual';
+import { both } from 'dual/sub';
+import cjs from './use.cjs';
+import own from './own.cjs';
+console.log(f(), kind, both, cjs, own);
+=== use.cjs
+const f = require('dual');
+module.exports = [typeof f, f(), f.kind, require('dual/sub').both, require('only-require'), require('listed')];
+=== own.cjs
+module.exports = require('#internal');
+=== package.json
+{ "imports": { "#internal": { "import": "./never.mjs", "require": "./internal.cjs" } } }
+=== internal.cjs
+module.exports = 'internal for require';
+=== never.mjs
+export default 'internal for import';
+=== node_modules/dual/package.json
+{ "name": "dual", "exports": { ".": { "import": "./i.mjs", "require": "./r.cjs" }, "./sub": { "require": "./sub.cjs", "default": "./sub.mjs" } } }
+=== node_modules/dual/i.mjs
+export default () => 'esm'; export const kind = 'import';
+=== node_modules/dual/r.cjs
+module.exports = () => 'cjs'; module.exports.kind = 'require';
+=== node_modules/dual/sub.mjs
+export const both = 'sub esm';
+=== node_modules/dual/sub.cjs
+exports.both = 'sub cjs';
+=== node_modules/only-require/package.json
+{ "name": "only-require", "exports": { "require": "./index.cjs" } }
+=== node_modules/only-require/index.cjs
+module.exports = 'only for require';
+=== node_modules/listed/package.json
+{ "name": "listed", "exports": { ".": [{ "import": "./index.mjs", "default": "./index.cjs" }, "./index.cjs"] } }
+=== node_modules/listed/index.mjs
+export default 'wrong';
+=== node_modules/listed/index.cjs
+module.exports = 'from the list';
+##### siblings-named-like-modules cjs
+=== main.js
+console.log(require('pkg'), typeof require('events'), require('./events'));
+=== events.js
+module.exports = 'my events';
+=== node_modules/pkg/package.json
+{ "main": "lib/index.js" }
+=== node_modules/pkg/lib/index.js
+let missing;
+try { require('helper'); } catch (e) { missing = e.code; }
+module.exports = [typeof require('stream').Writable, require('./stream'), typeof require('readline').createInterface, require('./readline'), missing];
+=== node_modules/pkg/lib/stream.js
+module.exports = 'my stream';
+=== node_modules/pkg/lib/readline.js
+module.exports = typeof require('readline').createInterface;
+=== node_modules/pkg/lib/helper.js
+module.exports = 'never';
+##### require-as-a-value cjs skip=system,system-min
+=== main.js
+const load = typeof missing === 'undefined' ? require : missing;
+const name = 'url';
+function use(r) { return typeof r('path').join; }
+console.log(typeof load('os').cpus, typeof require(name).pathToFileURL, use(require), typeof { require }.require('fs').readFileSync, typeof require);
+const own = { require: 1, m: { require() { return 2; } } };
+class A { require = 3; static require() { return 4; } }
+console.log(own.require, own.m.require(), new A().require, A.require());
+try { require('not-there'); } catch (e) { console.log(e.code); }
+##### module-and-main-field
+=== main.mjs
+import fn from 'fn';
+import ctx, { get, set } from 'ctx';
+import { value } from 'only-imported';
+import both from './use.cjs';
+set('one instance');
+console.log(fn(), get(), both.get(), both.fn(), both.nested, typeof ctx, value);
+const lazy = await import('ctx');
+console.log(lazy.get());
+=== use.cjs
+const fn = require('fn');
+const { get } = require('ctx');
+exports.fn = fn;
+exports.get = get;
+exports.nested = require('nested/sub')();
+=== node_modules/fn/package.json
+{ "name": "fn", "main": "cjs.js", "module": "esm.js" }
+=== node_modules/fn/cjs.js
+module.exports = function () { return 'fn'; };
+=== node_modules/fn/esm.js
+import './unused.js'; export default function () { return 'wrong'; }
+=== node_modules/fn/unused.js
+console.log('must not run');
+=== node_modules/ctx/package.json
+{ "name": "ctx", "main": "cjs.js", "module": "esm.js" }
+=== node_modules/ctx/cjs.js
+let current; exports.get = () => current; exports.set = v => { current = v; };
+=== node_modules/ctx/esm.js
+import { helper } from './helper.js'; let current; export const get = () => helper(current); export const set = v => { current = v; }; export default {};
+=== node_modules/ctx/helper.js
+export const helper = v => 'esm ' + v;
+=== node_modules/only-imported/package.json
+{ "name": "only-imported", "main": "cjs.js", "module": "cjs.js" }
+=== node_modules/only-imported/cjs.js
+exports.value = 'imported';
+=== node_modules/nested/sub/package.json
+{ "main": "../cjs.js", "module": "../esm.js" }
+=== node_modules/nested/cjs.js
+module.exports = () => 'nested';
+=== node_modules/nested/esm.js
+export default () => 'wrong';
+##### main-wraps-module
+=== main.mjs
+import wrapped, { count } from 'wrapped';
+import cjs from './use.cjs';
+import internal from 'internal';
+console.log(typeof wrapped, count(), cjs, internal());
+=== use.cjs
+const wrapped = require('wrapped');
+const internal = require('internal');
+module.exports = [typeof wrapped, wrapped.count(), wrapped.count(), internal()];
+=== node_modules/wrapped/package.json
+{ "name": "wrapped", "main": "index", "module": "./lib/index" }
+=== node_modules/wrapped/index.js
+module.exports = require('./lib').default;
+=== node_modules/wrapped/lib/index.js
+let n = 0; exports.default = function wrapped() {}; exports.default.count = () => ++n; exports.count = exports.default.count;
+=== node_modules/internal/package.json
+{ "name": "internal", "main": "cjs.js", "module": "esm.js" }
+=== node_modules/internal/cjs.js
+let n = 10; module.exports = () => ++n; require('user-of-internal')();
+=== node_modules/internal/esm.js
+let n = 0; export default () => ++n;
+=== node_modules/user-of-internal/index.js
+module.exports = () => require('internal')();

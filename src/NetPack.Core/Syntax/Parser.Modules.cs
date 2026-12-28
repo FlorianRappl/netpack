@@ -6,7 +6,7 @@ using NetPack.Syntax.Ast;
 public sealed partial class Parser
 {
     private StringLiteral MakeStringLiteral(in Token token)
-        => new(token.Value ?? string.Empty, _tokenizer.GetText(token)) { Start = token.Start, End = token.End };
+        => new(token.Value ?? string.Empty, _source, token.Start, token.End) { Start = token.Start, End = token.End };
 
     private StringLiteral ExpectStringLiteral()
     {
@@ -50,9 +50,9 @@ public sealed partial class Parser
         if (Check(TokenKind.StringLiteral))
         {
             var src0 = ExpectStringLiteral();
-            SkipImportAttributes();
+            var attributes0 = ParseImportAttributes();
             ConsumeSemicolon();
-            return new ImportDeclaration(new List<ImportSpecifierBase>(), src0, typeOnly) { Start = start, End = src0.End };
+            return new ImportDeclaration(new List<ImportSpecifierBase>(), src0, typeOnly) { Start = start, End = src0.End, Attributes = attributes0 };
         }
 
         var specifiers = new List<ImportSpecifierBase>();
@@ -61,6 +61,11 @@ public sealed partial class Parser
         if (Keywords.IsIdentifierName(_current.Kind))
         {
             var local = ParseIdentifierName();
+            if (_options.TypeScript && Check(TokenKind.Equals))
+            {
+                var alias = ParseImportAlias(local, start);
+                return typeOnly ? MakeTypeOnly(start, alias.End, local.Name) : alias;
+            }
             specifiers.Add(new ImportDefaultSpecifier(local) { Start = local.Start, End = local.End });
             Match(TokenKind.Comma);
         }
@@ -82,9 +87,9 @@ public sealed partial class Parser
         {
             src = ExpectStringLiteral();
         }
-        SkipImportAttributes();
+        var attributes = ParseImportAttributes();
         ConsumeSemicolon();
-        return new ImportDeclaration(specifiers, src, typeOnly) { Start = start, End = src.End };
+        return new ImportDeclaration(specifiers, src, typeOnly) { Start = start, End = src.End, Attributes = attributes };
     }
 
     private void ParseNamedImports(List<ImportSpecifierBase> specifiers)
@@ -93,10 +98,9 @@ public sealed partial class Parser
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
             var specStart = _current.Start;
-            var memberTypeOnly = false;
-            if (Check(TokenKind.TypeKeyword) && _options.TypeScript && Peek().Kind != TokenKind.Comma && Peek().Kind != TokenKind.CloseBrace && Peek().Kind != TokenKind.AsKeyword)
+            var memberTypeOnly = IsTypeOnlySpecifier();
+            if (memberTypeOnly)
             {
-                memberTypeOnly = true;
                 Advance();
             }
 
@@ -155,6 +159,30 @@ public sealed partial class Parser
         var start = _current.Start;
         Advance(); // consume 'export'
 
+        if (Check(TokenKind.At))
+        {
+            decorators = ParseDecorators();
+        }
+
+        // export = x; (the CommonJS export of TypeScript)
+        if (_options.TypeScript && Match(TokenKind.Equals))
+        {
+            var value = ParseExpression();
+            ConsumeSemicolon();
+            var target = new MemberExpression(new Identifier("module"), new Identifier("exports"), computed: false, optional: false);
+            return new ExpressionStatement(new AssignmentExpression(TokenKind.Equals, target, value)) { Start = start, End = value.End };
+        }
+
+        // export as namespace X; (describes the global of a UMD module)
+        if (_options.TypeScript && Check(TokenKind.AsKeyword) && Peek().Kind == TokenKind.NamespaceKeyword)
+        {
+            Advance();
+            Advance();
+            var name = ParseIdentifierName();
+            ConsumeSemicolon();
+            return MakeTypeOnly(start, name.End, name.Name);
+        }
+
         // export default ...
         if (Match(TokenKind.DefaultKeyword))
         {
@@ -163,14 +191,23 @@ public sealed partial class Parser
             {
                 decl = ParseFunctionDeclaration(async: false);
             }
-            else if (Check(TokenKind.AsyncKeyword) && Peek().Kind == TokenKind.FunctionKeyword)
+            else if (Check(TokenKind.AsyncKeyword) && Peek() is { Kind: TokenKind.FunctionKeyword, PrecededByNewLine: false })
             {
                 Advance();
                 decl = ParseFunctionDeclaration(async: true);
             }
-            else if (Check(TokenKind.ClassKeyword))
+            else if (Check(TokenKind.ClassKeyword) || Check(TokenKind.At))
             {
+                decl = ParseClassDeclaration(Check(TokenKind.At) ? ParseDecorators() : decorators);
+            }
+            else if (_options.TypeScript && Check(TokenKind.AbstractKeyword) && Peek().Kind == TokenKind.ClassKeyword)
+            {
+                Advance();
                 decl = ParseClassDeclaration(decorators);
+            }
+            else if (_options.TypeScript && Check(TokenKind.InterfaceKeyword) && Keywords.IsIdentifierName(Peek().Kind))
+            {
+                decl = ParseInterface();
             }
             else
             {
@@ -178,7 +215,7 @@ public sealed partial class Parser
                 ConsumeSemicolon();
                 decl = expr;
             }
-            return new ExportDefaultDeclaration(decl) { Start = start, End = decl.End };
+            return decl is TypeOnlyDeclaration ignored ? ignored : new ExportDefaultDeclaration(decl) { Start = start, End = decl.End };
         }
 
         // export * [as ns] from '...'
@@ -192,9 +229,9 @@ public sealed partial class Parser
             }
             Expect(TokenKind.FromKeyword, "'from'");
             var source = ExpectStringLiteral();
-            SkipImportAttributes();
+            var attributes = ParseImportAttributes();
             ConsumeSemicolon();
-            return new ExportAllDeclaration(source, exported) { Start = start, End = source.End };
+            return new ExportAllDeclaration(source, exported) { Start = start, End = source.End, Attributes = attributes };
         }
 
         // export type ... (TS) — could be `export type {…}` or `export type X = …`.
@@ -210,8 +247,9 @@ public sealed partial class Parser
                 if (Match(TokenKind.AsKeyword)) exported = ParseIdentifierName();
                 Expect(TokenKind.FromKeyword, "'from'");
                 var source = ExpectStringLiteral();
+                ParseImportAttributes();
                 ConsumeSemicolon();
-                return new ExportAllDeclaration(source, exported) { Start = start, End = source.End };
+                return MakeTypeOnly(start, source.End, exported?.Name);
             }
         }
 
@@ -220,17 +258,23 @@ public sealed partial class Parser
         {
             var specifiers = ParseNamedExports();
             StringLiteral? source = null;
+            List<ImportAttribute> attributes = [];
             if (Match(TokenKind.FromKeyword))
             {
                 source = ExpectStringLiteral();
-                SkipImportAttributes();
+                attributes = ParseImportAttributes();
             }
             ConsumeSemicolon();
-            return new ExportNamedDeclaration(null, specifiers, source, exportTypeOnly) { Start = start, End = source?.End ?? _current.Start };
+            return new ExportNamedDeclaration(null, specifiers, source, exportTypeOnly) { Start = start, End = source?.End ?? _current.Start, Attributes = attributes };
         }
 
         // export <declaration>
         var declaration = ParseExportedDeclaration(decorators);
+        if (declaration is TypeOnlyDeclaration or ExpressionStatement)
+        {
+            // Erased, or it extends something that is already exported (see BuildMergeable).
+            return declaration;
+        }
         return new ExportNamedDeclaration(declaration, new List<ExportSpecifier>(), null, false)
         {
             Start = start,
@@ -261,6 +305,12 @@ public sealed partial class Parser
                 return ParseClassDeclaration(decorators);
             case TokenKind.ClassKeyword:
                 return ParseClassDeclaration(decorators);
+            case TokenKind.ImportKeyword when _options.TypeScript:
+            {
+                var start = _current.Start;
+                Advance();
+                return ParseImportAlias(ParseBindingIdentifier(), start);
+            }
             case TokenKind.InterfaceKeyword:
             case TokenKind.TypeKeyword:
             case TokenKind.EnumKeyword:
@@ -281,10 +331,9 @@ public sealed partial class Parser
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
             var specStart = _current.Start;
-            var memberTypeOnly = false;
-            if (Check(TokenKind.TypeKeyword) && _options.TypeScript && Peek().Kind != TokenKind.Comma && Peek().Kind != TokenKind.CloseBrace && Peek().Kind != TokenKind.AsKeyword)
+            var memberTypeOnly = IsTypeOnlySpecifier();
+            if (memberTypeOnly)
             {
-                memberTypeOnly = true;
                 Advance();
             }
 
@@ -304,17 +353,28 @@ public sealed partial class Parser
         return specifiers;
     }
 
-    /// <summary>Skips an import/export assertion or attributes clause
-    /// (<c>assert { type: 'json' }</c> / <c>with { type: 'json' }</c>).</summary>
-    private void SkipImportAttributes()
+    /// <summary>Parses the attributes of an import/export
+    /// (<c>with { type: 'json' }</c>, formerly <c>assert { type: 'json' }</c>).</summary>
+    private List<ImportAttribute> ParseImportAttributes()
     {
-        if ((Check(TokenKind.AssertKeyword) || Check(TokenKind.WithKeyword)) && !_current.PrecededByNewLine)
+        var attributes = new List<ImportAttribute>();
+        if (!(Check(TokenKind.AssertKeyword) || Check(TokenKind.WithKeyword)) || _current.PrecededByNewLine && Check(TokenKind.AssertKeyword))
         {
-            Advance();
-            if (Check(TokenKind.OpenBrace))
+            return attributes;
+        }
+        Advance();
+        Expect(TokenKind.OpenBrace, "'{'");
+        while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
+        {
+            var name = ParseModuleExportName() switch { StringLiteral text => text.Value, Identifier id => id.Name, _ => string.Empty };
+            Expect(TokenKind.Colon, "':'");
+            attributes.Add(new ImportAttribute(name, ExpectStringLiteral().Value));
+            if (!Match(TokenKind.Comma))
             {
-                SkipBalancedBraces();
+                break;
             }
         }
+        Expect(TokenKind.CloseBrace, "'}'");
+        return attributes;
     }
 }

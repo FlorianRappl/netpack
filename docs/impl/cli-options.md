@@ -20,7 +20,8 @@
    (`--define:process.env.NODE_ENV="production"`, feature flags, `__VERSION__`).
    Only a single hardcoded `process.env.NODE_ENV` replacement exists internally.
 2. **`--target` + syntax downleveling** (`es2017`, `chrome110`, `node18`, …).
-   The heavyweight: netpack does no syntax lowering, so it cannot guarantee output
+   **Done** down to ES2018, see `SyntaxLowering`.
+   The heavyweight: netpack did no syntax lowering, so it could not guarantee output
    runs on older engines. A real new capability, not just a flag. **(Deferred.)**
 3. **`--loader:.ext=…`** (`file`, `dataurl`, `base64`, `binary`, `text`, `json`,
    `copy`, `empty`, `js/ts/jsx/css`). Per-type handling is currently fixed.
@@ -59,8 +60,8 @@
 ## Implementation order
 
 First batch: Tier 1 items **1, 3, 4, 5** (define, loader, hashed names, alias) —
-all fit the existing architecture cleanly. `--target` (item 2) is deferred; it
-requires a syntax-lowering pass. Tier 2 follows.
+all fit the existing architecture cleanly. `--target` (item 2) has a
+syntax-lowering pass. Tier 2 follows.
 
 ### Progress
 

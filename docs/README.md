@@ -17,8 +17,8 @@ Usage docs for netpack, in addition to the feature overview in the
 ## Frameworks
 
 - **[React & JSX](./react-and-jsx.md)** — the default `React.createElement`
-  factory, retargeting it project-wide or per file, and React Fast Refresh
-  in the dev server.
+  factory, the automatic runtime, retargeting it project-wide or per file,
+  decorators, and React Fast Refresh in the dev server.
 - **[Solid components](./solid.md)** — `.jsx`/`.tsx` compiled with Solid's
   `babel-preset-solid` transform over the Node bridge (auto-detected when
   `solid-js` is a dependency).
@@ -44,6 +44,8 @@ Usage docs for netpack, in addition to the feature overview in the
 - **[Images & assets](./images-and-assets.md)** — importing images and other
   files, the SkiaSharp-based optimization pass, on-demand resized/re-encoded
   image variants, content hashing, and the `public/` folder.
+- **[Workers & `new URL()`](./workers.md)** — bundling workers and referring to
+  files by their location.
 
 ## Advanced
 

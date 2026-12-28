@@ -1,11 +1,15 @@
 namespace NetPack.Graph.Writers;
 
+using System.Collections.Concurrent;
 using NetPack.Server;
 
 sealed class MemoryResultWriter(BundlerContext context) : ResultWriter(context), IFileLocator
 {
-    private readonly Dictionary<string, byte[]> _fs = [];
+    // Filled by the parallel emit loops of the base class.
+    private readonly ConcurrentDictionary<string, byte[]> _fs = new();
     private readonly SourcePathIndex _watchIndex = new(context);
+
+    public bool HasFailed { get; } = context.HasErrors;
 
     public byte[]? GetFile(string name)
     {
@@ -28,6 +32,8 @@ sealed class MemoryResultWriter(BundlerContext context) : ResultWriter(context),
     {
         return _watchIndex.ContainsDirectory(fullPath);
     }
+
+    IEnumerable<string> IFileLocator.Directories => _watchIndex.Directories;
 
     protected override Stream OpenWrite(string name)
     {

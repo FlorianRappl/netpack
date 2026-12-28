@@ -1,0 +1,44 @@
+##### kept-by-side-effects
+=== main.js
+import { used } from './m.js'; console.log(used, globalThis.log);
+=== m.js
+globalThis.log = []; const track = n => { globalThis.log.push(n); return n; };
+export const used = track('used'); export const unused = track('unused'); export class Unused { static x = track('static'); [track('key')]() {} }
+export const plain = 1, called = track('second'); export default track('default'); const { a = track('destructured') } = {}; let late; late = track('assigned'); if (track('if')) track('body');
+##### indirectly-used
+=== main.js
+import { api, make } from './m.js'; console.log(api.run(), make().get(), api.lazy());
+=== m.js
+const one = 1; function helper() { return two + one; } let two = 2; class K { #v = three(); get() { return this.#v; } } function three() { return four`x`; } const four = s => s[0] + 4;
+export const api = { run: () => helper(), lazy() { return nested(); } }; export const make = () => new K(); var nested = function () { return typeof five; }; var five = 5; export const never = () => gone(); const gone = () => 'gone';
+##### redeclared
+=== main.js
+import { v, f } from './m.js'; console.log(v, f());
+=== m.js
+var v = 1; var v = 2; var v; var f = 1; var f = function () { return 'never'; }; f = () => 'second' + v; export { v, f }; var unused = 1; var unused = 2;
+##### pure-package
+=== main.js
+import { a } from 'lib'; console.log(a, globalThis.touched);
+=== node_modules/lib/package.json
+{ "name": "lib", "type": "module", "main": "index.js", "sideEffects": ["*.css", "./index.js", "./polyfill.js"] }
+=== node_modules/lib/index.js
+export { a } from './a.js'; export { b } from './b.js'; import './polyfill.js';
+=== node_modules/lib/a.js
+export const a = 'a';
+=== node_modules/lib/b.js
+export const b = 'b';
+=== node_modules/lib/polyfill.js
+globalThis.touched = true;
+##### default-used-locally
+=== main.js
+import { run } from './m.js'; console.log(run());
+=== m.js
+export default function Component() { return 'component'; } export const run = () => Component();
+##### dead-branches
+=== main.js
+if (process.env.NODE_ENV === 'never') { require('./missing.js'); } const x = process.env.NODE_ENV === 'never' ? 1 : 2; console.log(x, typeof window === 'undefined' ? 'node' : 'web'); if (false) { var hoisted = 1; function inner() {} } console.log(hoisted, true || nothing, false && nothing);
+##### names-that-clash
+=== main.js
+import { __m, __r, exports as e, module as m, require as r } from './m.js'; const a = 1, b = 2, __i0 = 3; { const a = 5; console.log(a, b, __i0, __m, __r, e, m, r()); } console.log((a => (b => a + b)(a))(a));
+=== m.js
+export const __m = 'm', __r = 'r'; const e = 'e', m = 'mod'; export { e as exports, m as module }; export function require() { return 'req'; }

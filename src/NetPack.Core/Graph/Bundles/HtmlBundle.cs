@@ -20,16 +20,8 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
 
     public override Task<Stream> CreateStream(OutputOptions options)
     {
-        // Render cache.
-        if (TryGetRenderCache(options) is { } cached)
-        {
-            return Task.FromResult<Stream>(new MemoryStream(cached));
-        }
-
         var src = new MemoryStream();
         Stringify(src, options);
-        src.Position = 0;
-        PutRenderCache(options, src.ToArray());
         src.Position = 0;
         return Task.FromResult<Stream>(src);
     }
@@ -47,6 +39,20 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             {
                 var element = replacement.Key;
                 var node = replacement.Value;
+
+                if (_context is { HasDefaultCss: false, CssMode: CssMode.Style } && IsStyleSheet(element) && _context.CssFragments.ContainsKey(node))
+                {
+                    var style = CreateStyle(document, node, options);
+
+                    if (element.GetAttribute("media") is { } media)
+                    {
+                        style.SetAttribute("media", media);
+                    }
+
+                    element.Replace(style);
+                    continue;
+                }
+
                 var url = TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node));
 
                 switch (element.LocalName)
@@ -97,21 +103,15 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
                 WriteImportmap(importmap, content);
             }
 
-            // Add CSS chunks as <link> tags in the <head>, ordered by the post-order
-            // index of the importing module so the cascade matches evaluation order.
-            // Shared chunks are always extracted to files; in `link` mode the
-            // per-module build-time split chunks are referenced here too. In `none`
-            // mode the split files are emitted but intentionally left unreferenced.
-            var linkSplitCss = _context.CssMode == CssMode.Link;
-            var cssBundles = _context.Bundles.Values
-                .Where(b => b is CssBundle
-                    && (b.IsShared || (linkSplitCss && _context.CssFileOrigin.ContainsKey(b.Root))))
-                .OrderBy(b => _context.CssFileOrigin.TryGetValue(b.Root, out var origin)
-                    ? origin.PostOrderIndex
-                    : b.Root.PostOrderIndex)
+            // Add shared CSS chunks as <link> tags in the <head>, ordered by the
+            // post-order index of their first importing JS module so that CSS
+            // cascade matches module evaluation order.
+            var sharedCssBundles = _context.Bundles.Values
+                .Where(b => b is CssBundle && b.IsShared && IsNeeded(b))
+                .OrderBy(b => b.Root.PostOrderIndex)
                 .ToList();
 
-            foreach (var cssBundle in cssBundles)
+            foreach (var cssBundle in sharedCssBundles)
             {
                 var link = document.CreateElement("link");
                 link.SetAttribute("rel", "stylesheet");
@@ -119,10 +119,27 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
                 document.Head!.AppendChild(link);
             }
 
+            foreach (var css in _context.PageStyles.GetValueOrDefault(Root) ?? [])
+            {
+                if (_context.CssMode == CssMode.Style)
+                {
+                    document.Head!.AppendChild(CreateStyle(document, css, options));
+                }
+                else
+                {
+                    var link = document.CreateElement("link");
+                    link.SetAttribute("rel", "stylesheet");
+                    link.SetAttribute("href", Helpers.PublicUrl(options.PublicPath, GetReference(css)));
+                    document.Head!.AppendChild(link);
+                }
+            }
+
             // Add module preload directives for shared JS bundles that entry scripts import.
             // This tells the browser to fetch shared modules early, before the JS module graph needs them.
             if (options.EnableModulePreload && fragments.TryGetValue(Root, out var htmlRoot))
             {
+                var preloaded = new HashSet<Graph.Node>();
+
                 // Find all script elements that reference JS bundles
                 var scriptElements = replacements
                     .Where(r => r.Key.LocalName == "script")
@@ -138,7 +155,8 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
 
                     // Find shared bundles that this JS bundle depends on
                     var sharedDeps = _context.Bundles.Values
-                        .Where(b => b.IsShared && b != jsBundle && jsBundle.Items.Contains(b.Root))
+                        .Where(b => b.IsShared && b != jsBundle && jsBundle.Items.Contains(b.Root) && preloaded.Add(b.Root))
+                        .OrderBy(b => b.Name, StringComparer.Ordinal)
                         .ToList();
 
                     foreach (var sharedDep in sharedDeps)
@@ -184,6 +202,22 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
             document.ToHtml(writer, formatter);
         }
     }
+
+    internal static bool IsStyleSheet(IElement element)
+        => element.LocalName == "link" && element.GetAttribute("rel")?.Split(' ').Contains("stylesheet", StringComparer.OrdinalIgnoreCase) == true;
+
+    private IElement CreateStyle(IDocument document, Graph.Node css, OutputOptions options)
+    {
+        var text = CssWriter.Write(_context, css, options.IsOptimizing,
+            node => TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node)));
+        var style = document.CreateElement("style");
+        // The page must not take a part of the text for the end of the element.
+        style.TextContent = text.Replace("</", "<\\/");
+        return style;
+    }
+
+    private bool IsNeeded(Bundle css)
+        => _context.CssImports.Any(m => m.Value == css && _context.GetPageModules(Root).Contains(m.Key));
 
     private static void WriteImportmap(IElement importmap, Importmap content)
     {

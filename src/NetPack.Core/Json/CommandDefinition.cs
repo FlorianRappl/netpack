@@ -15,6 +15,14 @@ public sealed class SassCommandResult
 {
     [JsonPropertyName("css")]
     public string? Css { get; set; }
+
+    /// <summary>The files that were read, i.e. have an influence on the result.</summary>
+    [JsonPropertyName("files")]
+    public List<string>? Files { get; set; }
+
+    /// <summary>Whether the stylesheet could not be compiled.</summary>
+    [JsonPropertyName("failed")]
+    public bool Failed { get; set; }
 }
 
 public sealed class SvelteCommandResult

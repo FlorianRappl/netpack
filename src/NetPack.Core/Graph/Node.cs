@@ -1,16 +1,36 @@
 namespace NetPack.Graph;
 
-using System.Collections.Concurrent;
+using NetPack.Graph.Bundles;
 
 public class Node(string fileName, int bytes, int? variantWidth = null, int? variantHeight = null, string? variantFormat = null, int? inlineLimitOverride = null)
 {
+    private static int _count;
+
+    private readonly int _number = Interlocked.Increment(ref _count);
+
+    /// <summary>
+    /// Nodes are the keys of about everything, from many threads at once. The default
+    /// implementation has to keep its result in the header of the object, which is slow
+    /// for the first time.
+    /// </summary>
+    public override int GetHashCode() => _number;
+
     public string FileName => fileName;
 
-    public string ParentDir => Path.GetDirectoryName(fileName)!;
+    // All of these are asked for with every reference to or from the module.
+    private string? _parentDir;
+    private string? _extension;
+    private string? _type;
+    private bool? _isInPackage;
 
-    public string Extension => Path.GetExtension(fileName)!;
+    public string ParentDir => _parentDir ??= Path.GetDirectoryName(fileName)!;
 
-    public string Type => Helpers.GetType(Extension);
+    public string Extension => _extension ??= Path.GetExtension(fileName)!;
+
+    public string Type => _type ??= Helpers.GetType(Extension);
+
+    /// <summary>True if the file belongs to an installed package.</summary>
+    internal bool IsInPackage => _isInPackage ??= ParentDir.Split('/', '\\').Contains("node_modules");
 
     public int Bytes => bytes;
 
@@ -55,9 +75,40 @@ public class Node(string fileName, int bytes, int? variantWidth = null, int? var
     /// </summary>
     public int? InlineLimitOverride => inlineLimitOverride;
 
-    public ConcurrentBag<Node> Children = [];
+    /// <summary>
+    /// The loader requested by the reference itself (an import attribute), or null if it is
+    /// up to the type of the file. The same file may thereby be used in different ways, in
+    /// which case there is a node for each.
+    /// </summary>
+    internal string? Loader { get; init; }
 
-    public ConcurrentBag<Node> References = [];
+    /// <summary>
+    /// True for the start of something that runs apart from everything else, e.g. a worker.
+    /// It has all of its modules to itself.
+    /// </summary>
+    internal bool IsStandalone { get; init; }
+
+    /// <summary>Set if something that uses the script expects an ES module.</summary>
+    internal bool IsModuleScript { get; set; }
+
+    /// <summary>Set if something that uses the script expects no ES module.</summary>
+    internal bool IsPlainScript { get; set; }
+
+    /// <summary>The import attributes of something that is not part of the build.</summary>
+    internal IReadOnlyList<Syntax.Ast.ImportAttribute> Attributes { get; init; } = [];
+
+    /// <summary>Identifies the module across builds. That is the name of the file unless it
+    /// is used in different ways.</summary>
+    internal string Key => Loader is null && !IsStandalone && Attributes.Count == 0
+        ? fileName
+        : $"{fileName}?type={Loader}{(IsStandalone ? "script" : "")}{string.Concat(Attributes.Select(m => $"&{m.Name}={m.Value}"))}";
+
+    public NodeCollection Children = [];
+
+    public NodeCollection References = [];
+
+    /// <summary>The bundle in which the module has been found, for those that contain code.</summary>
+    internal Bundle? Host { get; set; }
 
     /// <summary>
     /// Content hash of this module's source (after define/env substitution).

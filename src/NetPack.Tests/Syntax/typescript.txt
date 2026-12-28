@@ -1,0 +1,89 @@
+function f(): { a: number } { return { a: 1 }; } after();
+function f(x: string): void;⏎function f(x: number): void;⏎function f(x: any) { return x; }⏎after();
+export function f(x: string): void;⏎export function f(x: any) { return x; }⏎after();
+export default function f(x: string): void;⏎export default function f(x: any) { return x; }
+function f(this: Foo, a: number) { return this.x + a; }
+function f(this: Foo) { return this.x; }
+const f = function (this: Foo, ...rest: any[]) { return this; };
+class P { constructor(private x: number, public readonly y = 2, z?: string) { this.z = z; } }
+class P extends Q { constructor(private x: number) { super(x); this.w = 1; } }
+class P extends Q { constructor(protected override x: number) { "use strict"; log(); super(); after(); } }
+class C { [key: string]: any; a = 1; static [k: symbol]: number; readonly [i: number]: string; b() { } }
+class C { declare foo: string; abstract bar: number; private baz?: string; readonly q!: number; static readonly z = 1; }
+abstract class C { abstract m(): void; abstract get x(): number; protected abstract y: string; n(a: string): void; n(a: any) { } }
+class C<T extends { a: 1 } = { a: 1 }> extends D<T, { b: 2 }> implements E<{ c: 3 }>, F.G<T> { x: T; }
+class C { private async *gen<T>(x: T): AsyncGenerator<T> { yield x; } get v(): { a: 1 } { return this.#v; } set v(x: { a: 1 }) { } #v: { a: 1 }; }
+class C { m?(): void; public static async s(): Promise<void> { } override o(): void { } }
+class C { type = 1; declare = 2; readonly = 3; abstract = 4; private = 5; get = 6; static static = 7; }
+const a = <T>(x: T): T => x; const b = <T, U>(x: T, y: U) => [x, y]; const c = async <T>(x: T): Promise<T> => x;
+const a = <T extends { a: 1 }>(x: T) => x; const b = <const T,>(x: T) => x;
+const a = (x: number): x is 1 => x === 1; function g(x): asserts x is string { } function h(x): asserts x { }
+const a = (x: string): ((y: number) => void) => (y) => { }; const b = (): (() => void) => () => { };
+const a = (x): (A | B) => x; const b = (x): { a: 1 }[] => [x]; const c = (): typeof x.y => 1;
+const r = cond ? (a) : (x) => y; const q = cond ? (a) : b; const s = cond ? (a, b) : c;
+const r = cond ? (a) : x => y; const t = cond ? (x: number): string => 'a' : z; const u = cond ? (x) => x : (y) => y;
+const r = cond ? (a.b) : c; const s = cond ? f(a) : (b as any); const t = a ? (b) : (c) ? d : e;
+let x = y as string; let z = y as any as { a: 1 }; let w = (y as Foo<Bar<Baz>>).x; let v = y satisfies Z; const c = [1, 2] as const;
+let x = y as string || z; let n = a as number + 1; let m = (a as number) < 2; let o = a as number < 2; const i = x as any === 1;
+let x = y as unknown⏎let q = 1; let z = y as Foo | Bar⏎+1;
+let x = y! + z!.a!.b; y![0]!; f!(); (a!) = 1; if (x!) { } new (y!)(); new y.z!();
+let x = <string>y; let z = <Foo<Bar>>y; let w = <any>{ a: 1 }; let q = <const>["a"]; f(<any>a, <T>(x: T) => x);
+type A = { a: 1 }⏎foo(); type B = string | number⏎bar();
+type A = { [K in keyof T]?: T[K] }; type B<T> = T extends (infer U)[] ? U : never;⏎foo();
+type A =⏎ | { kind: 'a' }⏎ | { kind: 'b', f(x: string): void }⏎foo()
+type A = `x${string}y`; type B = (a: number, ...b: any[]) => void⏎type C = new () => X⏎foo();
+type A = typeof x⏎type B = keyof typeof y⏎type C = readonly string[]⏎type D = unique symbol⏎foo()
+type A = import("x").Y<string>⏎type B = [a: string, b?: number, ...c: X[]]⏎type C = -1 | 1n | null | undefined | void | this⏎foo()
+type F = <T>(x: T) => T⏎type G = abstract new () => void⏎type H = Foo["a"]["b"][number]⏎type I = asserts⏎foo()
+type A = T extends string⏎ ? 1⏎ : 2⏎foo(); type B = A extends B ? C extends D ? 1 : 2 : 3; foo()
+interface A extends B<{ a: 1 }>, C { a: string; (): void; new(): A; [k: string]: any; m<T>(): { b: 1 } }⏎foo();
+interface A { a: string }⏎interface B { }⏎foo();
+declare const x: number⏎foo()
+declare function g(a: string): { b: 1 }⏎foo()
+declare global { interface Window { a: 1 } }⏎foo()
+declare module "x" { export const a: number; }⏎declare module "y"⏎foo()
+declare class K { a: string; m(): void }⏎declare enum E { A }⏎declare namespace N { const q: 1 }⏎declare let a: 1, b: 2⏎foo()
+export declare const x: { a: 1 };⏎export declare function h(): void;⏎foo();
+export type A = { a: 1 }⏎export interface B { b: 1 }⏎export type { C } from "c"; export type * from "d"; export type * as e from "f"; foo();
+export abstract class A { } export default abstract class B { }
+export default interface I { a: 1 }⏎foo()
+import type A from "a"; import type { B } from "b"; import type * as C from "c"; import { type D, E, type F as G } from "d"; import type, { H } from "h"; E; H; type;
+import { type } from "a"; import { type as as } from "b"; import { type as } from "c"; import { type as x } from "d";
+export { type A, B } from "x"; export { type, type as t } from "y";
+for (const x of y as Z[]) { } for (let i = 0 as number; i < 1; i++) { } for (const [k, v] of Object.entries(m) as [string, Foo<X>][]) { }
+try { } catch (e: unknown) { } try { } catch (e: any) { throw e; }
+f<string>(x); f<A, B<C>>(x); new Foo<string>(); new Foo<Bar<Baz>>(1); new Map<string, () => void>; f<T>`a`; a?.b<T>(c); a?.<T>(c);
+a < b > (c); a < b || c > d; f(a < b, c > d); a < b && c >= d; if (a < b.length) { } x = a < b ? 1 : 2; i < (a >> 1);
+const g = f<string>; const h = f<string>⏎foo(); [f<A>, g<B>]; x = f<A> ?? 1;
+const { a, b }: { a: string; b: number } = c; function f({ a, b }: { a: string, b: () => void } = {} as any, [c]: [number]) { }
+let x: Array<Array<number>> = []; let y: Foo<Bar<Baz<Q>>>= z; let w: { a: Map<string, Set<number>> } = v;
+let x: string | (() => void) = 1, y: (a: 1) => { b: 1 } = z; let q: { (): void } | null = null; let t!: number;
+let a: (string)[] = [], b: (new () => X)[] = [], c: Foo.Bar.Baz<1>[] | undefined; let d: typeof import("x") = 1;
+enum E { A, B = 2, C, D = "x", F = 1 << 2, G = A | B, "H-I" = 5 } foo(E.A);
+const enum E { A = 1 } export enum F { X = "x" }
+namespace N { export const a = 1; export function f() { return a; } } foo(N.a);
+namespace N { export type T = 1; interface I { } } foo();
+export namespace util { export type A = 1; export const assertEqual = (x) => x; export const b = assertEqual(1); }
+namespace A.B.C { export const x = 1; } foo(A.B.C.x);
+import fs = require("fs"); fs.x();
+import X = N.Y; X.z();
+let as = 1; as; let type = 2; type = 3; let of = 1, is = 2, from = 3, namespace = 4, module = 5, declare = 6, abstract = 7; module.exports = declare; abstract; namespace; type(x);
+type⏎Foo⏎= 1; declare⏎foo; namespace⏎Bar⏎{ }
+({ a<T>(x: T): T { return x; }, async b(): Promise<{ c: 1 }> { }, get d(): string { return ""; }, e: <T,>(x: T) => x, f: function <T>(): T { } });
+const x = { a: 1 as const, b: <any>2, c: y!, d: z satisfies Q }; const fn = (a?: string, b: number = 1, ...c: Foo<T>[]): void => { };
+label: for (const a of b) { continue label; } const x = a ? { b: 1 } : c; const y = a ? [b] : (c as D);
+class A { static { foo(); } accessor z = 1; constructor(); constructor(a?: any) { } }
+class A { 'a-b': string = "x"; 1: number = 2; [c]: string = "y"; [d.e]() { } }
+@dec class A { @prop() x: string = "a"; @m({ a: 1 }) method(@p() a: string) { } }
+export @dec() class A { } @a.b class C { }
+function f<T>(x: T): T extends string ? { a: 1 } : { b: 2 } { return x as any; } after();
+let v = a as Foo<B>⏎let w = b as (x: number) => void; let u = c as { a: 1 }["a"];
+const x = y as const satisfies readonly string[]; const o = { ...(a as B), ...c! };
+if ((a as B).c) { } while ((x = f() as Y)) { } return_((a as any)!); (a as any).b = 1; [a as any, b] = [1, 2]; (<any>a).b = 2;
+export const enum X { A } export = foo;
+let f = (a: string, b = (c: number): string => "x") => { }; let g = ({ a }: X): Y => a; let h = ([a]: X): Y => a; let i = (...a: X): Y => a;
+abstract class A extends B { private static async foo?(): Promise<void>; constructor(readonly a: string) { super(); } }
+let x = a < b, y = c > d; let z = [a < b, c > (d)]; let w = f(a<b, c>(d));
+async function f(): Promise<Array<{ a: string }>> { return []; } function* g(): Generator<number, void, unknown> { } after();
+let u: unique symbol; let k: keyof typeof obj = "a"; let t: [string, number?] = x; let n: -1 = -1; let r: readonly string[] = [];
+@(a[0]) class A { @(b().c()) x; @(c?.d) static y() {} @e.f.g(1) [z]() {} @h() @i j = 1 } @(new K) class B {}

@@ -17,7 +17,7 @@ The metadata carries an `audit` section: the dependencies that made it into
 the graph are checked against known vulnerabilities (npm advisories / CVEs), and
 each advisory (with severity, CVSS score, CWE and URL) is listed alongside a
 per-severity summary. It surfaces as an **Audits** tab in the interactive
-analyzer, grouped by package. Disable it with `--audit false`.
+analyzer, grouped by package. Disable it with `--no-audit`.
 
 ## Optimization recommendations
 

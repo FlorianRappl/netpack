@@ -27,6 +27,9 @@ public sealed partial class Parser
 
     private Token _current;
 
+    // The statements read so far of the block that is being parsed.
+    private List<Statement> _statements = new();
+
     public Parser(string source, string fileName, ParserOptions options = default)
     {
         _source = source ?? string.Empty;
@@ -51,7 +54,7 @@ public sealed partial class Parser
     /// <summary>Parses the whole source as a module.</summary>
     public SourceFile ParseModule()
     {
-        var body = new List<Statement>();
+        var body = _statements;
 
         while (!Check(TokenKind.EndOfFile))
         {
@@ -117,9 +120,103 @@ public sealed partial class Parser
         var snapshot = _tokenizer.Snapshot();
         var current = _current;
         var next = _tokenizer.Next();
-        _tokenizer.Reset(snapshot.Position, snapshot.Line, snapshot.LineStart, snapshot.PreviousKind);
+        _tokenizer.Reset(snapshot);
         _current = current;
         return next;
+    }
+
+    /// <summary>
+    /// Consumes one token while looking ahead or skipping. The text of a template
+    /// literal can only be told apart from code by following its substitutions, so a
+    /// template counts as a single token.
+    /// </summary>
+    private void SkipToken()
+    {
+        if (!Check(TokenKind.TemplateHead))
+        {
+            Advance();
+            return;
+        }
+
+        Advance();
+        var depth = 0;
+
+        while (!Check(TokenKind.EndOfFile))
+        {
+            if (Check(TokenKind.OpenBrace))
+            {
+                depth++;
+            }
+            else if (Check(TokenKind.CloseBrace) && --depth < 0)
+            {
+                _current = _tokenizer.ReScanTemplateContinuationAt(_current);
+
+                if (Check(TokenKind.TemplateTail))
+                {
+                    Advance();
+                    return;
+                }
+
+                depth = 0;
+                Advance();
+                continue;
+            }
+
+            SkipToken();
+        }
+    }
+
+    /// <summary>
+    /// Consumes a bracket and everything up to the one that closes it. As this runs
+    /// ahead of the grammar it has to find out by itself where a slash starts a regular
+    /// expression: that is the case after the head of an <c>if</c> or a loop. Returns
+    /// false if the file ends before the bracket is closed.
+    /// </summary>
+    private bool SkipBalanced()
+    {
+        var depth = 0;
+        var heads = 0UL; // one bit per level: is this the head of a statement?
+        var afterHead = false;
+        var previous = TokenKind.Unknown;
+
+        do
+        {
+            var kind = _current.Kind;
+
+            switch (kind)
+            {
+                case TokenKind.EndOfFile:
+                    return false;
+                case TokenKind.OpenParen:
+                case TokenKind.OpenBracket:
+                case TokenKind.OpenBrace:
+                {
+                    depth++;
+                    var level = 1UL << (depth & 63);
+                    var isHead = kind == TokenKind.OpenParen
+                        && previous is TokenKind.IfKeyword or TokenKind.WhileKeyword or TokenKind.ForKeyword;
+                    heads = isHead ? heads | level : heads & ~level;
+                    break;
+                }
+                case TokenKind.CloseParen:
+                case TokenKind.CloseBracket:
+                case TokenKind.CloseBrace:
+                    afterHead = kind == TokenKind.CloseParen && (heads & (1UL << (depth & 63))) != 0;
+                    depth--;
+                    break;
+                case TokenKind.Slash or TokenKind.SlashEquals when afterHead && previous == TokenKind.CloseParen
+                    || previous is TokenKind.YieldKeyword or TokenKind.AwaitKeyword
+                    || (previous == TokenKind.CloseBrace && _current.PrecededByNewLine):
+                    _current = _tokenizer.ReScanAsRegex(_current);
+                    break;
+            }
+
+            previous = kind;
+            SkipToken();
+        }
+        while (depth > 0);
+
+        return true;
     }
 
     private void Error(string message)
@@ -165,6 +262,22 @@ public sealed partial class Parser
 
     private Statement? ParseStatement()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseStatement);
+        }
+
+        // Labels come first, as many keywords (`type`, `out`, `of`, …) are valid names.
+        if (Keywords.IsIdentifierName(_current.Kind) && !Check(TokenKind.LetKeyword) && Peek().Kind == TokenKind.Colon)
+        {
+            var labelStart = _current.Start;
+            var label = CurrentText();
+            Advance(); // label
+            Advance(); // ':'
+            var labeled = ParseStatement() ?? new EmptyStatement();
+            return new LabeledStatement(label, labeled) { Start = labelStart, End = labeled.End };
+        }
+
         switch (_current.Kind)
         {
             case TokenKind.Semicolon:
@@ -219,7 +332,7 @@ public sealed partial class Parser
             case TokenKind.ContinueKeyword:
                 return ParseBreakContinue(isBreak: false);
             case TokenKind.AsyncKeyword:
-                if (Peek().Kind == TokenKind.FunctionKeyword)
+                if (Peek() is { Kind: TokenKind.FunctionKeyword, PrecededByNewLine: false })
                 {
                     Advance(); // consume async
                     return ParseFunctionDeclaration(async: true);
@@ -234,16 +347,6 @@ public sealed partial class Parser
             case TokenKind.AbstractKeyword:
                 return ParseTypeScriptOrExpressionStatement();
             default:
-                // Labeled statement: `label: statement`.
-                if (_current.Kind == TokenKind.Identifier && Peek().Kind == TokenKind.Colon)
-                {
-                    var labelStart = _current.Start;
-                    var label = CurrentText();
-                    Advance(); // label
-                    Advance(); // ':'
-                    var body = ParseStatement() ?? new EmptyStatement();
-                    return new LabeledStatement(label, body) { Start = labelStart, End = body.End };
-                }
                 return ParseExpressionStatement();
         }
     }
@@ -266,7 +369,10 @@ public sealed partial class Parser
     {
         var start = _current.Start;
         Expect(TokenKind.OpenBrace, "'{'");
-        var body = new List<Statement>();
+        var outerStatements = _statements;
+        var outerNoIn = _noIn;
+        var body = _statements = new List<Statement>();
+        _noIn = false;
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
             var before = _current.Start;
@@ -280,6 +386,8 @@ public sealed partial class Parser
                 Advance();
             }
         }
+        _statements = outerStatements;
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseBrace, "'}'");
         return new BlockStatement(body) { Start = start, End = end };
@@ -325,6 +433,11 @@ public sealed partial class Parser
 
     private Node ParseBindingTarget()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseBindingTarget);
+        }
+
         if (Check(TokenKind.OpenBrace))
         {
             return ParseObjectExpression();
@@ -336,7 +449,7 @@ public sealed partial class Parser
         return ParseBindingIdentifier();
     }
 
-    private FunctionDeclaration ParseFunctionDeclaration(bool async)
+    private Declaration ParseFunctionDeclaration(bool async)
     {
         var start = _current.Start;
         Expect(TokenKind.FunctionKeyword, "'function'");
@@ -344,7 +457,15 @@ public sealed partial class Parser
         Identifier? id = Keywords.IsIdentifierName(_current.Kind) ? ParseIdentifierName() : null;
         SkipTypeParameters();
         var parameters = ParseParameters();
-        SkipReturnType();
+        SkipTypeAnnotation();
+
+        if (_options.TypeScript && !Check(TokenKind.OpenBrace))
+        {
+            // Without a body it is an overload signature or an ambient function.
+            ConsumeSemicolon();
+            return MakeTypeOnly(start, _current.Start, id?.Name);
+        }
+
         var body = ParseBlock();
         return new FunctionDeclaration(id, parameters, body, async, generator) { Start = start, End = body.End };
     }
@@ -538,17 +659,19 @@ public sealed partial class Parser
     private Statement ParseBreakContinue(bool isBreak)
     {
         var start = _current.Start;
+        var end = _current.End;
         Advance();
         string? label = null;
         if (!_current.PrecededByNewLine && Keywords.IsIdentifierName(_current.Kind) && !Check(TokenKind.Semicolon))
         {
             label = CurrentText();
+            end = _current.End;
             Advance();
         }
         ConsumeSemicolon();
         return isBreak
-            ? new BreakStatement(label) { Start = start }
-            : new ContinueStatement(label) { Start = start };
+            ? new BreakStatement(label) { Start = start, End = end }
+            : new ContinueStatement(label) { Start = start, End = end };
     }
 
     private ExpressionStatement ParseExpressionStatement()

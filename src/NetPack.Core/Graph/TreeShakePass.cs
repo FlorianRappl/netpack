@@ -30,21 +30,29 @@ public static class TreeShakePass
         var fragments = context.JsFragments;
         var sideEffectFree = ComputeSideEffectFree(context);
 
-        // 1. Shake every module; collect the imports that were dropped.
-        var removedImports = new HashSet<Ast.ImportDeclaration>(ReferenceComparer<Ast.ImportDeclaration>.Instance);
-        foreach (var entry in fragments)
+        // 1. Shake every module; collect the import / re-export edges that were
+        //    dropped (keyed by the AST node, matching fragment.Replacements keys).
+        //    Shaking a module only touches its own AST (everything shared is read-only
+        //    by now), so the modules are processed in parallel.
+        var removedEdges = new HashSet<Ast.Node>(ReferenceComparer<Ast.Node>.Instance);
+        Parallel.ForEach(fragments, entry =>
         {
             var fragment = entry.Value;
             var used = context.GetUsedExports(entry.Key);
 
-            bool ImportPure(Ast.ImportDeclaration import)
-                => fragment.Replacements.TryGetValue(import, out var target) && IsTargetFree(target, fragments, sideEffectFree);
+            bool TargetPure(Ast.Node statement)
+                => fragment.Replacements.TryGetValue(statement, out var target) && IsTargetFree(target, fragments, sideEffectFree);
 
-            foreach (var dropped in TreeShaker.Shake(fragment.Ast, used, ImportPure))
+            var removed = TreeShaker.Shake(fragment.Ast, used, TargetPure, [RootOf(fragment.JsxFactory), RootOf(fragment.JsxFragmentFactory)]);
+
+            if (removed.Count > 0)
             {
-                removedImports.Add(dropped);
+                lock (removedEdges)
+                {
+                    removedEdges.UnionWith(removed);
+                }
             }
-        }
+        });
 
         // 2. Reachability from every bundle root over surviving edges.
         var live = new HashSet<Node>();
@@ -65,9 +73,9 @@ public static class TreeShakePass
             {
                 foreach (var edge in fragment.Replacements)
                 {
-                    if (edge.Key is Ast.ImportDeclaration import && removedImports.Contains(import))
+                    if (removedEdges.Contains(edge.Key))
                     {
-                        continue; // this import was shaken away
+                        continue; // this import / re-export was shaken away
                     }
                     queue.Enqueue(edge.Value);
                 }
@@ -79,7 +87,25 @@ public static class TreeShakePass
         {
             bundle.Items = bundle.Items.Where(node => !fragments.ContainsKey(node) || live.Contains(node)).ToArray();
         }
+
+        // 4. A shared chunk without any modules left does not need to be loaded.
+        foreach (var (root, bundle) in context.Bundles)
+        {
+            if (bundle is NetPack.Graph.Bundles.JsBundle { IsShared: true, Items.Length: 0 } && context.Bundles.TryRemove(root, out _))
+            {
+                foreach (var other in context.Bundles.Values)
+                {
+                    other.Items = other.Items.Where(node => node != root).ToArray();
+                }
+            }
+        }
+
+        context.ResetLinks();
     }
+
+    // `React.createElement` → `React`
+    private static string RootOf(string factory)
+        => factory.IndexOf('.') is var dot and > 0 ? factory[..dot] : factory;
 
     private static bool IsTargetFree(Node target, IReadOnlyDictionary<Node, JsFragment> fragments, HashSet<Node> sideEffectFree)
         // Non-JS targets (assets referenced by URL) run no code, so they are pure.
@@ -92,13 +118,20 @@ public static class TreeShakePass
         var heuristicPure = new Dictionary<Node, bool>();
         var remainingDependencies = new Dictionary<Node, int>();
         var dependents = new Dictionary<Node, List<Node>>();
+        var findPackage = CreatePackageLookup(context);
+        var modules = fragments.ToArray();
+        var isPure = new bool[modules.Length];
 
-        foreach (var entry in fragments)
+        // The one thing here that has to look at the code.
+        Parallel.For(0, modules.Length, i => isPure[i] = modules[i].Value.IsJson || !TreeShaker.HasTopLevelSideEffects(modules[i].Value.Ast));
+
+        for (var i = 0; i < modules.Length; i++)
         {
+            var entry = modules[i];
             var node = entry.Key;
-            var package = FindPackage(context, node.FileName);
+            var package = findPackage(node.FileName);
             var packageFree = package is not null && !package.HasSideEffects(node.FileName);
-            heuristicPure[node] = !TreeShaker.HasTopLevelSideEffects(entry.Value.Ast);
+            heuristicPure[node] = isPure[i];
 
             if (packageFree)
             {
@@ -125,7 +158,7 @@ public static class TreeShakePass
 
         var queue = new Queue<Node>();
 
-        foreach (var entry in fragments)
+        foreach (var entry in modules)
         {
             var node = entry.Key;
             if (!heuristicPure[node])
@@ -172,27 +205,40 @@ public static class TreeShakePass
         return free;
     }
 
-    private static Dependency? FindPackage(BundlerContext context, string file)
+    /// <summary>
+    /// Returns a lookup for the innermost package owning a file. The packages are
+    /// indexed by directory up front, as walking a file's ancestors is far cheaper
+    /// than matching every module against every package.
+    /// </summary>
+    private static Func<string, Dependency?> CreatePackageLookup(BundlerContext context)
     {
-        Dependency? best = null;
-        var bestLength = -1;
+        var packages = new Dictionary<string, Dependency?>(StringComparer.Ordinal);
 
         foreach (var dependency in context.Dependencies)
         {
-            var directory = Path.GetDirectoryName(dependency.Location);
-            if (directory is null)
+            if (Path.GetDirectoryName(dependency.Location) is { } directory)
             {
-                continue;
-            }
-            var prefix = directory + Path.DirectorySeparatorChar;
-            if (file.StartsWith(prefix, StringComparison.Ordinal) && directory.Length > bestLength)
-            {
-                best = dependency;
-                bestLength = directory.Length;
+                packages.TryAdd(directory, dependency);
             }
         }
 
-        return best;
+        return file => Find(Path.GetDirectoryName(file));
+
+        Dependency? Find(string? directory)
+        {
+            if (string.IsNullOrEmpty(directory))
+            {
+                return null;
+            }
+
+            if (!packages.TryGetValue(directory, out var package))
+            {
+                package = Find(Path.GetDirectoryName(directory));
+                packages[directory] = package;
+            }
+
+            return package;
+        }
     }
 
     private sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class

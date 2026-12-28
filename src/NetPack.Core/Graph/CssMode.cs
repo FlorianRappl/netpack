@@ -7,8 +7,9 @@ namespace NetPack.Graph;
 /// </summary>
 public enum CssMode
 {
-    /// <summary>Pick the best mode for the entry: <see cref="Link"/> for an HTML
-    /// entry, <see cref="None"/> for a JS/TS entry.</summary>
+    /// <summary>Every module applies the styles it imports, and a page links those that
+    /// several of its scripts need. For whoever asks for the mode, this counts as
+    /// <see cref="Link"/> for an HTML entry and as <see cref="None"/> for a JS/TS entry.</summary>
     Auto,
 
     /// <summary>Reference the emitted CSS file(s): a <c>&lt;link&gt;</c> element for

@@ -1,27 +1,14 @@
 namespace NetPack.Graph.Bundles;
 
-using System.Collections.Generic;
 using System.Text;
-using System.Text.RegularExpressions;
-using AngleSharp.Css;
 
 public sealed class CssBundle(BundlerContext context, Node root, BundleFlags flags) : Bundle(context, root, flags)
 {
-    /// <summary>
-    /// When set, this bundle is a per-chunk combined stylesheet: the listed CSS
-    /// nodes are rendered concatenated in order (each with its own <c>url()</c>
-    /// asset rewrites) rather than the single <see cref="Bundle.Root"/> fragment.
-    /// Used by the <c>--css link</c>/<c>none</c> build-time split, which merges all
-    /// of a JS chunk's non-shared stylesheets into one file.
-    /// </summary>
-    public List<Node> Parts { get; } = [];
-
     public override Task<Stream> CreateStream(OutputOptions options)
     {
-        // A combined bundle renders from several source fragments whose content is
-        // not captured by the render-cache key (which keys on this bundle's own
-        // Items), so skip the cache for it to stay correct across rebuilds.
-        if (Parts.Count == 0 && TryGetRenderCache(options) is { } cached)
+        var signature = _context.RenderCache is not null ? GetSignature(options) : null;
+
+        if (signature is not null && _context.RenderCache?.Get(Root.Key, signature) is { } cached)
         {
             return Task.FromResult<Stream>(new MemoryStream(cached));
         }
@@ -30,40 +17,45 @@ public sealed class CssBundle(BundlerContext context, Node root, BundleFlags fla
         Stringify(src, options);
         src.Position = 0;
 
-        if (Parts.Count == 0)
+        if (signature is not null)
         {
-            PutRenderCache(options, src.ToArray());
-            src.Position = 0;
+            _context.RenderCache?.Put(Root.Key, signature, src.ToArray());
         }
 
         return Task.FromResult<Stream>(src);
     }
 
+    /// <summary>Stands for all that the output is made from: the stylesheet, how it is
+    /// written and the files it refers to. Null if the bundle has to be rendered.</summary>
+    private string? GetSignature(OutputOptions options)
+    {
+        var parts = new List<string> { options.IsOptimizing.ToString() };
+        var pending = new List<Node> { Root };
+
+        for (var i = 0; i < pending.Count; i++)
+        {
+            if (!_context.CssFragments.TryGetValue(pending[i], out var fragment) || fragment.ContentHash is null)
+            {
+                return null;
+            }
+
+            parts.Add(fragment.ContentHash);
+            parts.AddRange(fragment.Replacements.Values.Select(node => GetUrl(node, options)));
+            pending.AddRange(fragment.ImportedSheets.Values.Where(m => !pending.Contains(m)));
+        }
+
+        return Hash.OfContent(Name, string.Join('\n', parts));
+    }
+
+    private string GetUrl(Node node, OutputOptions options)
+        => TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node));
+
     private void Stringify(MemoryStream ms, OutputOptions options)
     {
-        var sources = Parts.Count > 0 ? (IReadOnlyList<Node>)Parts : [Root];
-
-        foreach (var source in sources)
+        if (_context.CssFragments.ContainsKey(Root))
         {
-            if (!_context.CssFragments.TryGetValue(source, out var fragment))
-            {
-                continue;
-            }
-
-            var replacements = fragment.Replacements;
-            var stylesheet = fragment.Stylesheet;
-
-            foreach (var replacement in replacements)
-            {
-                var property = replacement.Key;
-                var node = replacement.Value;
-                var url = TryGetInlineDataUri(node, options) ?? Helpers.PublicUrl(options.PublicPath, GetReference(node));
-                property.Value = Regex.Replace(property.Value, @"url\(.*\)", $"url('{url}')");
-            }
-
-            var formatter = options.IsOptimizing ? new MinifyStyleFormatter() : CssStyleFormatter.Instance;
             using var writer = new StreamWriter(ms, Encoding.UTF8, -1, true);
-            stylesheet.ToCss(writer, formatter);
+            writer.Write(CssWriter.Write(_context, Root, options.IsOptimizing, node => GetUrl(node, options)));
         }
     }
 }

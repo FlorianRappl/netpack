@@ -1,0 +1,57 @@
+##### json
+=== main.js
+import a, { b } from './a.json' with { type: 'json' };
+import * as ns from './a.json' with { "type": "json", };
+import other from './a.data' with { type: 'json' };
+export { b as c } from './a.json' with { type: 'json' };
+console.log(a, b, Object.keys(ns), other);
+const { default: lazy } = await import('./a.json', { with: { type: 'json' } });
+console.log(lazy.b, lazy === a);
+=== a.json
+{ "b": 1, "default": 2 }
+=== a.data
+{ "b": 3 }
+=== expected
+{ b: 1, default: 2 } 1 [ 'b', 'default' ] { b: 3 }
+1 true
+##### types
+=== main.js
+import text from './a.js' with { type: 'text' };
+import { a } from './a.js';
+import bytes from './a.bin' with { type: 'bytes' };
+import page from './page.html' with { type: 'text' };
+import styles from './styles.css' with { type: 'text' };
+import json from './a.json' with { type: 'text' };
+import same from './a.json';
+console.log([text, a, page, styles, json, same]);
+console.log(bytes instanceof Uint8Array, [...bytes], new TextDecoder().decode(bytes));
+import('./a.js', { with: { type: 'text' } }).then(m => console.log(m.default === text));
+=== a.js
+export const a = "text\n";
+=== a.bin
+äb
+=== page.html
+<p class="a">\</p>
+=== styles.css
+.a { color: red }
+=== a.json
+{ "a": [] }
+=== expected
+[
+  'export const a = "text\\n";',
+  'text\n',
+  '<p class="a">\\</p>',
+  '.a { color: red }',
+  '{ "a": [] }',
+  { a: [] }
+]
+true [ 195, 164, 98 ] äb
+true
+##### empty
+=== main.js
+import pkg from 'node:module' with { };
+import { createRequire } from 'node:module';
+console.log(pkg.createRequire === createRequire);
+export * from './reexport.js' with { };
+=== reexport.js
+export const a = 1;

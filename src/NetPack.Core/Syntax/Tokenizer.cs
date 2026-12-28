@@ -30,6 +30,7 @@ public sealed class Tokenizer
     private readonly TokenizerOptions _options;
     private readonly List<Diagnostic> _diagnostics = new();
     private readonly StringBuilder _builder = new();
+    private readonly NameTable _names = NameTable.Current;
 
     private int _pos;
     private int _line = 1;
@@ -43,12 +44,21 @@ public sealed class Tokenizer
     private int _tokenColumn;
     private TokenFlags _flags;
 
+    // Set while an escape sequence of a template literal is scanned.
+    private bool _inTemplate;
+
     public Tokenizer(string source, TokenizerOptions options = default)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _length = _source.Length;
         _options = options.Equals(default(TokenizerOptions)) ? TokenizerOptions.Default : options;
     }
+
+    /// <summary>
+    /// Forgets the errors found at (or after) a position, for when it turns out that the
+    /// text there has to be scanned differently.
+    /// </summary>
+    internal void DiscardErrors(int position) => _diagnostics.RemoveAll(m => m.Position >= position);
 
     /// <summary>Diagnostics accumulated during tolerant scanning.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics => _diagnostics;
@@ -96,6 +106,14 @@ public sealed class Tokenizer
 
     private void AddError(string message, int position)
     {
+        if (_inTemplate)
+        {
+            // Only a tagged template may contain an invalid escape, which the scanner
+            // cannot tell apart; the parser reports it for the untagged ones.
+            _flags |= TokenFlags.ContainsInvalidEscape;
+            return;
+        }
+
         _diagnostics.Add(new Diagnostic(message, position, _line, Column(position)));
         if (!_options.Tolerant)
         {
@@ -122,8 +140,9 @@ public sealed class Tokenizer
     public Token Next()
     {
         _precededByNewLine = false;
+        _isAnnotated = false;
         SkipTrivia();
-        _flags = TokenFlags.None;
+        _flags = _isAnnotated ? TokenFlags.PureAnnotation : TokenFlags.None;
         _tokenStart = _pos;
         _tokenLine = _line;
         _tokenColumn = Column(_pos);
@@ -135,7 +154,7 @@ public sealed class Tokenizer
 
         var c = Current;
 
-        if (CharUtil.IsIdentifierStart(c) || c == '\\')
+        if (CharUtil.IsIdentifierStart(c) || c == '\\' || CharUtil.IsAstralIdentifierStart(_source, _pos))
         {
             return ScanIdentifierOrKeyword();
         }
@@ -217,13 +236,28 @@ public sealed class Tokenizer
         }
     }
 
+    // Whether there is a `/*@__PURE__*/` (or with a `#`) in front of the current token.
+    private bool _isAnnotated;
+
+    private void CheckAnnotation(int start)
+    {
+        var comment = _source.AsSpan(start, _pos - start);
+
+        if (comment.IndexOf("__PURE__") is var index and > 0 && comment[index - 1] is '@' or '#')
+        {
+            _isAnnotated = true;
+        }
+    }
+
     private void SkipLineComment()
     {
+        var start = _pos;
         _pos += 2;
         while (!AtEnd && !CharUtil.IsLineTerminator(Current))
         {
             _pos++;
         }
+        CheckAnnotation(start);
     }
 
     private void SkipBlockComment()
@@ -236,6 +270,7 @@ public sealed class Tokenizer
             if (c == '*' && Peek() == '/')
             {
                 _pos += 2;
+                CheckAnnotation(start);
                 return;
             }
 
@@ -262,7 +297,8 @@ public sealed class Tokenizer
 
     private Token ScanIdentifierOrKeyword()
     {
-        var name = ScanIdentifierName(out var hadEscape);
+        var isMemberName = _previousKind is TokenKind.Dot or TokenKind.QuestionDot;
+        var (name, kind) = ScanName(out var hadEscape);
 
         if (hadEscape)
         {
@@ -271,15 +307,24 @@ public sealed class Tokenizer
             return Make(TokenKind.Identifier, name);
         }
 
-        var kind = Keywords.Classify(name);
-        return Make(kind, name);
+        var token = Make(kind, name);
+
+        if (isMemberName)
+        {
+            // `a.return / 2`: a member name is a value, no matter how it is spelled,
+            // so a slash after it divides instead of starting a regular expression.
+            _previousKind = TokenKind.Identifier;
+        }
+
+        return token;
     }
 
-    private string ScanIdentifierName(out bool hadEscape)
+    private string ScanIdentifierName(out bool hadEscape) => ScanName(out hadEscape).Name;
+
+    private NameTable.Entry ScanName(out bool hadEscape)
     {
         hadEscape = false;
         var start = _pos;
-        _builder.Clear();
 
         while (!AtEnd)
         {
@@ -287,6 +332,11 @@ public sealed class Tokenizer
 
             if (c == '\\')
             {
+                if (!hadEscape)
+                {
+                    _builder.Clear();
+                }
+
                 hadEscape = true;
                 // Flush pending literal run.
                 if (_pos > start)
@@ -302,6 +352,10 @@ public sealed class Tokenizer
             {
                 _pos++;
             }
+            else if (CharUtil.IsAstralIdentifierPart(_source, _pos))
+            {
+                _pos += 2;
+            }
             else
             {
                 break;
@@ -310,7 +364,7 @@ public sealed class Tokenizer
 
         if (!hadEscape)
         {
-            return _source.Substring(start, _pos - start);
+            return _names.Get(_source.AsSpan(start, _pos - start));
         }
 
         if (_pos > start)
@@ -318,7 +372,7 @@ public sealed class Tokenizer
             _builder.Append(_source, start, _pos - start);
         }
 
-        return _builder.ToString();
+        return new NameTable.Entry(_builder.ToString(), TokenKind.Identifier);
     }
 
     private int ScanUnicodeEscape()
@@ -434,11 +488,17 @@ public sealed class Tokenizer
         if (Current == '0' && CharUtil.IsDecimalDigit(Peek()))
         {
             _flags |= TokenFlags.LegacyOctal;
+            var isOctal = true;
             while (CharUtil.IsDecimalDigit(Current))
             {
+                isOctal &= CharUtil.IsOctalDigit(Current);
                 _pos++;
             }
-            return FinishNumber(start);
+            // The dot in `010.toString` refers to a member, but `08.5` is a decimal number.
+            if (isOctal)
+            {
+                return FinishNumber(start);
+            }
         }
 
         ScanDecimalDigits();
@@ -551,6 +611,14 @@ public sealed class Tokenizer
 
             if (c == quote)
             {
+                if (_builder.Length == 0)
+                {
+                    // Nothing had to be unescaped so far.
+                    var text = _source.Substring(runStart, _pos - runStart);
+                    _pos++; // closing quote
+                    return Make(TokenKind.StringLiteral, text);
+                }
+
                 if (_pos > runStart)
                 {
                     _builder.Append(_source, runStart, _pos - runStart);
@@ -746,7 +814,9 @@ public sealed class Tokenizer
                 {
                     _builder.Append(_source, runStart, _pos - runStart);
                 }
+                _inTemplate = true;
                 ScanEscapeSequence();
+                _inTemplate = false;
                 runStart = _pos;
                 continue;
             }
@@ -868,6 +938,7 @@ public sealed class Tokenizer
     /// </summary>
     public Token ReScanAsRegex(in Token slashToken)
     {
+        _precededByNewLine = slashToken.PrecededByNewLine;
         _pos = slashToken.Start;
         _tokenStart = _pos;
         _tokenLine = slashToken.Line;
@@ -922,6 +993,8 @@ public sealed class Tokenizer
             _pos++;
         }
 
+        // An escape at the very end of the input skips past it.
+        _pos = Math.Min(_pos, _length);
         var text = _source.Substring(start, _pos - start);
         return Make(TokenKind.RegExpLiteral, text);
     }
@@ -1173,6 +1246,53 @@ public sealed class Tokenizer
     }
 
     /// <summary>
+    /// Scans the value of a JSX attribute. Its strings are those of HTML and not of
+    /// JavaScript: a backslash is just a character and they may span several lines.
+    /// </summary>
+    public Token ScanJsxAttributeValue()
+    {
+        _precededByNewLine = false;
+        SkipTrivia();
+
+        if (Current is not ('"' or '\''))
+        {
+            return Next();
+        }
+
+        _flags = TokenFlags.None;
+        _tokenStart = _pos;
+        _tokenLine = _line;
+        _tokenColumn = Column(_pos);
+        var quote = Current;
+        _pos++;
+
+        while (!AtEnd && Current != quote)
+        {
+            var isLineBreak = CharUtil.IsLineTerminator(Current) && !(Current == '\r' && Peek() == '\n');
+            _pos++;
+
+            if (isLineBreak)
+            {
+                NewLine();
+            }
+        }
+
+        var text = _source.Substring(_tokenStart + 1, _pos - _tokenStart - 1);
+
+        if (AtEnd)
+        {
+            _flags |= TokenFlags.Unterminated;
+            AddError("Unterminated string literal.", _tokenStart);
+        }
+        else
+        {
+            _pos++; // closing quote
+        }
+
+        return Make(TokenKind.StringLiteral, text);
+    }
+
+    /// <summary>
     /// Scans a JSX identifier, which unlike a JS identifier may contain hyphens
     /// (e.g. <c>data-role</c>) and namespaces are handled by the parser via the
     /// surrounding <c>:</c> punctuator.
@@ -1203,20 +1323,26 @@ public sealed class Tokenizer
     }
 
     /// <summary>
-    /// Resets the tokenizer position (used by the parser for speculative
-    /// look-ahead / backtracking).
+    /// Returns the tokenizer to an earlier state (used by the parser for speculative
+    /// look-ahead / backtracking). Errors found since then are dropped as well: the
+    /// text is scanned again, possibly in another mode that has no issue with it.
     /// </summary>
-    public void Reset(int position, int line, int lineStart, TokenKind previousKind)
+    public void Reset(in TokenizerState state)
     {
-        _pos = position;
-        _line = line;
-        _lineStart = lineStart;
-        _previousKind = previousKind;
+        _pos = state.Position;
+        _line = state.Line;
+        _lineStart = state.LineStart;
+        _previousKind = state.PreviousKind;
+
+        if (_diagnostics.Count > state.DiagnosticCount)
+        {
+            _diagnostics.RemoveRange(state.DiagnosticCount, _diagnostics.Count - state.DiagnosticCount);
+        }
     }
 
     /// <summary>Captures enough state to later <see cref="Reset"/> to here.</summary>
-    public (int Position, int Line, int LineStart, TokenKind PreviousKind) Snapshot()
-        => (_pos, _line, _lineStart, _previousKind);
+    public TokenizerState Snapshot()
+        => new(_pos, _line, _lineStart, _previousKind, _diagnostics.Count);
 
     /// <summary>
     /// Repositions the scanner to the start of <paramref name="token"/>. Used by
@@ -1232,6 +1358,32 @@ public sealed class Tokenizer
     }
 
     /// <summary>
+    /// Repositions the scanner behind the first character of <paramref name="token"/>.
+    /// The text of a JSX element starts right after the <c>&gt;</c> or <c>}</c>, where
+    /// the regular scan already dropped spaces and comments (which are text here).
+    /// </summary>
+    public void RepositionAfter(in Token token)
+    {
+        RepositionTo(token);
+        _pos = Math.Min(_pos + 1, _length);
+        _previousKind = TokenKind.CloseParen; // an element is a value: `<a b=<i /> />`
+    }
+
+    /// <summary>
+    /// Consumes only the first character of <paramref name="token"/> and scans the
+    /// token that follows it. Types need this for nested argument lists, where the
+    /// closing brackets of <c>Map&lt;K, Set&lt;V&gt;&gt;</c> were read as a shift.
+    /// </summary>
+    public Token SplitFirstCharacter(in Token token)
+    {
+        _pos = token.Start + 1;
+        _line = token.Line;
+        _lineStart = token.Start - (token.Column - 1);
+        _previousKind = TokenKind.GreaterThan;
+        return Next();
+    }
+
+    /// <summary>
     /// Re-scans a template continuation starting at the given token position
     /// (the closing <c>}</c> of a substitution).
     /// </summary>
@@ -1243,3 +1395,6 @@ public sealed class Tokenizer
         return ReScanTemplateContinuation();
     }
 }
+
+/// <summary>A position in the source that a <see cref="Tokenizer"/> can return to.</summary>
+public readonly record struct TokenizerState(int Position, int Line, int LineStart, TokenKind PreviousKind, int DiagnosticCount);

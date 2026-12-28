@@ -8,16 +8,24 @@ using System.Text;
 /// <list type="bullet">
 ///   <item><c>@jsx &lt;factory&gt;</c> — e.g. <c>/** @jsx h */</c></item>
 ///   <item><c>@jsxFrag &lt;factory&gt;</c> — e.g. <c>/** @jsxFrag Fragment */</c></item>
+///   <item><c>@jsxRuntime automatic|classic</c> — whether there is a factory at all</item>
+///   <item><c>@jsxImportSource &lt;package&gt;</c> — the package with the automatic runtime</item>
 /// </list>
 /// A pragma is only honoured when it appears before any code, i.e. inside the
 /// run of comments and whitespace at the very top of the file.
 /// </summary>
 public static class JsxPragma
 {
-    public readonly record struct Result(string? Factory, string? FragmentFactory);
+    public readonly record struct Result(string? Factory, string? FragmentFactory, string? Runtime = null, string? ImportSource = null);
 
     public static Result Scan(string source)
     {
+        // Hardly any file has one, but nearly all of those with a comment have a license.
+        if (!source.Contains("@jsx", StringComparison.Ordinal))
+        {
+            return default;
+        }
+
         var comments = LeadingComments(source);
 
         if (comments.Length == 0)
@@ -27,7 +35,9 @@ public static class JsxPragma
 
         // Look for @jsxFrag first; because @jsx is a prefix of @jsxFrag the
         // separator check below keeps the two from colliding.
-        return new Result(Find(comments, "@jsx"), Find(comments, "@jsxFrag"));
+        return new Result(
+            Find(comments, "@jsx", IsFactoryChar), Find(comments, "@jsxFrag", IsFactoryChar),
+            Find(comments, "@jsxRuntime", IsFactoryChar), Find(comments, "@jsxImportSource", IsPackageChar));
     }
 
     /// <summary>
@@ -85,11 +95,11 @@ public static class JsxPragma
 
     /// <summary>
     /// Finds <paramref name="tag"/> followed by whitespace and returns the
-    /// factory token that follows (an identifier, optionally dotted). Returns
+    /// token that follows, e.g. a factory (an identifier, optionally dotted). Returns
     /// null when the tag is absent. The whitespace requirement stops <c>@jsx</c>
     /// from matching the <c>@jsxFrag</c> prefix.
     /// </summary>
-    private static string? Find(string text, string tag)
+    private static string? Find(string text, string tag, Func<char, bool> isPartOfValue)
     {
         var idx = 0;
 
@@ -106,7 +116,7 @@ public static class JsxPragma
                 }
 
                 var start = j;
-                while (j < text.Length && IsFactoryChar(text[j]))
+                while (j < text.Length && isPartOfValue(text[j]))
                 {
                     j++;
                 }
@@ -125,4 +135,7 @@ public static class JsxPragma
 
     private static bool IsFactoryChar(char c)
         => char.IsLetterOrDigit(c) || c == '.' || c == '_' || c == '$';
+
+    private static bool IsPackageChar(char c)
+        => IsFactoryChar(c) || c is '@' or '/' or '-' or '~';
 }

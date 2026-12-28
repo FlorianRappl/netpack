@@ -7,9 +7,9 @@ using NetPack.Graph.Bundles;
 using NetPack.Json;
 using static NetPack.Helpers;
 
-class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, string, (int? Width, int? Height, string? Format), Task<Graph.Node?>> report, Action<string> addExternal)
+class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, string, ReferenceOptions, Task<Graph.Node?>> report, Action<string> addExternal)
 {
-    private readonly Func<Bundle?, Graph.Node, string, (int? Width, int? Height, string? Format), Task<Graph.Node?>> _report = report;
+    private readonly Func<Bundle?, Graph.Node, string, ReferenceOptions, Task<Graph.Node?>> _report = report;
     private readonly Action<string> _addExternal = addExternal;
     private readonly Bundle _bundle = bundle;
     private readonly Graph.Node _current = current;
@@ -93,7 +93,7 @@ class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, s
                         if (href is not null)
                         {
                             _elements.Add(element);
-                            _tasks.Add(_report(null, _current, href, default));
+                            _tasks.Add(_report(null, _current, href, new() { IsOptional = element.LocalName == "a" }));
                         }
                     }
 
@@ -124,7 +124,7 @@ class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, s
                                 case "og:video":
                                 case "og:url":
                                     _elements.Add(element);
-                                    _tasks.Add(_report(null, _current, content, default));
+                                    _tasks.Add(_report(null, _current, content, new() { IsOptional = true }));
                                     break;
 
                             }
@@ -148,12 +148,12 @@ class HtmlVisitor(Bundle bundle, Graph.Node current, Func<Bundle?, Graph.Node, s
     /// (as HTML width/height attributes are defined); anything else (a stray
     /// unit, a percentage, "auto") is ignored rather than guessed at.
     /// </summary>
-    private static (int? Width, int? Height, string? Format) GetImageVariant(IElement element)
+    private static ReferenceOptions GetImageVariant(IElement element)
     {
         // No HTML attribute maps to an output format — that only comes from a
         // `?format=` query string on the src itself, parsed centrally in
         // Traverse.InnerProcess (e.g. `<img src="logo.png?format=webp">`).
-        return (ParseDimension(element.GetAttribute("width")), ParseDimension(element.GetAttribute("height")), null);
+        return new ReferenceOptions(ParseDimension(element.GetAttribute("width")), ParseDimension(element.GetAttribute("height")));
     }
 
     private static int? ParseDimension(string? value)

@@ -1,0 +1,91 @@
+- -x; + +x; - --x; + ++x; a - -b; a + +b; a - --b; a + ++b; a++ + b; a-- - b; - (-1); +(+1);
+a < !--b; a-- > b;
+(-a) ** 2; (await x) ** 2; 2 ** -1; (a ** b) ** c; a ** b ** c; (typeof a) ** 2;
+a ?? (b || c); (a || b) ?? c; (a && b) ?? c; a ?? (b && c); (a ?? b) || c; a ?? b ?? c; a ?? (b ?? c);
+new (f())(); new (f().b)(); new (a.b().c)(1); new (a.b)(); new a.b.C(); new (new X()); new (new X())(); new X().y; (new X).y; new X;
+new (foo.bind(a))(1); new (import("x")); new (a())[0](); new (tag`x`)(); new (a?.b)();
+(a?.b).c; (a?.b)(); a?.b.c; a?.b(); (a?.b.c)(); a?.[0]?.(1).x; (a?.b)?.c; delete a?.b; (a?.()).x;
+(1).toFixed(2); 1..toFixed(2); 1.5.toFixed(1); 1e3.toFixed(); 0x10.toString(); (1)[0]; 1_000..x; 1n.toString();
+for (var i = ("a" in b) ? 1 : 2; i < 1; i++) {}
+for (var i = 0, x = ("a" in b); i < 1; i++) ;
+for (let f = function () { return "a" in b; }, g = ["a" in b], h = c("a" in b), k = d["a" in b]; ;) { break; }
+for (let f = () => { return "a" in b }; ;) break;
+for (var x = a ? "b" in c : d; ;) break;
+for (const k in "a" in b ? c : d) ;
+for ((async) of x) ; for (async in x) ;
+if (a) { if (b) c; } else d;
+if (a) { for (;;) if (b) c; } else d;
+foo: ; bar: { break bar; } baz: for (;;) { continue baz; }
+out: for (;;) { for (;;) { break out; } }
+type: for (;;) { break type; } of: for (;;) { break of; } get: { break get; } from: { break from }
+async: for (;;) break async;
+declare: for (;;) break declare;
+[, ]; [a, , ]; [, a]; [a, , b]; [, , ]; var [, q] = z; var [w, , ] = z;
+if (x) /re/.test(y);
+if (x) { } /re/.test(y);
+function* g() { yield /re/; yield* /re/; const a = yield; yield; yield (a, b); (yield a) + 1; f(yield, yield a); }
+a / b / c; a / /re/ / b; x = a++ / 2; (a) / 2; a[0] / 2; ({}) / 2; a.return / b / c; a.default / 2 / b; this / 2; a?.in / 2 / c;
+class A { #p; has(o) { return #p in o; } }
+class A { static { this.x = 1; } static async *g() {} get; set; static; async; get a() { return 1; } set a(v) {} 'quoted'() {} 1() {} [c]() {} static async = 1; get⏎ b() { return 2; } async⏎ d() {} }
+class B extends (a, b) {} class C extends (a ? b : c) {} class D extends f() {} class E extends (() => {}) {}
+({ async a() {}, async *b() {}, get c() { return 1; }, set c(v) {}, get, set, async, static: 1, async: 2, get: 3, *d() {}, async [e]() {}, async 'f'() {}, async 1() {}, async get() {}, get async() { return 1; }, new: 1, 1n: 2 });
+({⏎  a: 1,⏎  async b(c) { return c; },⏎  async *d() {},⏎  get⏎  e() { return 1; },⏎  async⏎});
+String.raw`C:\users\n${x}\x`; tag`a\⏎b`; tag`\unicode and \xerxes \u{} \1`;
+`a\r\nb\\ \`x\` \${x} $ $a $${b} \u{1F600} \0`; `a\⏎b`; `$${a}$`; `\${`;
+"\uD800"; "\uDC00a"; `\uD83D`; "\0"; "\x01\u2028\u2029\v"; '\'"'; "a\⏎b"; "😀";
+var \u0061bc = 1; var ünï = 2; var 𝒜 = 3; a.𝒜𝒷; var a·b = 1;
+const f1 = (cls, params = { m: `x ${cls.name} ) } => (` }) => cls;
+const f2 = async (a = `${ {a:1}.a }it's`) => a;
+f((a) => { return `(${a ? `'${b}'` : ")"}`; });
+(x, y) => ({ a: 1 }).b; () => ({}); () => ({}, 1); async x => await x; async (x) => { }; async(x); async; (async); async () => {}; (() => {})(); (async () => {})(); a => b => c;
+a ? (b, c) : d; a ? b : c ? d : e; (a ? b : c) ? d : e; a ? (b) : (c) => d; a = b ? c = 1 : d = 2;
+(a, b).c; (a = b).c; (a || b).c; (a || b)(); (() => {}).c; (function () { }).call(x); (class { }).name; ({}).x; (function () { })(); !function () { }(); ({ a } = b); [a, b] = [b, a]; ({ a = 1, b: { c } = {}, ...d } = e);
+typeof (() => {}); void (a, b); delete a[b]; !(a && b); !(a in b); !(a instanceof b); -(a + b); ~(a | b); typeof typeof a; await (a || b);
+a = (b, c); f((a, b)); [(a, b)]; ({ a: (b, c) }); a[(b, c)]; ({ [(a, b)]: 1 }); (a, b) ? c : d;
+do x++; while (x < 5) y; do { } while (0) z
+switch (a) { case 1: case (2, 3): b; break; default: { c; } }
+try { } catch { } finally { } try { } catch ({ message }) { }
+import.meta.url; import("a").then(b); (import("x")).y;
+"use strict"; ("use strict");
+a = b⏎;(c || d)()
+var let_ = 1, a = b⏎++c
+{ } { a } ({}); { a: 1 }
+throw new Error(`Response type '${type}' is not supported`, X);
+if (a) b; else if (c) d; else e; if (a) ; else b; if (a) { } else { }
+(function* () { const { a = yield } = b; });
+x = { __proto__: null, "a-b": 1, 0x10: 2, .5: 3, [a + b]: 4, a, b: c, ...d }; ({ if: 1, class: 2 }).if;
+a = function b() { }; a = class b { }; a = function* () { }; a = async function* () { };
+x = a ? /b/ : /c/g; x = [/a/, /[/]/, /\//]; x = !/a/.test(b); x = a && /b/; f(/a/, /b/); x = { a: /b/ };
+var { a, b: [c, ...d], ...e } = f; function h({ a, b = 1 } = {}, [c] = [], ...rest) { }
+label: while (1) if (a) continue label; else break label;
+function ff() { return new.target; } var super_; super_.x;
+x = a !== b; x = a >>> b >> c << d; a >>>= 1; a **= 2; a &&= b; a ||= c; a ??= d; x = (a, b); x = a == b != c;
+x = a & b | c ^ d; x = (a | b) & c; x = a - (b - c); x = a - (b + c); x = (a - b) - c; x = a * (b * c); x = a % (b / c); x = a / (b * c); x = (a, b, c);
+x = a && (b && c); x = a || (b || c); x = (a || b) && c; x = a || b && c;
+((((((((((a))))))))));
+export default (function named() {}); export var a = 1;
+export default (function () { return 1; })();
+export default (class { }).name;
+export default (class Named { });
+export default function () { }
+export default class { }
+export default async function named() { }
+export default { a: 1 };
+export default (a, b);
+import d, { a as b, default as c } from "x"; import * as ns from "y"; import "z"; import e, * as f from "q"; import {} from "r";
+import { "string name" as g } from "x"; export { g as "other name" };
+import "y"
+var {a = a} = {}; ({ b = b } = {});
+if (a) function f() { }
+a?.5:1; x = a ? .5 : 1;
+for (;;) { if (a) continue; else break } while (a) { }
+var yield_ = 1; x = { get: function () { }, set: 1, get a() { return 1 }, 'set'(b) { } };
+a = b ? function () { } : () => { }; a = (b, () => { }); a = [() => { }, async () => { }];
+f(...a, ...[b, c]); new F(...a); [...a, , ...b];
+(async function () { for await (const x of y) z(x); })();
+a = /[^\]/)]+/.exec(b); a = b /c/ d; a = (b) /c/ d; a = b[0] /c/ d; a = {} /c/ d;
+while (a) { b } /c/.test(d); function q() { } /e/.test(f);
+a⏎/b/c
+while (x) /a/.exec(y);
+(function () { if (a) /[)]/.test(b); })();
+export * as ns from "x"; export { default } from "y"; export { a as b, c as d } from "z"; export * from "w"; var a, c;

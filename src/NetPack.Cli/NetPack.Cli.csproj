@@ -11,6 +11,14 @@
     <RootNamespace>NetPack</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <PublishAot>true</PublishAot>
+    <!-- A build allocates one ever-growing, long-lived AST heap. The workstation GC's
+         small gen0 budget copies those survivors over and over (about half of the
+         wall time on larger projects); the server GC collects rarely and in parallel,
+         while its dynamic adaptation keeps small builds at a small heap. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <!-- Collecting in the background keeps pauses short, which nobody notices in a build,
+         but costs a barrier on each write of a reference and further threads. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <Nullable>enable</Nullable>
     <!-- Distributed as a native binary via npm, never as a NuGet package. -->
     <IsPackable>false</IsPackable>
@@ -28,17 +36,26 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- By default there is a heap (and a GC thread) per CPU. As a build is over after two or
+         three collections, bringing that many threads together costs more than they gain:
+         with 16 CPUs four heaps are about a fifth faster for a large graph. Fewer CPUs mean fewer heaps. The
+         threads may run anywhere, as the first four CPUs could be busy. -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="4" />
+    <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../NetPack.Core/NetPack.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommandLineParser" Version="2.9.1" />
-    <PackageReference Include="SkiaSharp" Version="4.150.1" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <!-- Pull the SkiaSharp native binaries matching the target runtime, so each
          platform's AOT publish ships a working libSkiaSharp. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.150.1" Condition="$(RuntimeIdentifier.StartsWith('linux'))" />
-    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.150.1" Condition="$(RuntimeIdentifier.StartsWith('osx'))" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.150.1" Condition="$(RuntimeIdentifier.StartsWith('win'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" Condition="$(RuntimeIdentifier.StartsWith('linux'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" Condition="$(RuntimeIdentifier.StartsWith('osx'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" Condition="$(RuntimeIdentifier.StartsWith('win'))" />
   </ItemGroup>
 
   <ItemGroup>

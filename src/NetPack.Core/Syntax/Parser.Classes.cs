@@ -33,7 +33,7 @@ public sealed partial class Parser
         if (Check(TokenKind.ImplementsKeyword))
         {
             Advance();
-            do { SkipType(stopAtBrace: true); } while (Match(TokenKind.Comma));
+            do { SkipType(); } while (Match(TokenKind.Comma));
         }
 
         var body = ParseClassBody();
@@ -44,6 +44,8 @@ public sealed partial class Parser
     {
         var start = _current.Start;
         Expect(TokenKind.OpenBrace, "'{'");
+        var outerNoIn = _noIn;
+        _noIn = false;
         var members = new List<Node>();
         while (!Check(TokenKind.CloseBrace) && !Check(TokenKind.EndOfFile))
         {
@@ -57,11 +59,18 @@ public sealed partial class Parser
             {
                 members.Add(member);
             }
+            if (member is MethodDefinition { MethodKind: MethodKind.Constructor } constructor && _parameterProperties is { } names)
+            {
+                constructor.InitializerIndex = AssignParameterProperties(constructor.Value.Body, names);
+                members.InsertRange(0, names.ConvertAll(name => new PropertyDefinition(
+                    new Identifier(name), null, computed: false, @static: false, System.Array.Empty<Decorator>())));
+            }
             if (_current.Start == before && !Check(TokenKind.CloseBrace))
             {
                 Advance(); // guarantee progress on malformed input
             }
         }
+        _noIn = outerNoIn;
         var end = _current.End;
         Expect(TokenKind.CloseBrace, "'}'");
         return new ClassBody(members) { Start = start, End = end };
@@ -75,6 +84,7 @@ public sealed partial class Parser
         var isStatic = false;
         var isDeclare = false;
         var isAbstract = false;
+        var isAccessor = false;
 
         // Modifiers may appear in any order; `static { }` is a static block.
         while (true)
@@ -105,7 +115,22 @@ public sealed partial class Parser
                 continue;
             }
 
+            if (Check(TokenKind.AccessorKeyword) && !IsClassElementDelimiter(Peek().Kind) && !Peek().PrecededByNewLine)
+            {
+                isAccessor = true;
+                Advance();
+                continue;
+            }
+
             break;
+        }
+
+        if (IsIndexSignature())
+        {
+            SkipBalanced();
+            SkipTypeAnnotation();
+            ConsumeSemicolon();
+            return null;
         }
 
         var async = false;
@@ -136,7 +161,8 @@ public sealed partial class Parser
         {
             SkipTypeParameters();
             var (parameters, _) = ParseParameterList();
-            SkipReturnType();
+            var properties = _parameterProperties;
+            var returnType = SkipTypeAnnotation();
 
             if (!Check(TokenKind.OpenBrace))
             {
@@ -147,16 +173,17 @@ public sealed partial class Parser
             }
 
             var body = ParseBlock();
+            _parameterProperties = properties; // those of this method, not of its body
             var fn = new FunctionExpression(null, parameters, body, async, generator) { Start = start, End = body.End };
             var kind = methodKind == MethodKind.Method && !isStatic && !computed
                 && key is Identifier { Name: "constructor" }
                 ? MethodKind.Constructor
                 : methodKind;
-            return new MethodDefinition(key, fn, kind, computed, isStatic, decorators) { Start = start, End = body.End };
+            return new MethodDefinition(key, fn, kind, computed, isStatic, decorators) { Start = start, End = body.End, ReturnType = returnType };
         }
 
         // Field / property definition.
-        SkipTypeAnnotation();
+        var type = SkipTypeAnnotation();
         Expression? value = null;
         if (Match(TokenKind.Equals))
         {
@@ -165,12 +192,19 @@ public sealed partial class Parser
         var end = value?.End ?? key.End;
         ConsumeSemicolon();
 
-        if (isDeclare || isAbstract)
+        if (isAbstract || (isDeclare && decorators.Count == 0))
         {
             return null; // ambient / abstract field — no runtime output
         }
 
-        return new PropertyDefinition(key, value, computed, isStatic, decorators) { Start = start, End = end };
+        return new PropertyDefinition(key, value, computed, isStatic, decorators)
+        {
+            Start = start,
+            End = end,
+            Accessor = isAccessor,
+            IsAmbient = isDeclare,
+            Type = type,
+        };
     }
 
     private IList<Decorator> ParseDecorators()
@@ -180,7 +214,7 @@ public sealed partial class Parser
         {
             var start = _current.Start;
             Advance();
-            var expression = ParseLeftHandSide();
+            var expression = ParseDecoratorExpression();
             (list ??= new List<Decorator>()).Add(new Decorator(expression) { Start = start, End = expression.End });
         }
         return (IList<Decorator>?)list ?? System.Array.Empty<Decorator>();
@@ -190,7 +224,7 @@ public sealed partial class Parser
     {
         TokenKind.AbstractKeyword, TokenKind.ReadonlyKeyword, TokenKind.PublicKeyword,
         TokenKind.PrivateKeyword, TokenKind.ProtectedKeyword, TokenKind.OverrideKeyword,
-        TokenKind.DeclareKeyword, TokenKind.AccessorKeyword,
+        TokenKind.DeclareKeyword,
     };
 
     private static bool IsTypeScriptModifier(TokenKind kind) => _tsModifiers.Contains(kind);

@@ -2,6 +2,10 @@ namespace NetPack.Syntax.Ast;
 
 using System.Collections.Generic;
 
+/// <summary>One of the attributes in <c>with { type: "json" }</c>, which tell how to load
+/// a module.</summary>
+public sealed record ImportAttribute(string Name, string Value);
+
 /// <summary>Base type for the three import specifier shapes.</summary>
 public abstract class ImportSpecifierBase : Node
 {
@@ -49,6 +53,7 @@ public sealed class ImportDeclaration : Declaration
     public StringLiteral Source { get; set; }
     /// <summary>An <c>import type</c> declaration — erased from JS output.</summary>
     public bool TypeOnly { get; set; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; init; } = [];
     public override NodeKind Kind => NodeKind.ImportDeclaration;
 }
 
@@ -82,6 +87,7 @@ public sealed class ExportNamedDeclaration : Declaration
     public IList<ExportSpecifier> Specifiers { get; set; }
     public StringLiteral? Source { get; set; }
     public bool TypeOnly { get; set; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; init; } = [];
     public override NodeKind Kind => NodeKind.ExportNamedDeclaration;
 }
 
@@ -103,6 +109,7 @@ public sealed class ExportAllDeclaration : Declaration
     }
     public StringLiteral Source { get; set; }
     public Identifier? Exported { get; set; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; init; } = [];
     public override NodeKind Kind => NodeKind.ExportAllDeclaration;
 }
 

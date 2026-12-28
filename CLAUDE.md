@@ -73,6 +73,10 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
   calls each `Bundle.Stringify(OutputOptions)` to render output. JS lowering
   (JSX→factory calls, imports→`require`, dynamic import, dead-branch folding)
   happens in `JsBundle` at render time.
+- **`--target`** (`SyntaxTarget`, with the table of features per engine) is applied by
+  `Visitors/SyntaxLowering` right after parsing, as it may import helpers
+  (`netpack:syntax`). Everything netpack generates later on (runtime, envelopes) is not
+  lowered, so write it in ES2018.
 - **Output formats** live behind `JsModuleFormat` (`Bundles/Formats/`). The
   envelope decides how externals/shared bundles are linked and how the entry is
   exported. ESM is default.
@@ -143,8 +147,8 @@ copy the shape):
   module (`NodeHookRunner`); `Traverse` fires the compiler/compilation/module
   lifecycle and `ResultWriter` fires the optimize/seal/emit/asset points. Every
   call site gates on the hook's tap `Count`, so a hook-less build pays nothing.
-  Run-level hooks (`invalid`/`watchClose`/`shutdown`/`failed`) are bindable but
-  reserved (no session-level hosting yet).
+  Run-level hooks (`invalid`/`watchClose`/`shutdown`/`failed`) belong to the command
+  instead of a build and are fired by `Plugins/RunHooks.cs`.
 - `NetPack.Core/Config/` owns it: `PresetConfig` (nullable option DTO +
   JSONC-tolerant source-gen context) and `Presets.Resolve` (standalone
   module resolution, recursive load with dedup/cycle-safety, first-write-wins

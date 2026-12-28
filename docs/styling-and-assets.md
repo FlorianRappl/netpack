@@ -47,11 +47,11 @@ runtime execution across builds.
 
 ### How it works
 
-During graph traversal each module receives a **post-order index** after its
-children resolve, and imports are processed **sequentially** in declaration
-order (not in parallel) so indices reflect source position exactly. When a
-JS module imports multiple CSS files the CSS nodes inherit the relative
-order of their importers through these indices.
+Once the graph is complete each module receives a **post-order index**: starting
+at the entry points, imports are followed in the order they are written, and a
+module gets its index after everything it imports. That is the order in which
+modules are evaluated. Files are found and processed in parallel, but this has
+no influence on the indices.
 
 This means:
 
@@ -67,9 +67,16 @@ intended cascade.
 ### Shared CSS chunks
 
 When the same CSS file is imported by multiple entry bundles it is extracted
-into a shared chunk (`common.NNNNN.css`). The order of shared chunks in
+into a shared chunk (`common.NNNN.css`). The order of shared chunks in
 the HTML `<link>` tags follows the post-order of the first importing bundle,
-producing a stable cross-entry cascade.
+producing a stable cross-entry cascade. A page only links the chunks that its
+own scripts need.
+
+This requires a page to link them. For a JS/TS entry point styles are always set
+up by the modules that import them.
+
+A stylesheet that the page links itself (`<link rel="stylesheet">`) and that a
+script imports, too, is not injected a second time.
 
 ### CSS Modules
 
@@ -108,6 +115,48 @@ NETPACK_DEBUG_CSS_ORDER=1 npx netpack bundle src/index.html
   3: b.css
 ```
 
+## `@import` and `url()`
+
+An `@import` is replaced by the content of the stylesheet. Its conditions are
+kept by wrapping the content accordingly:
+
+```css
+@import "./theme.css" layer(base) screen;
+/* becomes */
+@layer base { @media screen { /* … */ } }
+```
+
+- A name without `./` is relative to the stylesheet, too. Only if there is no such
+  file it refers to a package (`~package` always does), whose `style` field or
+  export condition tells what to use.
+- A stylesheet that is imported repeatedly is part of the output once, at the
+  position of its last import. This is what the browser would do, too.
+- `@import` of another host (`https://…`) stays and moves to the top.
+
+Every `url()` to a local file (also in `image-set()`, `@font-face` and custom
+properties) leads to the emitted asset. Fragments (`#id`), `data:` URLs, and
+files of the [`public/` folder](./images-and-assets.md) are left alone.
+
+## Nesting
+
+[Nested rules](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_nesting) need no
+preprocessor. They stay nested in the output, i.e. they are not lowered for older browsers:
+
+```css
+.card {
+  color: black;
+
+  > h2 { margin: 0; }
+  &:hover { color: blue; }
+
+  @container (min-width: 40rem) {
+    background: url("./wide.png");
+  }
+}
+```
+
+Class names of [CSS Modules](#css-modules) and references to files are found on every level.
+
 ## CSS Modules
 
 Whether a CSS import is treated as a **CSS module** depends on how you
@@ -137,36 +186,30 @@ programmatic key), defaulting to `auto`:
 
 | Mode | HTML entry | JS/TS entry |
 | --- | --- | --- |
-| `auto` (default) | `link` | `none` |
+| `auto` (default) | see below | see below |
 | `link` | `<link rel="stylesheet">` in `<head>` | `document.head.appendChild(link)` at load |
-| `style` | runtime `<style>` injection | runtime `<style>` injection |
+| `style` | inline `<style>` in `<head>` | `document.head.appendChild(style)` at load |
 | `none` | emit the `.css` file, no reference | emit the `.css` file, no reference |
 | `export` | export `styles` from the entry's script bundle | `export const styles` from the root bundle |
 
-In `link` and `none`, each JS chunk's non-shared stylesheets are merged into a
-single combined `.css` file named after the chunk (the `app.js` chunk emits
-`app.css`), concatenated in evaluation order. Shared stylesheets (imported by more
-than one entry) are always extracted to their own chunk regardless of mode.
+With `auto` each module applies the styles it imports with a `<style>` element, i.e. they
+work without anybody's help. Only those that several scripts of a page need are written as
+[shared chunks](#shared-css-chunks), which the page links.
 
-`auto` picks `link` for an HTML entry point (its stylesheets are emitted as `.css`
-files and referenced with `<link>` in `<head>`) and `none` for a JS/TS entry point
-(a library emits its CSS as a file for the consumer to include). The mode is
-resolved once per build from the entry kind.
+In all other modes the styles that a script imports are combined to a single stylesheet
+with the name of the script (`main.js` → `main.css`):
 
-The dev server (`serve`) always injects styles at runtime, overriding the mode, so
-a CSS edit hot-reloads without re-emitting and re-linking files.
+- What is loaded on demand has a stylesheet of its own, without the styles that are there
+  already. As no page can know about it, the script takes care of it at load (with `none`
+  nobody does).
+- `style` also inlines the stylesheets that the page links by itself. In the other modes
+  such a `<link>` stays, as it is part of the page.
+- `export` includes the styles of everything that is loaded on demand:
 
-`export` gives each chunk a bundle-level `styles` string export holding its
-combined CSS (so a consumer can inject it however they like), rather than emitting
-or injecting a stylesheet. It is emitted for the `esm` and `cjs` output formats;
-the wrapped `umd`/`systemjs` formats don't get a `styles` export. The exported text
-is the rewritten (class-hashed) CSS but does not have `url()` asset references
-rewritten to their emitted names.
-
-> **Rollout status.** All five modes are wired. `link`/`none`/`export` perform the
-> per-chunk build-time split (a class-map-only shim replaces each import); `style`
-> and the dev server inject a runtime `<style>` per module so CSS keeps
-> hot-reloading.
+  ```js
+  import { styles } from './dist/element.js';
+  shadowRoot.innerHTML = `<style>${styles}</style>`;
+  ```
 
 ## Sass / LESS / PostCSS (incl. Tailwind)
 

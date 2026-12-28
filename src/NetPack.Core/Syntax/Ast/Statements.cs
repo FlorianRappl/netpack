@@ -257,6 +257,12 @@ public sealed class SwitchStatement : Statement
 
 // -- classes --------------------------------------------------------------
 
+/// <summary>
+/// Where the source has a type. As types do not have a meaning in JavaScript, there is
+/// nothing else left of them, but <c>emitDecoratorMetadata</c> makes some available.
+/// </summary>
+internal readonly record struct TypeRange(int Start, int End);
+
 /// <summary>A decorator <c>@expr</c> applied to a class or class member.</summary>
 public sealed class Decorator : Node
 {
@@ -285,6 +291,11 @@ public sealed class MethodDefinition : Node
     public bool Computed { get; set; }
     public bool Static { get; set; }
     public IList<Decorator> Decorators { get; set; }
+    /// <summary>The declared type of the result (TypeScript), see <see cref="TypeRange"/>.</summary>
+    internal TypeRange? ReturnType { get; init; }
+    /// <summary>For a constructor, the position in its body right behind the assignments that
+    /// stand for its parameter properties (TypeScript).</summary>
+    internal int? InitializerIndex { get; set; }
     public override NodeKind Kind => NodeKind.MethodDefinition;
 }
 
@@ -304,6 +315,12 @@ public sealed class PropertyDefinition : Node
     public bool Computed { get; set; }
     public bool Static { get; set; }
     public IList<Decorator> Decorators { get; set; }
+    /// <summary>True for <c>accessor x = 1</c>, a pair of getter and setter.</summary>
+    public bool Accessor { get; init; }
+    /// <summary>True for a field that is only declared (TypeScript). It is part of the tree
+    /// if it has decorators, as these still apply.</summary>
+    internal bool IsAmbient { get; init; }
+    internal TypeRange? Type { get; init; }
     public override NodeKind Kind => NodeKind.PropertyDefinition;
 }
 

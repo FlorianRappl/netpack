@@ -170,7 +170,16 @@ public sealed class SourceFile : Node
 
     public IList<Statement> Body { get; set; }
 
-    public IReadOnlyList<Diagnostic> Diagnostics { get; }
+    public IReadOnlyList<Diagnostic> Diagnostics { get; private set; }
+
+    /// <summary>Adds what was found by others than the parser.</summary>
+    internal void AddDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        if (diagnostics.Count > 0)
+        {
+            Diagnostics = [.. Diagnostics, .. diagnostics];
+        }
+    }
 
     /// <summary>The original source text (used for source maps: line/column
     /// resolution and <c>sourcesContent</c>). Empty for synthetic modules.</summary>

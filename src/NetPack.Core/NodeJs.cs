@@ -1,6 +1,7 @@
 namespace NetPack;
 
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -12,8 +13,8 @@ using NetPack.Json;
 class NodeJs : IDisposable
 {
     private static readonly string command = @"const net = require('net');
-const { pathToFileURL } = require('url');
-const { basename, dirname } = require('path');
+const { fileURLToPath, pathToFileURL } = require('url');
+const { basename } = require('path');
 const readline = require('readline/promises');
 
 const client = net.createConnection({ port: +process.argv.pop(), host: '127.0.0.1' }, () => {
@@ -26,13 +27,14 @@ const commands = {
   sass: (content, file) => {
     const sass = require('sass');
     const url = pathToFileURL(file);
-    return sass.compileString(content, { url });
+    const { css, loadedUrls } = sass.compileString(content, { url });
+    return { css, files: (loadedUrls || []).filter((m) => m.protocol === 'file:').map((m) => fileURLToPath(m)) };
   },
-  less: (content, file) => {
+  less: async (content, file) => {
     const less = require('less');
-    const filename = basename(file);
-    const rootpath = dirname(file);
-    return less.render(content, { rootFileInfo: { filename, rootpath } });
+    // The files behind a URL are looked up from the main file, no matter which one had it.
+    const { css, imports } = await less.render(content, { filename: file, rewriteUrls: 'all' });
+    return { css, files: imports };
   },
   postcss: async (content, file) => {
     const postcss = require('postcss');
@@ -109,7 +111,7 @@ const commands = {
     }
 
     const result = await postcss(plugins || []).process(content, Object.assign({}, options, { from: file, to: file }));
-    return { css: result.css };
+    return { css: result.css, files: result.messages.filter((m) => m.type === 'dependency' && m.file).map((m) => m.file) };
   },
   svelte: (content, file) => {
     const { compile, VERSION } = require('svelte/compiler');
@@ -164,6 +166,14 @@ const commands = {
   },
 };
 
+// Another file than the one that is compiled may have the mistake, so it has to be watched.
+const styles = ['sass', 'less', 'postcss'];
+const findCulprit = (err) => {
+  const url = err && err.span && err.span.url;
+  const file = url ? (url.protocol === 'file:' ? fileURLToPath(url) : '') : err && (err.filename || err.file);
+  return typeof file === 'string' && file ? [file] : [];
+};
+
 rl.on('line', async (data) => {
   let result = null;
   let type = '?';
@@ -175,7 +185,7 @@ rl.on('line', async (data) => {
     result = await command(...cmd.args);
   } catch (err) {
     console.error('[netpack] ' + type + ' command failed: ' + (err && err.stack || err));
-    result = null;
+    result = styles.includes(type) ? { failed: true, files: findCulprit(err) } : null;
   }
   // Always respond so the bundler never blocks waiting for a line.
   client.write(JSON.stringify(result === undefined ? null : result));
@@ -183,16 +193,22 @@ rl.on('line', async (data) => {
 });
 ";
 
+    private readonly record struct WorkItem(string Command, string Line, TaskCompletionSource<JsonDocument> Response);
+
     private readonly string _root;
-    private readonly Channel<Func<StreamWriter, StreamReader, Task>> _channel;
+    private readonly Channel<WorkItem> _channel;
     private readonly CancellationTokenSource _cts;
+    // Kept, as the source does not provide it anymore once it is disposed.
+    private readonly CancellationToken _token;
+    private Exception? _failure;
     private int _started;
 
     public NodeJs(string root)
     {
         _root = root;
         _cts = new();
-        _channel = Channel.CreateUnbounded<Func<StreamWriter, StreamReader, Task>>();
+        _token = _cts.Token;
+        _channel = Channel.CreateUnbounded<WorkItem>();
 
         // The Node process and its socket are started lazily on the first command
         // (see EnsureStarted). Most builds — plain JS/TS/CSS/HTML — never invoke the
@@ -201,19 +217,22 @@ rl.on('line', async (data) => {
         // run in parallel (e.g. a test suite).
     }
 
+    /// <summary>The program to run, which is looked up in the <c>PATH</c>.</summary>
+    internal string Executable { get; init; } = "node";
+
     /// <summary>Starts the queue processor (which spawns Node and opens the socket)
     /// exactly once, on first use.</summary>
     private void EnsureStarted()
     {
         if (Interlocked.Exchange(ref _started, 1) == 0)
         {
-            Task.Run(ProcessQueueAsync, _cts.Token);
+            _ = Task.Run(ProcessQueueAsync);
         }
     }
 
     private Process Start(int port)
     {
-        var startInfo = new ProcessStartInfo("node")
+        var startInfo = new ProcessStartInfo(Executable)
         {
             UseShellExecute = false,
             WorkingDirectory = _root,
@@ -224,7 +243,16 @@ rl.on('line', async (data) => {
             RedirectStandardInput = true,
         };
 
-        var process = Process.Start(startInfo)!;
+        Process process;
+
+        try
+        {
+            process = Process.Start(startInfo)!;
+        }
+        catch (Win32Exception ex)
+        {
+            throw new InvalidOperationException($"Node.js could not be started. Make sure that it is installed and in the PATH. ({ex.Message})", ex);
+        }
 
         process.ErrorDataReceived += OnError;
         process.OutputDataReceived += OnOutput;
@@ -234,76 +262,125 @@ rl.on('line', async (data) => {
         return process;
     }
 
+    // There is no data once the process has ended.
     private void OnError(object sender, DataReceivedEventArgs e)
     {
-        Console.Error.WriteLine(e.Data);
+        if (e.Data is not null)
+        {
+            Console.Error.WriteLine(e.Data);
+        }
     }
 
     private void OnOutput(object sender, DataReceivedEventArgs e)
     {
-        Console.Out.WriteLine(e.Data);
+        if (e.Data is not null)
+        {
+            Console.Out.WriteLine(e.Data);
+        }
     }
 
-    private int calls = 0;
-
+    /// <summary>
+    /// Runs a command, one after the other. The task fails if there is no Node to do so,
+    /// whether it could not be started or has ended in the meantime.
+    /// </summary>
     public Task<JsonDocument> RunCommand(string command, params List<string> args)
     {
-        var tcs = new TaskCompletionSource<JsonDocument>();
-
-        async Task WorkItem(StreamWriter writer, StreamReader reader)
+        var cmd = new CommandDefinition
         {
-            var cmd = new CommandDefinition
-            {
-                Type = command,
-                Args = args,
-            };
+            Type = command,
+            Args = args,
+        };
 
-            var call = calls++;
+        // Whoever waits for the response has a lot to do with it, while the next command
+        // should be on its way already.
+        var response = new TaskCompletionSource<JsonDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var line = JsonSerializer.Serialize(cmd, SourceGenerationContext.Default.CommandDefinition);
+        EnsureStarted();
 
-            try
-            {
-                await writer.WriteLineAsync(JsonSerializer.Serialize(cmd, SourceGenerationContext.Default.CommandDefinition));
-                await writer.FlushAsync();
-                var message = await reader.ReadLineAsync();
-                tcs.SetResult(JsonDocument.Parse(message!));
-            }
-            catch (Exception ex)
-            {
-                tcs.SetException(ex);
-            }
+        if (!_channel.Writer.TryWrite(new WorkItem(command, line, response)))
+        {
+            response.SetException(_failure!);
         }
 
-        EnsureStarted();
-        _channel.Writer.TryWrite(WorkItem);
-        return tcs.Task;
+        return response.Task;
     }
 
+    /// <summary>Answers all commands. If that is not possible (anymore) they fail, as
+    /// otherwise the build would wait for them forever.</summary>
     private async Task ProcessQueueAsync()
     {
-        var token = _cts.Token;
-	    var utf8 = new UTF8Encoding(false);
-	    // Bind an OS-assigned ephemeral port so concurrent bridges never collide
-	    // (a fixed port made parallel builds race for the same socket).
-	    var server = new TcpListener(IPAddress.Loopback, 0);
+        try
+        {
+            await RunAsync();
+        }
+        catch (Exception ex)
+        {
+            _failure = _token.IsCancellationRequested ? new ObjectDisposedException(nameof(NodeJs)) : ex;
+            _channel.Writer.Complete();
+
+            while (_channel.Reader.TryRead(out var item))
+            {
+                item.Response.SetException(_failure);
+            }
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        // Bind an OS-assigned ephemeral port so concurrent bridges never collide
+        // (a fixed port made parallel builds race for the same socket).
+        using var server = new TcpListener(IPAddress.Loopback, 0);
         server.Start();
         var port = ((IPEndPoint)server.LocalEndpoint).Port;
 
-        var clientOpen = server.AcceptTcpClientAsync(token);
-        var process = Start(port);
-        var registration = token.Register(() => 
-        {    
-            process?.Kill();
-            process?.Dispose();
-        });
-        using var client = await clientOpen;
-	    using var stream = client.GetStream();
+        var clientOpen = server.AcceptTcpClientAsync(_token).AsTask();
+        using var process = Start(port);
+        using var registration = _token.Register(process.Kill);
 
-        await foreach (var workItem in _channel.Reader.ReadAllAsync(token))
+        if (await Task.WhenAny(clientOpen, process.WaitForExitAsync(_token)) != clientOpen)
         {
-            using var writer = new StreamWriter(stream, utf8, -1, true);
-            using var reader = new StreamReader(stream, utf8, false, -1, true);
+            _token.ThrowIfCancellationRequested();
+            throw new InvalidOperationException($"Node.js has ended (exit code {process.ExitCode}) before it was ready.");
+        }
 
-            await workItem(writer, reader);
+        using var client = await clientOpen;
+        using var stream = client.GetStream();
+        var utf8 = new UTF8Encoding(false);
+        using var writer = new StreamWriter(stream, utf8, -1, true) { NewLine = "\n" };
+        using var reader = new StreamReader(stream, utf8, false, -1, true);
+
+        await foreach (var item in _channel.Reader.ReadAllAsync(_token))
+        {
+            string? message = null;
+
+            try
+            {
+                await writer.WriteLineAsync(item.Line);
+                await writer.FlushAsync(_token);
+                message = await reader.ReadLineAsync(_token);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException)
+            {
+                // The process is gone, which is the same as no response.
+            }
+
+            if (message is null)
+            {
+                Exception error = _token.IsCancellationRequested
+                    ? new ObjectDisposedException(nameof(NodeJs))
+                    : new InvalidOperationException($"Node.js has ended unexpectedly while running the {item.Command} command.");
+                item.Response.SetException(error);
+                throw error;
+            }
+
+            try
+            {
+                item.Response.SetResult(JsonDocument.Parse(message));
+            }
+            catch (JsonException ex)
+            {
+                item.Response.SetException(ex);
+            }
         }
     }
 

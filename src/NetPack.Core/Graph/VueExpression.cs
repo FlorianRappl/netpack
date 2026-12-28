@@ -170,7 +170,17 @@ public static class VueExpression
 
         foreach (var parameter in arrow.Parameters)
         {
-            CollectNames(parameter.Pattern, inner);
+            BindingNames.Collect(parameter.Pattern, inner);
+        }
+
+        foreach (var parameter in arrow.Parameters)
+        {
+            RewritePattern(parameter.Pattern, inner);
+
+            if (parameter.Initializer is not null)
+            {
+                parameter.Initializer = Rewrite(parameter.Initializer, inner);
+            }
         }
 
         if (arrow.Body is Expression body)
@@ -220,24 +230,29 @@ public static class VueExpression
         }
     }
 
-    private static void CollectNames(AstNode pattern, HashSet<string> names)
+    // The fallbacks within a pattern (`{ a = b }`) are expressions like any other.
+    private static void RewritePattern(AstNode pattern, HashSet<string> scope)
     {
         switch (pattern)
         {
-            case Identifier id:
-                names.Add(id.Name);
-                break;
-
             case ObjectExpression obj:
                 foreach (var member in obj.Properties)
                 {
                     if (member is Property property)
                     {
-                        CollectNames(property.Value ?? property.Key, names);
-                    }
-                    else if (member is SpreadElement spread)
-                    {
-                        CollectNames(spread.Argument, names);
+                        if (property.Computed)
+                        {
+                            property.Key = Rewrite((Expression)property.Key, scope);
+                        }
+
+                        if (!property.Shorthand)
+                        {
+                            RewritePattern(property.Value!, scope);
+                        }
+                        else if (!ReferenceEquals(property.Key, property.Value))
+                        {
+                            property.Value = Rewrite((Expression)property.Value!, scope);
+                        }
                     }
                 }
                 break;
@@ -247,17 +262,14 @@ public static class VueExpression
                 {
                     if (element is not null)
                     {
-                        CollectNames(element, names);
+                        RewritePattern(element, scope);
                     }
                 }
                 break;
 
             case AssignmentExpression assign:
-                CollectNames(assign.Left, names);
-                break;
-
-            case SpreadElement spread:
-                CollectNames(spread.Argument, names);
+                RewritePattern(assign.Left, scope);
+                assign.Right = Rewrite(assign.Right, scope);
                 break;
         }
     }

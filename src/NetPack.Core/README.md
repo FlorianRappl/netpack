@@ -48,6 +48,10 @@ await Bundler.WriteToDirectoryAsync("src/index.html", "dist",
     new BundleOptions { Minify = true, SourceMaps = true });
 ```
 
+If the project has errors, `WriteToDirectoryAsync` throws a `BuildFailedException` and
+writes nothing. `BundleAsync` returns what it has got; look at `result.Success` before
+using it. Either way `Messages` contains the errors and warnings with file and position.
+
 `BundleOptions` mirrors the CLI flags — all optional, with production-friendly
 defaults:
 
