@@ -516,7 +516,7 @@ async function captureJson(
  * `run` when calling the bundler from a Node.js program.
  */
 export const netpack = {
-  /** Produces a production build of `entry` into `options.outdir` (default "dist") or `options.outfile`. */
+  /** Produces a production build of `entry` (one or several) into `options.outdir` (default "dist") or `options.outfile`. */
   bundle(entry: EntryPoints, options: BundleOptions = {}): Promise<RunResult> {
     const preset = materializePresets(options.preset);
     return exec(["bundle", ...toEntries(entry), ...preset.args, ...buildArgs(options)], options.signal, options)

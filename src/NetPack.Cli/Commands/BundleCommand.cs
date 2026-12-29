@@ -249,6 +249,11 @@ public class BundleCommand : ICommand
             throw new InvalidOperationException(OutFile is null ? "You must specify a non-empty target directory." : "You must specify a non-empty target file.");
         }
 
+        if (OutFile is not null && files.Count > 1)
+        {
+            throw new InvalidOperationException($"An output file is only possible for a single entry point, but got {files.Count}. Use --outdir instead.");
+        }
+
         var (outdir, entryFile) = OutFile is null
             ? (Path.Combine(Environment.CurrentDirectory, OutDir ?? "dist"), null)
             : EntryFile.Split(Path.Combine(Environment.CurrentDirectory, OutFile));
@@ -278,7 +283,7 @@ public class BundleCommand : ICommand
         await using var hooks = RunHooks.For(files[0], PresetArgs.Hooks, isWatching: Watch);
         using var interruption = Watch ? new Interruption() : null;
 
-        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, files, outdir, entryFile,options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
+        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, files, outdir, entryFile, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
 
         var writer = await Build();
 

@@ -22,6 +22,11 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Unused calls annotated with `/*@__PURE__*/` and unused JSX elements are removed (#37).
 - The hooks `failed`, `invalid`, `watchClose`, and `shutdown` are called (#53).
 - Support for macOS on Intel (`@netpack/osx-x64`) (#52).
+- Several entry points for `bundle`, `serve`, and `analyze`, e.g. `netpack bundle src/index.html src/admin.html`. The modules they have in common are in shared chunks. Also available as `entries` in presets, in the library, and in the npm API (#36).
+- `import.meta.glob` with the options `eager`, `import`, `query`, and `exhaustive`, as in Vite. `?raw` and `?url` work for ordinary imports, too (#39).
+- `--sourcemap` accepts `linked` (as before), `inline`, and `external`, and `--sources-content=false` leaves the original code out of the source maps (#40).
+- `--drop console` and `--drop debugger` leave out the calls of `console` and the `debugger` statements (#41).
+- `bundle --outfile` chooses the file for a script or stylesheet, instead of a directory. In the library this is `Bundler.WriteToFileAsync` (#42).
 
 ### Changed
 
@@ -31,6 +36,9 @@ All notable changes to **netpack** are documented here. The format is based on [
 - The polyfills are CommonJS modules, so that `require("events")` is the class. The `.mjs` files still exist (#44).
 - `serve`, `bundle --watch`, and the interactive `analyze` end with the exit code 0 when they are asked to stop (#53).
 - Faster builds of large projects: the modules within a bundle are lowered, mangled and   printed in parallel, parsing and resolving allocate far less memory, and the garbage collector uses at most four heaps instead of one per CPU.
+- With `--minify` code that never runs is removed, i.e. branches with a literal condition such as `if (false)`, and whatever follows a `return`, `throw`, `break`, or `continue`. Modules that only such code loads are not bundled (#38).
+- `BundleOptions.SourceMaps` in the library is a `SourceMapMode` instead of a `bool` (**breaking**), and `OutputOptions.WithSourceMaps` is now `SourceMaps` (#40).
+- `graph`, `inspect`, and `preview` reject additional paths instead of ignoring them (#36).
 - `Node.Children` and `Node.References` in the library are a `NodeCollection` instead of a `ConcurrentBag<Node>` (**breaking**).
 
 ### Fixed
@@ -42,6 +50,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - A build that needs Node.js (Sass, LESS, PostCSS, hooks, ...) waited forever if it could not be started or ended early. Now it fails and tells why.
 - Watch mode and dev server: changes to files that are only known to Sass, LESS, or PostCSS, such as partials, lead to a rebuild. If too many files change at once nothing is missed, and there is a message if the system cannot watch all files.
 - Watch mode and dev server: the memory in use kept growing with each rebuild.
+- Watch mode and dev server: a new file that matches a context import, e.g. `` import(`./locales/${lang}.js`) ``, leads to a rebuild (#39).
 - LESS: `@import` and `url()` are relative to the stylesheet.
 - Nested CSS: rules that start with the name of an element (`a:hover { }`) and declarations in a nested `@container`, `@layer`, `@scope`, or `@starting-style` were lost, `> .b` applied to all descendants, and declarations after a nested rule were moved in front of it.
 

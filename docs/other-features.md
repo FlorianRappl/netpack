@@ -157,7 +157,8 @@ npx netpack bundle src/index.ts --outfile lib/my-lib.min.js --minify --sourcemap
 
 The source map (`my-lib.min.js.map`), chunks and assets are written to the same directory.
 The name is used as it is, i.e. a `[hash]` in `--entry-names` only applies to the chunks. The
-option cannot be combined with `--outdir`, and an HTML page still needs the latter.
+option cannot be combined with `--outdir`, and an HTML page as well as several entry points
+still need the latter.
 
 ## Minification
 

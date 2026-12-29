@@ -212,7 +212,7 @@ export type EntryPoints = string | string[];
  * non-zero exit code.
  */
 export const netpack: {
-  /** Produces a production build of `entry` into `options.outdir` (default "dist") or `options.outfile`. */
+  /** Produces a production build of `entry` (one or several) into `options.outdir` (default "dist") or `options.outfile`. */
   bundle(entry: EntryPoints, options?: BundleOptions): Promise<RunResult>;
   /**
    * Starts the dev server for `entry`. Long-running: the returned Promise

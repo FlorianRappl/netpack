@@ -102,6 +102,16 @@ public class OutputFileTests
     }
 
     [Fact]
+    public async Task The_command_needs_a_directory_for_several_entry_points()
+    {
+        using var project = new TestProject(("a.js", "a()"), ("b.js", "b()"));
+        var command = new BundleCommand { FilePaths = [project.PathOf("a.js"), project.PathOf("b.js")], OutFile = Path.Combine(project.Root, "lib", "app.js") };
+
+        Assert.Contains("single entry point", (await Assert.ThrowsAsync<InvalidOperationException>(command.Run)).Message);
+        Assert.False(Directory.Exists(Path.Combine(project.Root, "lib")));
+    }
+
+    [Fact]
     public async Task The_command_does_not_accept_a_directory_as_well()
     {
         using var project = new TestProject(("main.js", "a()"));

@@ -2442,7 +2442,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         if (_isOptimizing)
         {
-            // An import that is only used there still counts as one of a value.
+            // The same applies here.
             DeadCodeRemover.Remove(ast);
         }
 
@@ -2950,7 +2950,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     // Besides the content it is only the compile-time constants, the provided globals, the way how JSX is
-    // turned into code, and what gets dropped, that affect parsing.
+    // turned into code, and what gets dropped or removed as dead code, that affect parsing.
     // Platform, format, loaders, and conditions affect graph resolution, not the AST —
     // so they are not part of the key.
     private string ComputeContentHash(string filePath, string content)
