@@ -36,4 +36,10 @@ internal readonly record struct ReferenceOptions(int? Width = null, int? Height 
     /// worth a warning but not an error.
     /// </summary>
     public bool IsOptional { get; init; }
+
+    /// <summary>
+    /// Whether an import or export statement is about more than the default export. This
+    /// makes a difference for a file that is usually just a location, see <see cref="WasmModule"/>.
+    /// </summary>
+    public bool HasNames { get; init; }
 }

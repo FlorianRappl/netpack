@@ -106,7 +106,7 @@ The options are:
 | --- | --- | --- |
 | `eager` | `false` | The values are the modules themselves instead of functions. |
 | `import` | all exports | The name of a single export, e.g. `"setup"` or `"default"`. |
-| `query` | none | Something to add to each import: `"?raw"` for the content as text, `"?url"` for the location of the file, or the parameters of an [image](./images-and-assets.md). |
+| `query` | none | Something to add to each import: `"?raw"` for the content as text, `"?url"` for the location of the file, the parameters of an [image](./images-and-assets.md), or `"?init"` for [WebAssembly](./images-and-assets.md#webassembly). |
 | `exhaustive` | `false` | Also look for hidden files, and in `node_modules`. |
 
 ```js

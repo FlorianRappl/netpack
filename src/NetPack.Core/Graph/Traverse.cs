@@ -1648,6 +1648,23 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
     }
 
+    /// <summary>Tells whether a WebAssembly module should be loaded, see
+    /// <see cref="WasmModule"/>. Null if it is only about its location.</summary>
+    private string? GetWasmLoader(Node parent, string name, string path, ReferenceOptions variant)
+    {
+        if (!path.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase) || parent.Type is ".css" or ".html")
+        {
+            return null;
+        }
+
+        if (name.Length > path.Length)
+        {
+            return name[(path.Length + 1)..].Split('&').Contains("init") ? WasmModule.InitLoader : null;
+        }
+
+        return variant.HasNames && !_context.Loaders.ContainsKey(".wasm") ? WasmModule.InstanceLoader : null;
+    }
+
     /// <summary>
     /// Recognizes the parameters that ask for the content (<c>./a.svg?raw</c>) or the location
     /// (<c>./a.js?url</c>) of a file, instead of what it is otherwise used for.
@@ -1747,6 +1764,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
         }
 
+        if (name == WasmModule.HelperName)
+        {
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-wasm.js", WasmModule.GetHelper(_context.Platform.IsExplicitBuiltin("node:fs")));
+        }
+
         if (_context.Aliases.TryGetValue(name, out var alias))
         {
             return await InnerProcess(bundle, parent, alias, variant, isRequire);
@@ -1843,6 +1865,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         {
             Loader = GetLoader(parent, path, variant.Attributes) ?? GetQueryLoader(parent, name),
         };
+
+        if (usage.Loader is null && GetWasmLoader(parent, name, path, variant) is { } wasm)
+        {
+            usage = usage with { Loader = wasm };
+        }
 
         try
         {
@@ -3037,12 +3064,41 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             case "empty":
                 await ProcessInlineModule(current, bytes, "{}", bundle);
                 break;
+            case WasmModule.InitLoader or WasmModule.InstanceLoader:
+                await ProcessWasm(loader, current, bytes, bundle);
+                break;
             case "file" or "copy":
                 await ProcessAsset(current, bytes);
                 break;
             default:
                 throw new InvalidOperationException($"Unknown loader '{loader}'. Available: js, jsx, ts, tsx, json, css, text, base64, dataurl, bytes, file, copy, empty.");
         }
+    }
+
+    /// <summary>
+    /// Emits a synthetic JS module that loads a WebAssembly module. The file itself is an
+    /// asset, which is imported by the former.
+    /// </summary>
+    private async Task ProcessWasm(string loader, Node current, byte[] bytes, Bundle bundle)
+    {
+        if (WasmModule.Parse(bytes) is not { } module)
+        {
+            var text = "The file is not a valid WebAssembly module.";
+            Report(new BuildMessage(DiagnosticSeverity.Error, text, current.FileName), $"{current.FileName}: {text}");
+            await ProcessInlineModule(current, bytes, "{}", bundle);
+            return;
+        }
+
+        var query = current.InlineLimitOverride switch
+        {
+            null => "",
+            int.MaxValue => "?inline=always",
+            < 0 => "?inline=never",
+            var limit => $"?inline={limit / 1024}",
+        };
+        var url = JsonString($"./{Path.GetFileName(current.FileName)}{query}");
+        var code = loader == WasmModule.InitLoader ? WasmModule.GetInitCode(url) : module.GetInstanceCode(url, JsonString);
+        _context.JsFragments.TryAdd(current, await ParseJsModule(bundle, current, code));
     }
 
     /// <summary>

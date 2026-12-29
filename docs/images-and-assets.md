@@ -153,6 +153,55 @@ import config from './config.json';
 
 Imported directly as a parsed module — no plugin required.
 
+## WebAssembly
+
+By default the import of a `.wasm` file gives you its location, as for any other asset. There
+are two ways to get an instance instead.
+
+With `?init` you get a function for it, as in Vite:
+
+```js
+import init from './math.wasm?init';
+
+const instance = await init({ env: { log: console.log } });
+instance.exports.add(1, 2);
+```
+
+The argument has the imports of the module, and can be omitted if there are none. Each call
+creates a new instance.
+
+If you import anything but the default export, the file is treated like an ES module, i.e. as
+described by the [ESM integration](https://github.com/WebAssembly/esm-integration) proposal:
+
+```js
+import { add } from './math.wasm';
+import * as math from './math.wasm';
+```
+
+There is one instance for all modules, and it is ready before the importing module runs. What
+the WebAssembly module imports is looked up in the same way as the imports of a script that is
+next to it, so `(import "./env.js" "log" …)` is the export `log` of `env.js`. Something like
+`env` or `wasi_snapshot_preview1` is therefore an error, unless there is a package, an
+`--alias`, or a file next to it (`env.js`) with this name. Use `?init` for the others. Also
+keep in mind that:
+
+- The default export is still the location, and so is what you get from `import('./math.wasm')`.
+- It is a top-level `await`, see the [limitations](./output-formats.md) for CommonJS and UMD.
+  With an older `--target` it is an error; `?init` works there.
+
+The file is loaded with `fetch` in a browser. With `--platform node` (or `deno`) it is read
+from disk, so a bundle for the web cannot load it when it is executed by Node.
+
+**wasm-pack** and **wasm-bindgen** work with the target `bundler`, which is their default for
+packages and uses the ES module form from above:
+
+```js
+import { greet } from './pkg';
+```
+
+The target `web` works as well. It finds the file on its own via `new URL(…, import.meta.url)`,
+and you have to call its default export first (`await init()`).
+
 ## By location
 
 `new URL('./file.ext', import.meta.url)` works for any kind of file, see

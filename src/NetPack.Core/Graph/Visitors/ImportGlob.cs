@@ -26,8 +26,8 @@ internal sealed class ImportGlob : AstRewriter
     public delegate IReadOnlyList<(string Key, string Specifier)>? Search(IReadOnlyList<string> patterns, bool isExhaustive);
 
     // The parameters that have a meaning for an import, see `Traverse.ParseVariantQuery` and
-    // `Traverse.GetQueryLoader`.
-    private static readonly HashSet<string> Parameters = new(StringComparer.Ordinal) { "raw", "url", "inline", "width", "height", "format" };
+    // `Traverse.GetQueryLoader`, as well as `Traverse.GetWasmLoader`.
+    private static readonly HashSet<string> Parameters = new(StringComparer.Ordinal) { "raw", "url", "inline", "width", "height", "format", "init" };
 
     private readonly SourceFile _ast;
     private readonly Search _search;

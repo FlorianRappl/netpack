@@ -319,7 +319,7 @@ class JsVisitor(
     protected override AstNode VisitExportAllDeclaration(ExportAllDeclaration node)
     {
         _elements.Add(node);
-        _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes }));
+        _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes, HasNames = true }));
         return base.VisitExportAllDeclaration(node);
     }
 
@@ -339,7 +339,8 @@ class JsVisitor(
         // `import img from './logo.png?width=200&height=100'` — parsed centrally
         // in Traverse.InnerProcess (which also strips it before resolving the
         // file), so nothing extra is passed here.
-        _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes }));
+        var hasNames = node.Specifiers.Any(m => m is not ImportDefaultSpecifier && m is not ImportSpecifier { Imported: Identifier { Name: "default" } });
+        _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes, HasNames = hasNames }));
         return base.VisitImportDeclaration(node);
     }
 
@@ -381,7 +382,8 @@ class JsVisitor(
         if (node.Source is not null)
         {
             _elements.Add(node);
-            _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes }));
+            var hasNames = node.Specifiers.Any(m => m.Local is not Identifier { Name: "default" });
+            _tasks.Add(_report(_bundle, _current, node.Source.Value, new() { Attributes = node.Attributes, HasNames = hasNames }));
         }
 
         foreach (var specifier in node.Specifiers)
