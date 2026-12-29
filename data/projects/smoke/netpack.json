@@ -1,0 +1,5 @@
+{
+  "hooks": {
+    "processAssets": [{ "source": "./stamp.mjs", "test": "^main\\.js$" }]
+  }
+}

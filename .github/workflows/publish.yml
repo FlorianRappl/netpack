@@ -3,7 +3,9 @@ name: Publish
 # Release pipeline, six jobs:
 #   1. build   — compile the native AOT binary once per platform (Linux x64,
 #                Linux arm64, macOS arm64, macOS x64, Windows x64, Windows
-#                arm64) and upload each as an artifact.
+#                arm64), bundle a small project with it, run the result, and
+#                upload each binary as an artifact. No package is published if
+#                one of the binaries fails to do so.
 #   2. pack    — assemble the per-platform npm packages from those artifacts, pack
 #                them and the central wrapper package, and upload the tarballs as the
 #                artifact `npm-packages`.
@@ -11,7 +13,7 @@ name: Publish
 #                and a package that npm does not know at all yet is only a warning.
 #   4. nuget   — pack the embeddable core library (src/NetPack.Core) and the MSBuild
 #                integration (src/NetPack.Build) and push both to NuGet.org as
-#                `NetPack.Core` and `NetPack.Build`. Independent of 1-3.
+#                `NetPack.Core` and `NetPack.Build`. Waits for 1.
 #   5. pages   — build both Astro sites (www/home, the landing page, and
 #                www/docs, which renders the repo-root docs/*.md) and push
 #                them together to the `gh-pages` branch: the landing page at
@@ -87,6 +89,10 @@ jobs:
             8.0.x
             10.0.x
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Install AOT prerequisites (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
@@ -96,6 +102,9 @@ jobs:
           dotnet publish src/NetPack.Cli/NetPack.Cli.csproj
           -r ${{ matrix.rid }} -c Release
           -p:DebugType=None -p:DebugSymbols=false
+
+      - name: Bundle a project and run the result
+        run: node scripts/smoke.mjs src/NetPack.Cli/bin/Release/net10.0/${{ matrix.rid }}/publish/netpack${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Upload binary
         uses: actions/upload-artifact@v4
@@ -213,6 +222,7 @@ jobs:
 
   nuget:
     name: Publish NuGet (core library)
+    needs: build # so that there is no release of one without the other
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC for NuGet trusted publishing

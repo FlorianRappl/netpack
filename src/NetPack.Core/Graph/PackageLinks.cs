@@ -27,8 +27,10 @@ internal static class PackageLinks
     {
         try
         {
+            // On Windows a link exists even if its target does not.
             return new DirectoryInfo(path) is { Exists: true, LinkTarget: not null } link
-                ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(link.ResolveLinkTarget(returnFinalTarget: true)!.FullName))
+                && link.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true } target
+                ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.FullName))
                 : path;
         }
         catch (IOException)

@@ -10,8 +10,12 @@ permissions:
 
 jobs:
   test:
-    name: Build & test
-    runs-on: ubuntu-latest
+    name: Build & test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +24,11 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
+
+      # Many tests run what they have bundled.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
 
       - name: Test
         run: dotnet test src/NetPack.sln -c Release
@@ -52,6 +61,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Install AOT prerequisites (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
@@ -62,6 +75,5 @@ jobs:
           -r ${{ matrix.rid }} -c Release
           -p:DebugType=None -p:DebugSymbols=false
 
-      - name: Run it
-        shell: bash
-        run: src/NetPack.Cli/bin/Release/net10.0/${{ matrix.rid }}/publish/netpack --version
+      - name: Bundle a project and run the result
+        run: node scripts/smoke.mjs src/NetPack.Cli/bin/Release/net10.0/${{ matrix.rid }}/publish/netpack${{ runner.os == 'Windows' && '.exe' || '' }}

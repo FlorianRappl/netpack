@@ -241,6 +241,9 @@ rl.on('line', async (data) => {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = true,
+            // By default this is the code page of the console on Windows.
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
 
         Process process;

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using NetPack;
 using NetPack.Syntax;
@@ -36,7 +37,8 @@ internal sealed class TestProject : IDisposable
     /// <summary>The folder with the result of the latest build.</summary>
     public string Output { get; private set; } = "";
 
-    public string PathOf(string name) => System.IO.Path.Combine(Source, name);
+    /// <summary>The path as netpack knows it, i.e. with the slashes of the system.</summary>
+    public string PathOf(string name) => System.IO.Path.GetFullPath(name, Source);
 
     public void Edit(string name, string content) => Write($"src/{name}", content);
 
@@ -82,5 +84,21 @@ internal sealed class TestProject : IDisposable
             m => File.ReadAllText(m, Encoding.UTF8),
             StringComparer.Ordinal);
 
-    public void Dispose() => Directory.Delete(Root, recursive: true);
+    public void Dispose()
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                Directory.Delete(Root, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && OperatingSystem.IsWindows() && i < 50)
+            {
+                // Nobody can delete the working directory of a process, e.g. of the Node that
+                // compiled a stylesheet, and it takes a moment until that is gone.
+                Thread.Sleep(100);
+            }
+        }
+    }
 }

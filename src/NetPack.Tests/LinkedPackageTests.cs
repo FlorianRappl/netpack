@@ -17,7 +17,8 @@ public class LinkedPackageTests
     {
         var path = project.PathOf(name);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        Directory.CreateSymbolicLink(path, target);
+        // Windows cannot follow a relative link with the wrong kind of slashes.
+        Directory.CreateSymbolicLink(path, target.Replace('/', Path.DirectorySeparatorChar));
     }
 
     [Fact]

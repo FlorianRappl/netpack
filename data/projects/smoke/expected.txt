@@ -1,0 +1,4 @@
+<main id="app"><p>HÉLLO €!</p><ul><li class="item">fast</li><li class="item">small</li></ul></main>
+version 3, level High
+stamped ✓
+lazy 6

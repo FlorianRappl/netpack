@@ -4,7 +4,8 @@ const { join } = require("path");
 const directory = process.argv[2];
 const names = ["buffer", "util", "events", "path", "querystring"];
 const load = (get) => Object.fromEntries(names.map((name) => [name, get(name)]));
-const theirs = load((name) => require("node:" + name));
+// On Windows the default is the other kind of paths.
+const theirs = load((name) => (name === "path" ? require("node:path").posix : require("node:" + name)));
 const ours = load((name) => require(join(directory, name + ".cjs")));
 const show = theirs.util.inspect;
 

@@ -15,7 +15,8 @@ public class CssOutputModeTests
         const added = [];
         globalThis.document = { createElement: name => ({ name }), head: { appendChild: e => added.push(e) } };
         const m = await import('./main.js');
-        await new Promise(r => setTimeout(r, 20));
+        // The script does so as well, but does not tell when it is done.
+        await import('./lazy.js');
         console.log(added.map(e => e.textContent ?? e.rel + ' ' + e.href.split('/').pop()).join('|'));
         """;
 

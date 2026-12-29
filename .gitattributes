@@ -1,0 +1,3 @@
+# The tests compare text that is part of the sources, so a checkout has to be the same on
+# every system, no matter how Git is configured.
+* text=auto eol=lf

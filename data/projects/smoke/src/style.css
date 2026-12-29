@@ -1,0 +1,9 @@
+@import "./colors.css";
+
+body {
+  background: url("./logo.png");
+
+  & p {
+    color: var(--accent);
+  }
+}

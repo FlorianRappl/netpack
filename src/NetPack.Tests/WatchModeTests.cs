@@ -184,15 +184,23 @@ public class WatchModeTests : IDisposable
 
         // First change — will fail.
         await File.WriteAllTextAsync(MainJs, "export const x = 999;");
-        await Task.Delay(500);
+        await WaitForRebuilds(1);
 
         // Second change — should succeed (watcher kept running after error).
-        var signal = new TaskCompletionSource<bool>();
         await File.WriteAllTextAsync(MainJs, "export const x = 42;");
-        await Task.Delay(800);
+        await WaitForRebuilds(2);
 
-        Assert.True(Volatile.Read(ref rebuildCount) >= 2,
-            $"Expected ≥2 rebuild attempts (1 fail + 1 success), got {Volatile.Read(ref rebuildCount)}");
+        // How long it takes until a change is noticed depends on the system and its load.
+        async Task WaitForRebuilds(int count)
+        {
+            for (var i = 0; i < 100 && Volatile.Read(ref rebuildCount) < count; i++)
+            {
+                await Task.Delay(50);
+            }
+
+            Assert.True(Volatile.Read(ref rebuildCount) >= count,
+                $"Expected ≥{count} rebuild attempts (1 fail + 1 success), got {Volatile.Read(ref rebuildCount)}");
+        }
     }
 
     /// <summary>Installs a trigger that reports the text of the latest result.</summary>

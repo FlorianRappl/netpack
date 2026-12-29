@@ -14,11 +14,6 @@ public sealed partial class Parser
 {
     private Expression ParseJsxElementOrFragment()
     {
-        if (StackGuard.IsLow)
-        {
-            return StackGuard.Continue(ParseJsxElementOrFragment);
-        }
-
         var expression = ParseJsxTree();
         _tokenizer.RepositionAfter(_current); // the final '>'
         _current = _tokenizer.Next();
@@ -31,6 +26,12 @@ public sealed partial class Parser
     /// </summary>
     private Expression ParseJsxTree()
     {
+        // Here, as this is what the children are parsed with.
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseJsxTree);
+        }
+
         var start = _current.Start;
         Advance(); // consume '<' (scanner is now positioned just past it)
 

@@ -27,7 +27,7 @@ src/
   NetPack.sln
 docs/               User documentation (Markdown). See "Docs system" below.
 www/                Astro documentation website (netpack.anglevisions.com).
-data/               Sample projects used by trial.sh / manual perf runs.
+data/               Sample projects used by trial.sh / manual perf runs, and by scripts/smoke.mjs (`smoke`).
 art/                NuGet icon.
 build.sh platform.sh trial.sh version.sh   Helper scripts.
 ```
@@ -54,6 +54,7 @@ dotnet build src/NetPack.sln                     # build everything
 dotnet test src/NetPack.Tests/NetPack.Tests.csproj   # run the test suite (xUnit)
 ./build.sh        # AoT-publish the CLI for THIS platform and stage it into the npm package
 ./trial.sh        # publish + smoke-test graph/bundle against data/projects/large
+node scripts/smoke.mjs <binary>   # bundle data/projects/smoke with a published binary and run the result
 ./platform.sh     # prints the runtime id (e.g. osx-arm64) used by the scripts
 ```
 
@@ -175,6 +176,10 @@ copy the shape):
 
 ## Testing conventions
 
+- CI runs the tests on Linux, Windows and macOS, and `scripts/smoke.mjs` with the
+  published binary of each platform (also before a release). Use `TestProject.PathOf` for
+  paths, wait for a condition instead of a fixed time, and expect that Windows does not
+  delete a folder that is in use.
 - xUnit. Tests create work in a fresh temp dir (`Path.GetTempPath()` + random
   name), `package.json` `{}`, write inputs, run `Traverse.From`, and assert on the
   `Stringify` output (usually the primary bundle:
