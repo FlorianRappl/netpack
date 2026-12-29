@@ -168,16 +168,15 @@ public sealed class Mangler
     {
         var prevScope = _scope;
         var prevFn = _fnScope;
-        var fn = new Scope { Parent = prevScope, IsFunction = true };
-        _scope = fn;
-        _fnScope = fn;
 
-        // A named function expression's own name is visible only inside it; keep
-        // it un-mangled for safety.
         if (selfName is not null)
         {
-            AddName(selfName.Name);
+            EnterOwnName(selfName);
         }
+
+        var fn = new Scope { Parent = _scope, IsFunction = true };
+        _scope = fn;
+        _fnScope = fn;
 
         foreach (var parameter in parameters.Each())
         {
@@ -202,6 +201,17 @@ public sealed class Mangler
 
         _scope = prevScope;
         _fnScope = prevFn;
+    }
+
+    /// <summary>
+    /// Declares the name of a function or class expression, which is only visible inside of it.
+    /// There it hides whatever has the same name outside. It is kept, as somebody may look at
+    /// the <c>name</c> of the function or class.
+    /// </summary>
+    private void EnterOwnName(Identifier name)
+    {
+        _scope = new Scope { Parent = _scope, IsFunction = false };
+        Declare(_scope, name.Name, name, canRename: false);
     }
 
     private void EnterBlock(IList<Statement> body)
@@ -464,12 +474,14 @@ public sealed class Mangler
 
     private void AnalyzeClass(Identifier? id, Expression? superClass, ClassBody body, IList<Decorator> decorators, bool declareName)
     {
+        var prevScope = _scope;
+
         foreach (var decorator in decorators.Each()) AnalyzeExpression(decorator.Expression);
 
         if (id is not null)
         {
             if (declareName) Declare(_scope, id.Name, id);
-            else AddName(id.Name);
+            else EnterOwnName(id);
         }
         if (superClass is not null) AnalyzeExpression(superClass);
 
@@ -494,6 +506,8 @@ public sealed class Mangler
                     break;
             }
         }
+
+        if (!declareName) _scope = prevScope;
     }
 
     private void EnterFunctionBody(IList<Statement> statements)

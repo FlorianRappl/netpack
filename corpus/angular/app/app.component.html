@@ -1,0 +1,7 @@
+<h1>{{ service.title }} <small>{{ service.open() }}/{{ service.tasks().length }}</small></h1>
+<nav>
+  <a routerLink="/">Home</a>
+  <a id="details" [routerLink]="['/details', 2]">Details</a>
+  <a id="legacy" routerLink="/legacy">Legacy</a>
+</nav>
+<router-outlet />

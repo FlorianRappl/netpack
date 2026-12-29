@@ -86,7 +86,8 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
   apply. On `node`, bare core modules resolve locally first, else are emitted as
   `node:`-prefixed externals.
 - **The Node bridge (`NodeJs.cs`)** shells out to Node for things whose canonical
-  compiler is JS: Sass, LESS, PostCSS, Svelte, Solid (`babel-preset-solid`), and
+  compiler is JS: Sass, LESS, PostCSS, Svelte, Solid (`babel-preset-solid`), Angular
+  (`@angular/compiler-cli`), and
   `.codegen`. These are **opt-in**: the relevant npm package must be installed;
   when absent the bridge logs a failure and returns null rather than crashing.
   Vue and Astro, by contrast, are compiled **natively** in C#.
@@ -96,6 +97,9 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
   starts with the resulting HTML, and adds the islands, scripts, styles, and assets. In
   between, URLs are placeholders (`AstroToken`) that `PageBundle` replaces. Any other `.astro`
   file is compiled to a function. Whatever is ignored has to lead to a warning.
+- **Angular** (`AngularScripts`, command `angular`) is JIT only. A `.ts` file with decorators
+  that imports `@angular/core` is patched in Node without moving any line; its resources become
+  imports, which are ordinary nodes of the graph. See `docs/impl/angular.md`.
 - **Framework dispatch** happens in `Traverse.AddNewNodeToBundle` (by extension
   for `.vue`/`.astro`/`.svelte`) and in `ProcessJavaScript` (Solid routes
   `.jsx`/`.tsx` through the bridge when `solid-js` is detected and `react` isn't).

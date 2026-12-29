@@ -36,6 +36,7 @@ using NetPack.Graph;
 [JsonSerializable(typeof(SassCommandResult))]
 [JsonSerializable(typeof(SvelteCommandResult))]
 [JsonSerializable(typeof(SolidCommandResult))]
+[JsonSerializable(typeof(AngularCommandResult))]
 [JsonSerializable(typeof(AstroSettings))]
 [JsonSerializable(typeof(AstroConfigResult))]
 [JsonSerializable(typeof(AstroMarkdownResult))]

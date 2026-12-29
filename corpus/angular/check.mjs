@@ -1,0 +1,25 @@
+const text = (selector) => document.querySelector(selector)?.textContent.trim();
+const tasks = () => [...document.querySelectorAll("app-task")].map((m) => `${m.textContent}=${m.className}`).join(" ");
+const styles = () => [...document.querySelectorAll("style")].map((m) => m.textContent).join("\n");
+
+await until(() => text("app-task"));
+console.log(text("h1"), tasks(), text("p"), document.querySelector("p").dataset.marked);
+console.log(getComputedStyle(document.querySelector("h1")).color, /url\([^)]*logo[^)]*\.png/.test(styles()));
+document.querySelector("app-task").click();
+await until(() => text("small") === "1/2");
+console.log(tasks(), getComputedStyle(document.querySelector("app-task")).cursor);
+const input = document.querySelector("input");
+input.value = "three";
+input.dispatchEvent(new Event("input", { bubbles: true }));
+await until(() => !document.querySelector("button").disabled);
+document.querySelector("button").click();
+await until(() => text("small") === "2/3");
+console.log(text("p"), input.dataset.added);
+document.querySelector("#details").click();
+await until(() => text("h2"));
+console.log(text("h2"));
+document.querySelector("#legacy").click();
+await until(() => text("li"));
+document.querySelector("app-legacy button").click();
+await until(() => text("app-legacy button") === "2");
+console.log([...document.querySelectorAll("li")].map((m) => m.textContent).join(" "));

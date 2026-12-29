@@ -210,9 +210,8 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         traverse.Context.SplitChunks = settings.SplitChunks;
         traverse.Context.Platform = PlatformTargets.For(settings.Platform);
         traverse.Context.Target = settings.Target ?? SyntaxTarget.Latest;
-        traverse.Context.Defines = BuildDefines(settings.Defines, settings.EnvVars, isDevServer, mode);
         traverse.Context.EnvVars = settings.EnvVars ?? new Dictionary<string, string>();
-        traverse._constants = new Constants([.. traverse.Context.Defines, .. traverse.Context.EnvVars.Select(m => KeyValuePair.Create($"import.meta.env.{m.Key}", m.Value))]);
+        traverse.SetDefines(BuildDefines(settings.Defines, settings.EnvVars, isDevServer, mode));
         traverse._provided = new ProvidedGlobals(settings.Provide);
         traverse.Context.Loaders = NormalizeLoaders(settings.Loaders);
         traverse.Context.UserConditions = settings.Conditions is null ? [] : [.. settings.Conditions];
@@ -232,6 +231,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         // The other one does not exist in the production build of React.
         traverse.Context.UsesJsxDevRuntime = tsConfig.Jsx == "react-jsxdev" && IsDevelopment(isDevServer, mode);
         traverse.Context.Decorators = new(tsConfig.HasLegacyDecorators, tsConfig.HasDecoratorMetadata, tsConfig is { HasLegacyDecorators: true, DefinesFields: false });
+        traverse.Context.AngularDecorators = new(true, tsConfig.HasDecoratorMetadata, !tsConfig.HasDefinedFields(hasLegacyDecorators: true));
 
         if (settings.Pass is not null && traverse.Context.JsxImportSource is null && tsConfig is { JsxFactory: null, Jsx: null or "preserve" })
         {
@@ -252,6 +252,12 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             traverse.Context.UserConditions = [.. traverse.Context.UserConditions, "solid", .. isDevelopment ? new[] { "development" } : []];
             traverse.Context.SolidRefresh = isDevelopment && traverse.Context.Platform.HasDocument
                 && await traverse.ResolveFromNodeModules(traverse.Context.Root, "solid-refresh") is not null;
+        }
+
+        if (!IsDevelopment(isDevServer, mode) && await traverse.ResolveFromNodeModules(traverse.Context.Root, AngularScripts.Runtime) is not null)
+        {
+            // The Angular CLI does the same: there are no checks that only help to find mistakes.
+            traverse.SetDefines(AngularScripts.AddDefines(traverse.Context.Defines));
         }
 
         // Resolve the CSS output mode: `auto` picks link for an HTML entry, none
@@ -282,6 +288,12 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
 
         await traverse.Run(entries, shared);
         return traverse;
+    }
+
+    private void SetDefines(IReadOnlyList<KeyValuePair<string, string>> defines)
+    {
+        _context.Defines = defines;
+        _constants = new Constants([.. defines, .. _context.EnvVars.Select(m => KeyValuePair.Create($"import.meta.env.{m.Key}", m.Value))]);
     }
 
     /// <summary>
@@ -1763,6 +1775,8 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
                 return type;
             case "css":
                 return StyleSheetLoader;
+            case AngularScripts.StyleType:
+                return StyleTextLoader;
             default:
                 var unknown = $"The type '{type}', which '{parent.FileName}' requests for '{name}', is not known.";
                 Report(new BuildMessage(DiagnosticSeverity.Warning, unknown, parent.FileName), unknown);
@@ -1885,6 +1899,12 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         if (name == SyntaxHelpers.ModuleName)
         {
             return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
+        }
+
+        if (name == AngularScripts.CompilerName)
+        {
+            // Not from the package that needs it, which may not be able to see it.
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-angular.js", AngularScripts.CompilerCode);
         }
 
         if (AstroResources.Find(name, _pass is not null) is { } resource)
@@ -2755,14 +2775,14 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
     private string ScopeVueStyle(string css, string scopeAttribute)
         => CssModules.ApplyScope(CssWriter.Parse(css), scopeAttribute);
 
-    private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null)
+    private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null, DecoratorOptions? decorators = null, bool canCache = true)
     {
         var options = ParserOptions.ForFile(current.FileName);
         var ast = Parser.ParseModule(content, current.FileName, options);
         _constants.Replace(ast, content);
         ReplaceModuleUrl(current, ast, content);
         _provided.Apply(ast, content);
-        LowerDecorators(current, options, ast);
+        LowerDecorators(current, options, ast, decorators ?? _context.Decorators);
         LowerAutomaticJsx(current, content, ast);
         InjectJsxImport(current, content, options, ast);
 
@@ -2785,7 +2805,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         ReportSyntaxErrors(current, ast);
 
         // Store parsed AST in cache for next rebuild.
-        if (_buildCache is not null)
+        if (_buildCache is not null && canCache)
         {
             contentHash ??= ComputeContentHash(current.FileName, content);
             _buildCache.Put(current.FileName, contentHash, ast);
@@ -3082,10 +3102,10 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         };
     }
 
-    private void LowerDecorators(Node current, ParserOptions options, Syntax.Ast.SourceFile ast)
+    private void LowerDecorators(Node current, ParserOptions options, Syntax.Ast.SourceFile ast, DecoratorOptions decorators)
     {
         // Those of TypeScript do not exist in JavaScript.
-        var isKnown = DecoratorLowering.Lower(ast, options.TypeScript ? _context.Decorators : default);
+        var isKnown = DecoratorLowering.Lower(ast, options.TypeScript ? decorators : default);
 
         if (!isKnown)
         {
@@ -3265,6 +3285,11 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             newContent = await RunSvelte("svelte-module", current, script, GetSvelteTarget(current)) is { Js: { } compiled } ? compiled : "";
         }
 
+        if (AngularScripts.HasCompilerAccess(current.FileName, newContent))
+        {
+            newContent = $"import \"{AngularScripts.CompilerName}\";{newContent}";
+        }
+
         // Compute content hash for parse and codegen caches.
         // Solid-compiled files bypass both (their output is opaque).
         var wantHash = (_buildCache is not null || _context.CodegenCache is not null) && !_context.UseSolid;
@@ -3289,7 +3314,19 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             }
         }
 
-        var fragment = cachedFragment ?? await ParseJsModule(bundle, current, newContent, contentHash);
+        // Done as late as possible, since nothing has to be compiled if the file did not change.
+        var isAngular = cachedFragment is null && AngularScripts.HasDecorators(current.FileName, newContent);
+
+        var isValid = true;
+
+        if (isAngular)
+        {
+            (newContent, isValid) = await CompileAngular(newContent, current);
+            // The next build has to report the mistakes again.
+            contentHash = isValid ? contentHash : null;
+        }
+
+        var fragment = cachedFragment ?? await ParseJsModule(bundle, current, newContent, contentHash, isAngular ? _context.AngularDecorators : null, isValid);
         fragment.ContentHash = contentHash;
         current.ContentHash = contentHash;
         _context.JsFragments.TryAdd(current, fragment);
@@ -3353,6 +3390,24 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         return result?.Js ?? "";
     }
 
+    /// <summary>
+    /// Prepares a file with components, services, etc. for Angular's JIT compiler, by means of
+    /// the same transformation that the Angular CLI uses for it. The templates and stylesheets
+    /// turn into imports. Requires <c>@angular/compiler-cli</c> to be installed.
+    /// </summary>
+    private async Task<(string Code, bool IsValid)> CompileAngular(string content, Node current)
+    {
+        var response = await Transpile("angular", current.FileName, content, current.FileName);
+        var result = response.Deserialize(SourceGenerationContext.Default.AngularCommandResult);
+
+        foreach (var error in result?.Errors ?? [])
+        {
+            Report(new BuildMessage(DiagnosticSeverity.Error, error.Text, current.FileName, error.Line, error.Column), $"{current.FileName}:{error.Line}:{error.Column}: {error.Text}");
+        }
+
+        return (result?.Js ?? "", result is { Js: not null, Errors: null or { Count: 0 } });
+    }
+
     /// <summary>The <c>--loader</c> override for a node's extension, or null when
     /// the built-in handling applies.</summary>
     private string? ResolveLoader(Node current)
@@ -3373,7 +3428,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             case "json":
                 await ProcessJson(current, bytes, bundle);
                 break;
-            case "css" or StyleSheetLoader:
+            case "css" or StyleSheetLoader or StyleTextLoader:
                 await ProcessStyleSheet(current, bytes, bundle);
                 break;
             case "text":

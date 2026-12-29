@@ -1,0 +1,8 @@
+@for (task of service.tasks(); track task.id) {
+  <app-task [task]="task" mark="!" (toggled)="service.toggle($event)" />
+}
+<p appMarked="names">{{ service.tasks() | names: '+' }}</p>
+<form (ngSubmit)="add()">
+  <input #field name="name" [(ngModel)]="name">
+  <button [disabled]="!name">Add</button>
+</form>

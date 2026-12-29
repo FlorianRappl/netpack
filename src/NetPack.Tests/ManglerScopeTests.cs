@@ -31,6 +31,19 @@ public class ManglerScopeTests
         AssertReparses(output);
     }
 
+    [Theory]
+    [InlineData("class", "function wrap() { const first = class Same { static make() { return Same; } }; class Same {} return [first, Same]; }", "return Same;")]
+    [InlineData("superclass", "function wrap() { const first = class Same extends base(() => Same) {}; class Same {} return [first, Same]; }", "base(() => Same)")]
+    [InlineData("function", "function wrap() { const first = function same(n) { return n ? same(n - 1) : 0; }; function same() {} return [first, same]; }", "same(")]
+    public void The_name_of_an_expression_hides_the_one_outside(string _, string source, string expected)
+    {
+        var output = Mangle(source);
+        // It is still the one of the expression, while the other has a new name.
+        Assert.Contains(expected, output);
+        Assert.Matches(@"return \[\w, \w\];", output);
+        AssertReparses(output);
+    }
+
     [Fact]
     public void Catch_scope_stays_valid()
     {

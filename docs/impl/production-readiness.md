@@ -44,6 +44,7 @@ And there are complete applications:
 | `corpus/apps/decorators` | `class-validator` and `class-transformer`, i.e. `experimentalDecorators` with `emitDecoratorMetadata` |
 | `corpus/pnpm` | React 19 and `antd`, installed by pnpm: links to a store, where a package sees nothing but its own dependencies |
 | `corpus/svelte4` | Svelte 4 with TypeScript and a preprocessor. It has packages of its own, as the others use Svelte 5 |
+| `corpus/angular` | Angular 21 with external templates, Sass, dependency injection, signals, forms, and lazy routes (a component and an `NgModule`). It has packages of its own because of TypeScript |
 
 `CorpusTests` bundles all of them for the web with and without minification, checks that the
 output **re-parses with zero diagnostics**, and **executes** it: `corpus/run.mjs` provides the

@@ -17,8 +17,11 @@ internal static class Corpus
 
     public static string NodeModules => Path.Combine(Root, "node_modules");
 
+    /// <summary>The ones of an application that has its own.</summary>
+    public static string GetNodeModules(string application) => Path.Combine(Root, application, "node_modules");
+
     /// <summary>What <c>corpus.sh</c> writes once it is done.</summary>
-    public static bool IsInstalled { get; } = new[] { "", "pnpm", "svelte4" }.All(m => File.Exists(Path.Combine(Root, m, "node_modules", ".corpus")));
+    public static bool IsInstalled { get; } = new[] { "", "pnpm", "svelte4", "angular" }.All(m => File.Exists(Path.Combine(Root, m, "node_modules", ".corpus")));
 
     public static bool IsRequired => Environment.GetEnvironmentVariable("NETPACK_CORPUS_REQUIRED") is not (null or "" or "0");
 

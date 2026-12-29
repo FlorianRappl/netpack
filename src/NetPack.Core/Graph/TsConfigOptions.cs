@@ -38,9 +38,13 @@ internal sealed class TsConfigOptions
     /// JavaScript that is aimed at, which is an old one by default. That matters for the
     /// decorators from that time: a defined field hides whatever they do.
     /// </summary>
-    public bool DefinesFields => _values.ContainsKey("useDefineForClassFields")
+    public bool DefinesFields => HasDefinedFields(HasLegacyDecorators);
+
+    /// <summary>The same for a file that has the decorators of TypeScript, whether the option
+    /// is there or not.</summary>
+    public bool HasDefinedFields(bool hasLegacyDecorators) => _values.ContainsKey("useDefineForClassFields")
         ? IsEnabled("useDefineForClassFields")
-        : (_values.GetValueOrDefault("target") ?? (HasLegacyDecorators ? "es5" : null))?.ToLowerInvariant() is not ("es3" or "es5" or "es6" or "es2015" or "es2016" or "es2017" or "es2018" or "es2019" or "es2020" or "es2021");
+        : (_values.GetValueOrDefault("target") ?? (hasLegacyDecorators ? "es5" : null))?.ToLowerInvariant() is not ("es3" or "es5" or "es6" or "es2015" or "es2016" or "es2017" or "es2018" or "es2019" or "es2020" or "es2021");
 
     /// <summary>
     /// Reads the file, if there is one. Whatever is wrong with it, that is no reason not to

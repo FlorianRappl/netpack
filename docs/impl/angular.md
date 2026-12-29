@@ -1,19 +1,39 @@
 # Angular support — design & implementation notes
 
-> **Status: deferred / not started.** This is an internal architecture note,
-> not user documentation. It lives under `docs/impl/`, which is deliberately
-> excluded from the docs website (the Astro content loader only publishes
-> top-level `docs/*.md`; see `www/docs/src/content/config.ts`). Nothing here
-> ships to users until Angular support is actually built.
+> **Status: JIT is supported, AOT is deferred.** This is an internal architecture note,
+> not user documentation (that is `docs/angular.md`). It lives under `docs/impl/`, which is
+> deliberately excluded from the docs website (the Astro content loader only publishes
+> top-level `docs/*.md`; see `www/docs/src/content/config.ts`).
 
-This captures the analysis behind "what would it take for netpack to compile
-Angular", so the reasoning isn't lost while the work is parked. One prerequisite
-(conditional `exports` resolution) has already landed; everything else below is
-still to do.
+## What exists: JIT
+
+The first step does without AOT, and thereby without everything that makes Angular different
+(see below): for JIT a file can be handled on its own.
+
+- `AngularScripts.HasDecorators` recognizes the files by their content, there is no mode for
+  the project.
+- The command `angular` in `NodeJs.cs` runs `constructorParametersDownlevelTransform` of
+  `@angular/compiler-cli/private/tooling` on a program that consists of this file only. This is
+  what the Angular CLI uses for JIT. It has the same name from v17 to v22, and does more than
+  the name says, as it also covers signal inputs, queries, etc.
+- The transformation runs as a part of `program.emit`, since the one of v17 does not work
+  with `ts.transform`. The output of the emit is thrown away. What was changed is applied to the
+  original text instead, so that all lines stay where they are. Therefore source maps
+  and messages need no further mapping.
+- Without the other files nobody knows whether an imported type is a class. The type is dropped if
+  the import is a `type` import, or if there is an `@Inject` anyway.
+- `templateUrl` & co. become imports with `type: 'text'` or the internal `netpack:styles`
+  (`StyleTextLoader`), so resolution, Sass, assets, and watching are those of the graph.
+- `@angular/compiler` is imported by the module of `@angular/core` that defines
+  `getCompilerFacade`. This is the only place that is early enough no matter what gets loaded
+  first, as libraries are linked while they are evaluated.
+
+The rest of this document is the analysis for **AOT**, which is still to do. One prerequisite
+(conditional `exports` resolution) has already landed.
 
 ## TL;DR
 
-Angular cannot be handled like Vue, Svelte or Astro. Those compile **per file**;
+For AOT, Angular cannot be handled like Vue, Svelte or Astro. Those compile **per file**;
 Angular's Ahead-of-Time (AOT / Ivy) compiler is a **whole-program, type-aware
 TypeScript transformer**. netpack has no TypeScript program and no type checker
 (it erases TS types natively), so the only realistic path is to **delegate all
@@ -53,19 +73,16 @@ Angular inverts this:
   during `program.emit()`. It is not a black box you can feed one file's text.
 
 netpack, by contrast, **strips TypeScript types natively** — fast, but type-blind
-— and doesn't even emit legacy decorator metadata. That is precisely the
-machinery Angular depends on. The mismatch is fundamental.
+— so it cannot tell what a name stands for. That is precisely the machinery Angular
+depends on. The mismatch is fundamental.
 
-### Why not a lighter path (JIT)?
+### Why JIT is not enough
 
-Angular can run the compiler in the browser (JIT). This is a dead end for us:
+JIT works (see above), but it is a compromise:
 
-- JIT needs `emitDecoratorMetadata` (`design:paramtypes`, which needs *types*)
-  that netpack's erasing parser doesn't produce.
-- It ships the compiler to the browser (large).
-- Angular is removing JIT.
-
-So AOT via the real Angular compiler is the only viable approach.
+- It ships the compiler to the browser (large, and it needs `unsafe-eval`).
+- Mistakes in a template are only found at runtime.
+- Code that is only used by a template cannot be split (`@defer`).
 
 ## The approach: delegate to `@angular/compiler-cli`
 

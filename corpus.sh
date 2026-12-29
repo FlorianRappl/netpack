@@ -37,6 +37,7 @@ install() {
 
 install "$ROOT" package-lock.json npm ci --no-audit --no-fund --loglevel=error
 install "$ROOT/svelte4" package-lock.json npm ci --no-audit --no-fund --loglevel=error
+install "$ROOT/angular" package-lock.json npm ci --no-audit --no-fund --loglevel=error
 install "$ROOT/pnpm" pnpm-lock.yaml npx --yes "$PNPM" install --frozen-lockfile --ignore-workspace
 
 echo

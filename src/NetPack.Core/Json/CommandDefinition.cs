@@ -46,3 +46,26 @@ public sealed class SolidCommandResult
     [JsonPropertyName("js")]
     public string? Js { get; set; }
 }
+
+public sealed class AngularCommandResult
+{
+    /// <summary>The TypeScript source, prepared for the compiler that runs in the browser.</summary>
+    [JsonPropertyName("js")]
+    public string? Js { get; set; }
+
+    /// <summary>What cannot be compiled.</summary>
+    [JsonPropertyName("errors")]
+    public List<AngularCommandError>? Errors { get; set; }
+}
+
+public sealed class AngularCommandError
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = "";
+
+    [JsonPropertyName("line")]
+    public int Line { get; set; }
+
+    [JsonPropertyName("column")]
+    public int Column { get; set; }
+}

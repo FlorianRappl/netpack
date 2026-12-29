@@ -38,6 +38,7 @@ public class CorpusTests
         "apps/decorators/main.ts",
         "pnpm/index.html",
         "svelte4/index.html",
+        "angular/index.html",
     ];
 
     public static TheoryData<string, bool> Cases

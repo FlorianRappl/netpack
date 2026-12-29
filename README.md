@@ -23,7 +23,7 @@ more readable than Rust and more capable than Go.
 - **Zero-config** — point it at an `index.html` (like Vite or Parcel), a `.js`/`.ts` entry, or the `src/pages` of an Astro site directly.
 - **Native startup** — an AoT-compiled CLI; competitive with esbuild and faster than rspack/Vite on the [benchmarks](#performance) below.
 - **Batteries included** — TypeScript, JSX, CSS & CSS Modules, Sass/LESS/PostCSS (incl. Tailwind), images (optimized with SkiaSharp), JSON, HTML and arbitrary assets, out of the box.
-- **Frameworks** — React (with Fast Refresh), Preact, Solid, Vue (a native SFC compiler), Svelte, Astro (static sites with islands) and vanilla.
+- **Frameworks** — React (with Fast Refresh), Preact, Solid, Vue (a native SFC compiler), Svelte, Astro (static sites with islands), Angular (JIT) and vanilla.
 - **A real bundler** — tree-shaking, minification, source maps, code-splitting, a dev server with true HMR, and a bundle analyzer.
 - **Flexible output** — ESM / CommonJS / UMD / SystemJS (`--format`), web / Node / Deno targets (`--platform`), import maps, externals, shared dependencies, and Module + Native Federation.
 - **Its own toolchain** — a hand-written JavaScript/TypeScript/JSX tokenizer, parser, printer, mangler and tree-shaker in C# — no Acornima, Babel or SWC.
@@ -237,7 +237,7 @@ Usage documentation lives in the [`docs/`](./docs) folder (and powers the docs
 site at [netpack.anglevisions.com/docs](https://netpack.anglevisions.com/docs/)):
 
 - [Getting started](./docs/getting-started.md) — entry points and the `bundle` / `serve` / `analyze` commands.
-- [React & JSX](./docs/react-and-jsx.md), [Vue](./docs/vue.md), [Astro](./docs/astro.md), [Svelte](./docs/svelte.md) — framework integrations.
+- [React & JSX](./docs/react-and-jsx.md), [Vue](./docs/vue.md), [Astro](./docs/astro.md), [Svelte](./docs/svelte.md), [Angular](./docs/angular.md) — framework integrations.
 - [Styling & assets](./docs/styling-and-assets.md) and [images & assets](./docs/images-and-assets.md).
 - [Output formats](./docs/output-formats.md) and [platforms](./docs/platforms.md) — `--format` and `--platform`.
 - [Import maps & externals](./docs/importmaps-and-externals.md), [Module Federation](./docs/module-federation.md), [Native Federation](./docs/native-federation.md).
@@ -253,7 +253,7 @@ src/                      the .NET solution (NetPack.sln)
     Commands/             the bundle / serve / analyze CLI verbs
     Assets/               image optimization (SkiaSharp) and other asset handling
     Server/               the dev server (watch + reload/HMR)
-    NodeJs.cs             Node IPC bridge for JS-only tools (Sass, LESS, PostCSS, Svelte)
+    NodeJs.cs             Node IPC bridge for JS-only tools (Sass, LESS, PostCSS, Svelte, Angular)
   NetPack.Tests/          the xUnit test suite
   npm/                    npm packaging: the `netpack` wrapper and per-platform `@netpack/*` binaries
   resources/              embedded runtime assets (bundle analyzer UI, federation remote)
@@ -296,7 +296,7 @@ The following items are features or topics that are relevant for bundlers - netp
 
 ### Frameworks
 
-- [ ] Angular
+- [x] Angular (requires `@angular/compiler-cli` installed; compiled in the browser, i.e. JIT only)
 - [x] Astro (static sites with islands from `src/pages`, or single components as functions; see notes below)
 - [x] React
 - [x] Preact
@@ -309,8 +309,10 @@ The following items are features or topics that are relevant for bundlers - netp
 directory with the pages of an Astro site, netpack renders them with Node to static HTML
 files; there is no rendering on a server, and no support for MDX or integrations.
 **Svelte** is compiled by the installed Svelte compiler, and **Solid**'s JSX by
-`babel-preset-solid`, over the Node bridge. See [Vue](./docs/vue.md),
-[Astro](./docs/astro.md), [Svelte](./docs/svelte.md) and [Solid](./docs/solid.md)
+`babel-preset-solid`, over the Node bridge. **Angular** components are prepared by the
+installed `@angular/compiler-cli` for the JIT compiler; there is no AoT compilation, and no
+support for the `angular.json`. See [Vue](./docs/vue.md), [Astro](./docs/astro.md),
+[Svelte](./docs/svelte.md), [Solid](./docs/solid.md) and [Angular](./docs/angular.md)
 for exactly what's supported and the current limitations.
 
 ### Bundler Basics

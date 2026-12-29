@@ -34,6 +34,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Astro: static sites. With a directory such as `src/pages` as the entry point every page is rendered to an HTML file, including dynamic routes, endpoints, layouts, islands (`client:*`) of React, Preact, Vue, Svelte, and Solid, scoped styles, scripts, images, Markdown, content collections, and the `astro.config.*`. `serve` and `preview` find these pages by their path (#49).
 - Astro: named slots, the global `Astro`, `<style>`, and directives such as `class:list`, `set:html`, and `define:vars` (#49).
 - `bundle --outfile` chooses the file for a script or stylesheet, instead of a directory. In the library this is `Bundler.WriteToFileAsync` (#42).
+- Angular 17 and later: components with `templateUrl`, `styleUrl`, and `styleUrls` (including Sass and LESS), dependency injection, and signal-based inputs, for the JIT compiler of Angular. This requires `@angular/compiler` and `@angular/compiler-cli`. AoT is not supported.
 
 ### Changed
 
@@ -52,6 +53,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 
 ### Fixed
 
+- `--minify` mixed up a function or class expression with another one that has the same name outside of it, as in `let A$1 = class A { … }` next to a `class A`.
 - `paths` and `baseUrl` are inherited in the `tsconfig.json` (`extends`), and found via `references` (#32).
 - Packages that are linked, e.g. by pnpm or a workspace, are resolved to their actual   location: their dependencies are found, they are bundled once, and changes to those of a workspace are noticed (#30).
 - Builds with several stylesheets failed from time to time with "An item with the same key has already been added" (#29).

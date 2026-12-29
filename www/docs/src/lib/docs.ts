@@ -30,7 +30,7 @@ const NAV_GROUPS: { label: string; ids: string[] }[] = [
   },
   {
     label: 'Frameworks',
-    ids: ['react-and-jsx', 'solid', 'vue', 'astro', 'svelte'],
+    ids: ['react-and-jsx', 'solid', 'vue', 'astro', 'svelte', 'angular'],
   },
   {
     label: 'Use cases',

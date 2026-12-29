@@ -32,6 +32,9 @@ Usage docs for netpack, in addition to the feature overview in the
   compiler over the Node bridge (requires `svelte` installed): TypeScript,
   preprocessors, server-side rendering, and hot reload, with runtime
   style injection.
+- **[Angular components](./angular.md)** — components with external templates and
+  stylesheets for Angular's JIT compiler, by means of `@angular/compiler-cli` over the
+  Node bridge, and what is not supported (AoT, `angular.json`).
 
 ## Use cases
 

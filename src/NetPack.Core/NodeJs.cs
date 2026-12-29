@@ -14,7 +14,7 @@ class NodeJs : IDisposable
 {
     private static readonly string command = @"const net = require('net');
 const { fileURLToPath, pathToFileURL } = require('url');
-const { basename } = require('path');
+const { basename, dirname } = require('path');
 const readline = require('readline/promises');
 
 const client = net.createConnection({ port: +process.argv.pop(), host: '127.0.0.1' }, () => {
@@ -40,6 +40,18 @@ const loadSvelteHmr = (walk) => {
     if (err.code !== 'MODULE_NOT_FOUND') throw err;
     return null;
   }
+};
+
+// Angular has its own copy of the types, so both have to use the same TypeScript.
+let angular;
+const loadAngular = () => {
+  angular = angular || (async () => {
+    const tooling = require.resolve('@angular/compiler-cli/private/tooling');
+    const ts = require(require.resolve('typescript', { paths: [dirname(tooling)] }));
+    const { constructorParametersDownlevelTransform: transform } = await import(pathToFileURL(tooling).href);
+    return { ts, transform };
+  })();
+  return angular;
 };
 
 const commands = {
@@ -198,6 +210,177 @@ const commands = {
       sourceMaps: false,
     });
     return { js: (result && result.code) || '' };
+  },
+  angular: async (content, file) => {
+    // Prepares a file for the compiler that runs in the browser. For this it is enough to know
+    // the file itself. Only what is different gets replaced, so that every line stays where it is.
+    const { ts, transform } = await loadAngular();
+    const name = '/file.ts';
+    const source = ts.createSourceFile(name, content, ts.ScriptTarget.ESNext, true);
+    const program = ts.createProgram([name], {
+      target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext,
+      experimentalDecorators: true, noLib: true, noResolve: true, types: [],
+    }, {
+      getSourceFile: (m) => m === name ? source : undefined,
+      fileExists: (m) => m === name,
+      readFile: () => undefined,
+      writeFile: () => {},
+      getDefaultLibFileName: () => 'lib.d.ts',
+      getCurrentDirectory: () => '/',
+      getCanonicalFileName: (m) => m,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => '\n',
+    });
+    const errors = [];
+    const report = (node, text) => {
+      const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      errors.push({ text, line: line + 1, column: character + 1 });
+    };
+
+    let result = source;
+    try {
+      // The code for older browsers is not needed, but only here the transformation has all it wants.
+      program.emit(source, () => {}, undefined, false, {
+        before: [(context) => (node) => {
+          result = transform(program)(context)(node);
+          return ts.factory.updateSourceFile(node, []);
+        }],
+      });
+    } catch (err) {
+      if (!err || !err.node) throw err;
+      report(err.node, ts.flattenDiagnosticMessageText(err.diagnosticMessage || err.message, ' '));
+    }
+
+    const edits = [];
+    const added = [];
+    const components = new Set();
+    const namespaces = new Set();
+    const types = new Set();
+
+    for (const { importClause: clause, moduleSpecifier } of source.statements.filter(ts.isImportDeclaration)) {
+      const bindings = clause && clause.namedBindings;
+      const isAngular = moduleSpecifier.text === '@angular/core';
+      if (clause && clause.isTypeOnly && clause.name) types.add(clause.name.text);
+      if (!bindings) continue;
+      if (isAngular && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+      for (const item of bindings.elements || [bindings]) {
+        if (clause.isTypeOnly || item.isTypeOnly) types.add(item.name.text);
+        if (isAngular && (item.propertyName || item.name).text === 'Component') components.add(item.name.text);
+      }
+    }
+
+    // What does not exist at runtime: imported types, and the type of what is injected by a token.
+    const unknown = new Set();
+    const checkParameter = (node) => {
+      if (!ts.isObjectLiteralExpression(node)) return;
+      const find = (list, key) => (list.properties.find((m) => m.name.text === key) || {}).initializer;
+      const type = find(node, 'type');
+      const decorators = find(node, 'decorators');
+      let root = type;
+      while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
+      const hasToken = decorators && decorators.elements.map((m) => find(m, 'type')).some((m) => (m.name || m).text === 'Inject');
+      if (root && (hasToken || types.has(root.text))) unknown.add(type);
+    };
+
+    const printer = ts.createPrinter({ removeComments: true }, {
+      substituteNode: (_, node) => unknown.has(node) ? ts.factory.createIdentifier('undefined') : node,
+    });
+    const print = (node) => {
+      const text = printer.printNode(ts.EmitHint.Unspecified, node, source);
+      return text.includes('`') ? text : text.replace(/\s*\n\s*/g, ' ');
+    };
+
+    const getDecorators = (node) => (ts.canHaveDecorators(node) && ts.getDecorators(node)) || [];
+    const isNew = (node) => ts.getOriginalNode(node).pos < 0;
+    const removeDecorators = (before, after) => {
+      const kept = new Set(getDecorators(after).map((m) => ts.getOriginalNode(m)));
+      for (const node of getDecorators(before)) if (!kept.has(node)) edits.push([node.getStart(source), node.end, '']);
+    };
+
+    const applyChanges = (node) => {
+      const before = ts.getOriginalNode(node);
+      if (ts.isClassLike(node) && node !== before) {
+        const members = [];
+        for (const member of node.members) {
+          const original = ts.getOriginalNode(member);
+          if (isNew(member)) {
+            const body = member.initializer && ts.isArrowFunction(member.initializer) && ts.skipParentheses(member.initializer.body);
+            if (body && ts.isArrayLiteralExpression(body)) body.elements.forEach(checkParameter);
+            members.push(';' + print(member));
+          } else if (member !== original) {
+            removeDecorators(original, member);
+            (original.parameters || []).forEach((m, i) => removeDecorators(m, member.parameters[i]));
+          }
+        }
+        if (members.length) edits.push([before.end - 1, before.end - 1, members.join(' ')]);
+      } else if (ts.isImportDeclaration(node) && isNew(node)) {
+        added.push(print(node));
+      } else if (ts.isImportDeclaration(node) && node !== before) {
+        edits.push([before.getStart(source), before.end, print(node)]);
+      }
+      ts.forEachChild(node, applyChanges);
+    };
+    applyChanges(result);
+
+    // The files are imported, i.e. netpack takes care of them.
+    let count = 0;
+    const addResource = (node, isStyle) => {
+      if (!ts.isStringLiteralLike(node)) {
+        report(node, 'The location of a template or stylesheet has to be a plain string.');
+        return `''`;
+      }
+      const url = JSON.stringify(/^[./]/.test(node.text) ? node.text : './' + node.text);
+      const id = '__ng_resource_' + count++;
+      added.push(isStyle
+        ? `import { styles as ${id} } from ${url} with { type: 'netpack:styles' };`
+        : `import ${id} from ${url} with { type: 'text' };`);
+      return id;
+    };
+
+    const isComponent = (node) => ts.isPropertyAccessExpression(node)
+      ? node.name.text === 'Component' && namespaces.has(node.expression.text)
+      : components.has(node.text);
+    const addResources = (node) => {
+      const calls = ts.isClassLike(node) ? getDecorators(node).map((m) => m.expression).filter(ts.isCallExpression) : [];
+      const metadata = (calls.find((m) => isComponent(m.expression)) || { arguments: [] }).arguments[0];
+      const properties = metadata && ts.isObjectLiteralExpression(metadata) ? metadata.properties.filter((m) => m.name) : [];
+      const styles = [];
+      const locations = [];
+      for (const property of properties) {
+        const value = property.initializer || property.name;
+        const replace = (text) => edits.push([property.getStart(source), property.end, text]);
+        if (property.name.text === 'templateUrl') {
+          replace('template: ' + addResource(value, false));
+        } else if (property.name.text === 'styleUrl' || property.name.text === 'styleUrls') {
+          const items = ts.isArrayLiteralExpression(value) ? [...value.elements] : [value];
+          styles.push(...items.map((m) => addResource(m, true)));
+          locations.push(replace);
+        }
+      }
+      if (styles.length) {
+        // The inline styles come first, as it is with the Angular CLI.
+        const inline = properties.find((m) => m.name.text === 'styles');
+        if (inline) {
+          const value = inline.initializer || inline.name;
+          edits.push([value.getStart(source), value.getStart(source), (inline.initializer ? '' : 'styles: ') + '[].concat(']);
+          edits.push([value.end, value.end, ', ' + styles.join(', ') + ')']);
+        }
+        locations.forEach((replace, i) => replace(i || inline ? 'styleUrls: undefined' : `styles: [${styles.join(', ')}]`));
+      }
+      ts.forEachChild(node, addResources);
+    };
+    addResources(source);
+
+    let js = '';
+    let last = 0;
+    const countLines = (text) => text.split('\n').length;
+    for (const [start, end, text] of edits.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      const missing = Math.max(0, countLines(content.slice(start, end)) - countLines(text));
+      js += content.slice(last, start) + text + '\n'.repeat(missing);
+      last = end;
+    }
+    js += content.slice(last) + '\n' + added.join('\n');
+    return { js, errors };
   },
   codegen: async (file) => {
     const context = { name: file, options: {}, addDependency() {} };
