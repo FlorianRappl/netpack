@@ -13,8 +13,7 @@ tree-shaking report (a barrel of ~1,800 `export … from` lines dragging every i
 into the bundle) is the archetype: every individual piece had a passing unit test,
 but no test bundled a real package.
 
-`./corpus.sh` assembles `./test-corpus` — one throwaway project with a spread of
-real dependencies and one tiny entry per package that imports something real:
+The folder `corpus` has one script per package, which uses it and prints the result:
 
 | Package | Why it's in the set |
 | --- | --- |
@@ -25,25 +24,46 @@ real dependencies and one tiny entry per package that imports something real:
 | `date-fns` | many small ESM modules |
 | `zod` | modern TypeScript-authored ESM |
 | `classnames` | tiny ubiquitous CommonJS module |
+| `d3` | barrels of barrels, circular imports, changes the DOM |
+| `three` | a very large ES module, subpath imports, many classes |
+| `rxjs` | subpath exports with several conditions |
+| `immer` | relies on proxies and on names that must not be mangled |
+| `iconv-lite` | needs `buffer` and `string_decoder` in the browser, and the global `Buffer` (`--provide`) |
 
-`CorpusTests` bundles each entry with **minification on** (the hardest path —
-mangler, tree-shaker and JS lowering all run) and asserts every emitted bundle
-**re-parses with zero diagnostics**. That is the `NETPACK_VERIFY` idea turned into
-a gate over real inputs.
+And there are complete applications:
+
+| Application | What it has |
+| --- | --- |
+| `corpus/apps/react` | React 18, `react-router-dom` with a lazy page, MUI with Emotion, `tsconfig.json` paths, the automatic JSX runtime |
+| `corpus/apps/vue` | Vue 3 components with `<script setup lang="ts">` and scoped styles, `vue-router` with a lazy page, `pinia`, `element-plus` with its stylesheet |
+| `corpus/apps/decorators` | `class-validator` and `class-transformer`, i.e. `experimentalDecorators` with `emitDecoratorMetadata` |
+| `corpus/pnpm` | React 19 and `antd`, installed by pnpm: links to a store, where a package sees nothing but its own dependencies |
+
+`CorpusTests` bundles all of them for the web with and without minification, checks that the
+output **re-parses with zero diagnostics**, and **executes** it: `corpus/run.mjs` provides the
+DOM of jsdom and loads the scripts of the page. Applications have a `check.mjs`, which clicks
+and types and looks at the result. What is printed has to match the `.txt` file.
 
 ```bash
-./corpus.sh                                    # assemble (npm install) into ./test-corpus
-dotnet test src/NetPack.Tests/NetPack.Tests.csproj --filter Corpus
+./corpus.sh                                    # install the packages, if needed
+dotnet test src/NetPack.Tests/NetPack.Tests.csproj --filter Category=Corpus
 ```
 
-The corpus is **not committed** (`node_modules` is large and churns) and is
-git-ignored. When `./test-corpus` is absent the corpus test **skips**, so the
-normal suite stays green without it; CI assembles it first. Override the location
-with `NETPACK_CORPUS=/path`.
+The packages are not committed, but the lock files are, so a failure is not caused by a new
+version of a package. When they are not installed the tests are reported as **skipped**. In
+CI there is a job of its own (`npm corpus`) that caches the packages and sets
+`NETPACK_CORPUS_REQUIRED`, with which a missing package, a missing Node, or no test at all is
+a failure.
 
-**Scope / what it does not do.** It validates *static* output correctness — the
-emitted JavaScript is valid and re-parseable. It does **not** execute the bundles,
-so it doesn't catch missing browser polyfills.
+**Scope / what it does not do.** jsdom is not a browser: there is no layout, no WebGL, and it
+does not load module scripts by itself. The applications are bundled for production only, i.e.
+the dev server with hot reloading is not covered.
+
+**Known gaps** that the applications work around, both about the native compiler for Vue:
+
+- `defineProps<{ … }>()` without a runtime argument does not declare any props (documented).
+- As a template is parsed as HTML, the `/` of a self-closing component has no meaning:
+  `<my-input /><p>…</p>` puts the paragraph into the slot of the component, without a message.
 
 ## Execution tests
 
@@ -57,14 +77,8 @@ suite still runs without it.
 
 `BrowserExecutionTests` is the browser counterpart: it bundles a web target as UMD,
 loads it as a classic `<script>` inside jsdom, and asserts the entry manipulated the
-document (and that an imported helper linked and ran). jsdom is heavy, so it rides
-along with the opt-in corpus — `./corpus.sh` installs it as a devDependency — and
-the test skips (locating `test-corpus/node_modules` via `NETPACK_CORPUS` or an
-upward search, and setting `NODE_PATH`) when the corpus isn't assembled.
-
-Next candidates to add once green: a heavy CJS app (e.g. a build using
-`readable-stream`/`buffer`), a Vue SFC app, and a couple of TypeScript-heavy
-packages with decorators.
+document (and that an imported helper linked and ran). jsdom is heavy, so it is one of the
+packages of the corpus, and the test belongs to the same category.
 
 ## CommonJS-consumption audit
 

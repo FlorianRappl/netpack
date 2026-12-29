@@ -16,23 +16,18 @@ using Xunit.Abstractions;
 /// output is loaded as a classic &lt;script&gt;, so its entry executes against
 /// jsdom's <c>document</c>.
 ///
-/// jsdom is heavy, so it rides along with the opt-in corpus: run <c>./corpus.sh</c>
-/// (which installs it) to enable these. Without the corpus — or without
-/// <c>node</c> — the test skips, so the suite stays green.
+/// jsdom is heavy, so it rides along with the <see cref="Corpus"/>: run <c>./corpus.sh</c>
+/// (which installs it) to enable these.
 /// </summary>
+[Trait("Category", "Corpus")]
 public class BrowserExecutionTests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper _output = output;
 
-    [Fact]
+    [CorpusFact]
     public async Task Web_bundle_manipulates_the_dom_under_jsdom()
     {
-        var corpusModules = FindCorpusNodeModules();
-        if (corpusModules is null || !Directory.Exists(Path.Combine(corpusModules, "jsdom")))
-        {
-            _output.WriteLine("jsdom not available (run ./corpus.sh); skipping.");
-            return;
-        }
+        Assert.True(Corpus.IsInstalled, "The packages are not installed, run ./corpus.sh");
 
         var dir = Path.Combine(Path.GetTempPath(), "netpack-dom-" + Path.GetRandomFileName());
         var outDir = Path.Combine(dir, "dist");
@@ -57,10 +52,10 @@ public class BrowserExecutionTests(ITestOutputHelper output)
 
             await File.WriteAllTextAsync(Path.Combine(outDir, "run-dom.js"), RunnerScript);
 
-            var stdout = await RunNode(outDir, Path.Combine(outDir, "run-dom.js"), Path.Combine(outDir, "main.js"), corpusModules);
-            if (stdout is null || stdout.Contains("__NO_JSDOM__", StringComparison.Ordinal))
+            var stdout = await RunNode(outDir, Path.Combine(outDir, "run-dom.js"), Path.Combine(outDir, "main.js"), Corpus.NodeModules);
+            if (stdout is null)
             {
-                _output.WriteLine("jsdom could not be loaded; skipping.");
+                Assert.False(Corpus.IsRequired, "Node is not installed.");
                 return;
             }
 
@@ -74,8 +69,7 @@ public class BrowserExecutionTests(ITestOutputHelper output)
     }
 
     private const string RunnerScript =
-        "let JSDOM;\n" +
-        "try { JSDOM = require('jsdom').JSDOM; } catch (e) { console.log('__NO_JSDOM__'); process.exit(0); }\n" +
+        "const { JSDOM } = require('jsdom');\n" +
         "const fs = require('fs');\n" +
         "const code = fs.readFileSync(process.argv[2], 'utf8');\n" +
         "const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { runScripts: 'dangerously' });\n" +
@@ -126,28 +120,5 @@ public class BrowserExecutionTests(ITestOutputHelper output)
                 $"node exited with {proc.ExitCode}.\nstdout:\n{stdout}\nstderr:\n{stderr}");
             return stdout;
         }
-    }
-
-    private static string? FindCorpusNodeModules()
-    {
-        var fromEnv = Environment.GetEnvironmentVariable("NETPACK_CORPUS");
-        if (!string.IsNullOrEmpty(fromEnv))
-        {
-            var dir = Path.Combine(fromEnv, "node_modules");
-            return Directory.Exists(dir) ? dir : null;
-        }
-
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current is not null)
-        {
-            var candidate = Path.Combine(current.FullName, "test-corpus", "node_modules");
-            if (Directory.Exists(candidate))
-            {
-                return candidate;
-            }
-            current = current.Parent;
-        }
-
-        return null;
     }
 }

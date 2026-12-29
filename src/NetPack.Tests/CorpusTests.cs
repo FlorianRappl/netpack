@@ -4,125 +4,115 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
-using NetPack.Graph;
-using NetPack.Graph.Bundles;
+using NetPack;
 using NetPack.Syntax;
 using Xunit;
-using Xunit.Abstractions;
 
 /// <summary>
-/// Bundles a spread of real npm packages (CJS and ESM, barrels, JSX, modern TS
-/// output) and asserts every emitted bundle re-parses as valid JavaScript with
-/// zero diagnostics. This is the "does it survive what actually ships on npm"
-/// backstop that hand-written fixture tests can't provide — the class of bug the
-/// lucide-react tree-shaking report exposed.
+/// Bundles what actually ships on npm, and runs the result in a DOM (jsdom). What it prints
+/// is compared to a file next to the entry point. This is what tests with a few handwritten
+/// lines cannot provide: a package may contain anything.
 ///
-/// The corpus is assembled out-of-band by <c>./corpus.sh</c> into
-/// <c>&lt;repo&gt;/test-corpus</c> (or <c>$NETPACK_CORPUS</c>) and is intentionally
-/// not committed. When it is absent these tests skip, so the normal suite stays
-/// green without it; CI runs <c>./corpus.sh</c> first to exercise them.
-///
-/// Scope: this validates static output correctness (the parser, printer, minifier,
-/// tree-shaker and JS lowering all produce valid JS for real inputs). It does not
-/// execute the bundles, so it does not catch missing browser polyfills or runtime
-/// interop issues — those need a separate execution harness.
+/// There is a script per package in <c>corpus/entries</c>, and applications in
+/// <c>corpus/apps</c> that are used by their <c>check.mjs</c> like by somebody with a
+/// browser. The one in <c>corpus/pnpm</c> has its packages installed by pnpm, i.e. cannot
+/// see those that it does not mention.
 /// </summary>
-public class CorpusTests(ITestOutputHelper output)
+[Trait("Category", "Corpus")]
+public class CorpusTests
 {
-    private readonly ITestOutputHelper _output = output;
+    /// <summary>The names of the entry points, relative to the corpus.</summary>
+    public static IEnumerable<string> Entries =>
+    [
+        .. Directory.GetFiles(Path.Combine(Corpus.Root, "entries")).Where(m => !m.EndsWith(".txt")).Select(m => $"entries/{Path.GetFileName(m)}").Order(StringComparer.Ordinal),
+        "apps/react/index.html",
+        "apps/vue/index.html",
+        "apps/decorators/main.ts",
+        "pnpm/index.html",
+    ];
 
-    [Fact]
-    public async Task Corpus_projects_bundle_to_valid_javascript()
+    public static TheoryData<string, bool> Cases
     {
-        var entriesDir = FindCorpusEntries();
-        if (entriesDir is null)
+        get
         {
-            _output.WriteLine("No corpus found (run ./corpus.sh); skipping.");
-            return;
-        }
+            var result = new TheoryData<string, bool>();
 
-        var entries = Directory
-            .EnumerateFiles(entriesDir)
-            .Where(f => f.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-                || f.EndsWith(".jsx", StringComparison.OrdinalIgnoreCase)
-                || f.EndsWith(".ts", StringComparison.OrdinalIgnoreCase)
-                || f.EndsWith(".tsx", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f, StringComparer.Ordinal)
-            .ToList();
-
-        Assert.True(entries.Count > 0, $"Corpus at {entriesDir} has no entry files.");
-
-        var failures = new List<string>();
-
-        foreach (var entry in entries)
-        {
-            var name = Path.GetFileName(entry);
-            try
+            foreach (var entry in Entries)
             {
-                using var graph = await Traverse.From(entry);
-
-                // Minified (the hardest path: mangler + tree-shaker + lowering all run).
-                var options = new OutputOptions { IsOptimizing = true, IsReloading = false };
-                var bundles = graph.Context.Bundles.Values.OfType<JsBundle>().ToList();
-
-                if (bundles.Count == 0)
-                {
-                    failures.Add($"{name}: produced no JS bundle.");
-                    continue;
-                }
-
-                foreach (var bundle in bundles)
-                {
-                    var code = bundle.Stringify(options);
-                    var reparsed = Parser.ParseModule(code, "out.js",
-                        new ParserOptions { Tolerant = true, Jsx = false, TypeScript = false });
-
-                    if (reparsed.Diagnostics.Count > 0)
-                    {
-                        var first = reparsed.Diagnostics[0];
-                        failures.Add($"{name} → {bundle.GetFileName()}: invalid output " +
-                            $"({reparsed.Diagnostics.Count} diagnostic(s), first: {first.Message}).");
-                    }
-                }
-
-                _output.WriteLine($"{name}: {bundles.Count} bundle(s) OK.");
+                result.Add(entry, false);
+                result.Add(entry, true);
             }
-            catch (Exception ex)
-            {
-                failures.Add($"{name}: threw {ex.GetType().Name}: {ex.Message}");
-            }
+
+            return result;
         }
-
-        Assert.True(failures.Count == 0,
-            "Corpus bundling failures:\n  " + string.Join("\n  ", failures));
     }
 
-    /// <summary>
-    /// Locates the corpus <c>entries</c> directory: <c>$NETPACK_CORPUS/entries</c>
-    /// when the variable is set, otherwise a <c>test-corpus/entries</c> found by
-    /// walking up from the test assembly location. Returns null when absent.
-    /// </summary>
-    private static string? FindCorpusEntries()
+    // What somebody would have in a preset.
+    private static BundleOptions GetOptions(string entry) => entry switch
     {
-        var fromEnv = Environment.GetEnvironmentVariable("NETPACK_CORPUS");
-        if (!string.IsNullOrEmpty(fromEnv))
-        {
-            var dir = Path.Combine(fromEnv, "entries");
-            return Directory.Exists(dir) ? dir : null;
-        }
+        "entries/buffer.js" => new() { Provide = new Dictionary<string, string> { ["Buffer"] = "buffer#Buffer" } },
+        _ => new(),
+    };
 
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current is not null)
+    [CorpusTheory]
+    [MemberData(nameof(Cases))]
+    public async Task Bundles_work(string entry, bool minify)
+    {
+        Assert.True(Corpus.IsInstalled, "The packages are not installed, run ./corpus.sh");
+
+        var path = Path.Combine(Corpus.Root, entry);
+        var folder = Path.GetDirectoryName(path)!;
+        var isScript = entry.StartsWith("entries/");
+        var check = Path.Combine(folder, "check.mjs");
+        var output = Directory.CreateTempSubdirectory("netpack-corpus-").FullName;
+
+        try
         {
-            var candidate = Path.Combine(current.FullName, "test-corpus", "entries");
-            if (Directory.Exists(candidate))
+            await Bundler.WriteToDirectoryAsync(path, output, GetOptions(entry) with { Minify = minify });
+
+            foreach (var file in Directory.GetFiles(output, "*.js"))
             {
-                return candidate;
+                Assert.Empty(Parser.ParseModule(await File.ReadAllTextAsync(file), file, new ParserOptions { Tolerant = true, Jsx = false, TypeScript = false }).Diagnostics);
             }
-            current = current.Parent;
-        }
 
-        return null;
+            await File.WriteAllTextAsync(Path.Combine(output, "package.json"), """{"type":"module"}""");
+            var main = entry.EndsWith(".html") ? Path.GetFileName(entry) : Path.ChangeExtension(Path.GetFileName(entry), ".js");
+            var result = await NodeProcess.RunAsync(Path.Combine(Corpus.Root, "run.mjs"), [output, main, .. File.Exists(check) ? new[] { check } : []]);
+
+            if (result is null)
+            {
+                Assert.False(Corpus.IsRequired, "Node is not installed.");
+                return;
+            }
+
+            var expected = await File.ReadAllTextAsync(isScript ? Path.ChangeExtension(path, ".txt") : Path.Combine(folder, "expected.txt"));
+            Assert.Equal(expected.ReplaceLineEndings("\n").Trim(), result);
+        }
+        finally
+        {
+            Directory.Delete(output, recursive: true);
+        }
+    }
+
+    /// <summary>Not a part of the corpus itself, i.e. also checked without it: a new package
+    /// or application is not worth much if nothing uses it.</summary>
+    [Fact]
+    public void Everything_in_the_corpus_is_used()
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(Corpus.Root, "package.json")));
+        var packages = manifest.RootElement.GetProperty("dependencies").EnumerateObject().Select(m => m.Name);
+        var sources = Directory.GetFiles(Path.Combine(Corpus.Root, "entries"))
+            .Concat(Directory.GetFiles(Path.Combine(Corpus.Root, "apps"), "*", SearchOption.AllDirectories))
+            .Select(File.ReadAllText)
+            .ToList();
+
+        // These are needed by other packages only, i.e. are peers or replace what Node has.
+        string[] indirect = ["@emotion/react", "@emotion/styled", "buffer", "string_decoder"];
+        Assert.All(packages.Except(indirect), m => Assert.Contains(sources, n => n.Contains($"\"{m}\"") || n.Contains($"\"{m}/")));
+
+        var apps = Directory.GetDirectories(Path.Combine(Corpus.Root, "apps")).Select(m => Path.GetFileName(m)!);
+        Assert.All(apps, m => Assert.Contains(Entries, n => n.StartsWith($"apps/{m}/")));
     }
 }

@@ -1,0 +1,1 @@
+<svg><rect y="75" fill="rgb(128, 0, 128)"></rect><rect y="50" fill="rgb(128, 0, 128)"></rect><rect y="0" fill="rgb(128, 0, 128)"></rect><path d="M0,1L2,3"></path></svg>

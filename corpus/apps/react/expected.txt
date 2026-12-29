@@ -1,0 +1,4 @@
+Home Count: 0 Details
+Count: 1 var(--variant-containedBg)
+/details/7 Details of 7 Dialog netpack
+rgb(18, 52, 86)

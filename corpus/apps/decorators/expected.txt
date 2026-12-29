@@ -1,0 +1,3 @@
+true true true "A"
+email: isEmail; age: min; address: nested
+true

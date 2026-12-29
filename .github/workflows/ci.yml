@@ -33,6 +33,43 @@ jobs:
       - name: Test
         run: dotnet test src/NetPack.sln -c Release
 
+  corpus:
+    # Real packages and applications, whose bundles are executed as well.
+    name: npm corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Cache the packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            corpus/node_modules
+            corpus/pnpm/node_modules
+          key: corpus-${{ runner.os }}-${{ hashFiles('corpus/package-lock.json', 'corpus/pnpm/pnpm-lock.yaml') }}
+
+      - name: Install the packages
+        run: ./corpus.sh
+
+      # Without the packages (or any tests) this fails instead of skipping them.
+      - name: Test
+        run: >-
+          dotnet test src/NetPack.Tests/NetPack.Tests.csproj -c Release
+          --filter Category=Corpus
+          -- RunConfiguration.TreatNoTestsAsError=true
+        env:
+          NETPACK_CORPUS_REQUIRED: 1
+
   aot-smoke:
     # Cross-platform AOT publish is slow, so only validate it on pushes to main.
     name: AOT publish smoke (${{ matrix.rid }})
