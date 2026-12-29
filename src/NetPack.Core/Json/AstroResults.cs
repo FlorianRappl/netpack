@@ -51,6 +51,14 @@ internal sealed class AstroConfigResult : AstroResult
     [JsonPropertyName("publicDirectory")]
     public string? PublicDirectory { get; set; }
 
+    /// <summary>The root without any links in its path, as in the stack of an error.</summary>
+    [JsonPropertyName("actualRoot")]
+    public string? ActualRoot { get; set; }
+
+    /// <summary>The same for the directory with the code to run.</summary>
+    [JsonPropertyName("actualWorkDirectory")]
+    public string? ActualWorkDirectory { get; set; }
+
     /// <summary>What is configured, but not supported.</summary>
     [JsonPropertyName("ignored")]
     public List<string>? Ignored { get; set; }

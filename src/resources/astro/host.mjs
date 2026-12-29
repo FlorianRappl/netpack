@@ -101,6 +101,8 @@ export const configure = guard(async (json) => {
     base,
     compress: userConfig.compressHTML !== false,
     publicDirectory: toDirectory(userConfig.publicDir ?? "public"),
+    actualRoot: realpathSync(settings.root),
+    actualWorkDirectory: realpathSync(dirname(fileURLToPath(import.meta.url))),
     ignored,
   };
 });

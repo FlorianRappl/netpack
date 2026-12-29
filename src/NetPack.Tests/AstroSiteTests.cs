@@ -289,6 +289,29 @@ public class AstroSiteTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Errors_have_the_file_if_the_project_is_linked(bool hasModules)
+    {
+        // As on macOS, where the temporary directory is behind a link. Without the modules
+        // the pages run in there, otherwise within the project.
+        using var project = Create(("pages/index.astro", "---\nimport A from '../A.astro';\n---\n<A />"), ("A.astro", "<p>{Astro.props.a.x}</p>"));
+        var link = Path.Combine(project.Root, "link");
+        Directory.CreateSymbolicLink(link, project.Source);
+
+        if (hasModules)
+        {
+            Directory.CreateDirectory(project.PathOf("node_modules"));
+        }
+
+        using var graph = await Traverse.From(Path.Combine(link, "src", "pages"), [], [], quiet: true);
+        var message = Assert.Single(graph.Context.Messages, m => m.Severity == DiagnosticSeverity.Error);
+
+        Assert.EndsWith("(in src/A.astro)", message.Text);
+        Assert.Equal(Path.Combine(link, "src", "pages", "index.astro"), message.FileName);
+    }
+
+    [Theory]
     [InlineData("[slug].astro", "<p>1</p>", "getStaticPaths")]
     [InlineData("[slug].astro", "---\nexport const getStaticPaths = () => [{ params: {} }];\n---\n", "'slug'")]
     [InlineData("[slug].astro", "---\nexport const getStaticPaths = () => [{ params: { slug: '../../x' } }];\n---\n", "'slug'")]

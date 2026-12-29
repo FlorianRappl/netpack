@@ -54,6 +54,8 @@ internal sealed partial class AstroSite : IDisposable
     private readonly string _host;
     private readonly bool _isQuiet;
     private readonly NodeJs _node;
+    private string _actualRoot;
+    private string _actualWorkDirectory;
 
     /// <summary>A component that also runs in the browser.</summary>
     private sealed record Island(string Key, string Path, AstroIsland Component)
@@ -74,6 +76,8 @@ internal sealed partial class AstroSite : IDisposable
         File.WriteAllText(_host, AstroResources.Read("host.mjs"));
         File.WriteAllText(Path.Combine(WorkDirectory, "package.json"), """{"type":"module"}""");
         PublicDirectory = Path.Combine(root, "public");
+        _actualRoot = Root;
+        _actualWorkDirectory = WorkDirectory;
     }
 
     public string Root { get; }
@@ -421,6 +425,8 @@ internal sealed partial class AstroSite : IDisposable
         Base = result.Base ?? "/";
         IsCompressing = result.IsCompressing;
         PublicDirectory = result.PublicDirectory ?? PublicDirectory;
+        _actualRoot = result.ActualRoot ?? Root;
+        _actualWorkDirectory = result.ActualWorkDirectory ?? WorkDirectory;
 
         foreach (var ignored in result.Ignored ?? [])
         {
@@ -509,7 +515,10 @@ internal sealed partial class AstroSite : IDisposable
     private string Describe(string message, string? stack, string? page)
     {
         // The source map has the paths relative to the project, but is written to another place.
-        var output = Path.Combine(WorkDirectory, SiteDirectory) + Path.DirectorySeparatorChar;
+        // Node follows links (on macOS already the one of the temporary directory), while the
+        // paths of the bundler are those that the user has chosen.
+        var output = Path.Combine(_actualWorkDirectory, SiteDirectory) + Path.DirectorySeparatorChar;
+        var root = Path.TrimEndingDirectorySeparator(_actualRoot) + Path.DirectorySeparatorChar;
 
         foreach (var line in stack?.Split('\n') ?? [])
         {
@@ -523,6 +532,10 @@ internal sealed partial class AstroSite : IDisposable
                 if (file.StartsWith(output, StringComparison.Ordinal))
                 {
                     file = Path.Combine(Root, file[output.Length..]);
+                }
+                else if (file.StartsWith(root, StringComparison.Ordinal))
+                {
+                    file = Path.Combine(Root, file[root.Length..]);
                 }
 
                 if (file.StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !file.Contains("node_modules") && File.Exists(file))
