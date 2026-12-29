@@ -54,6 +54,7 @@ export type ModuleFormat = "esm" | "cjs" | "umd" | "systemjs";
 export type Platform = "web" | "node" | "deno";
 export type PackagesMode = "bundle" | "external";
 export type LicenseMode = "skip" | "preamble" | "json" | "spdx";
+export type DropKind = "console" | "debugger";
 export type SourceMapMode = "linked" | "inline" | "external" | "none";
 export type CssMode = "auto" | "link" | "style" | "none" | "export";
 
@@ -147,6 +148,8 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   alias?: Record<string, string>;
   /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
   provide?: Record<string, string>;
+  /** What to leave out of the output, e.g. `["console", "debugger"]`. */
+  drop?: DropKind[];
   /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   loader?: Record<string, string>;
   /** Naming template with `[name]`/`[hash]`, e.g. "[name]-[hash]". */
@@ -191,6 +194,8 @@ export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions 
   alias?: Record<string, string>;
   /** Global variables that come from a module, e.g. `{ Buffer: "buffer#Buffer" }`. */
   provide?: Record<string, string>;
+  /** What to leave out of the output, e.g. `["console", "debugger"]`. */
+  drop?: DropKind[];
   loader?: Record<string, string>;
   /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
   target?: string | string[];
@@ -215,6 +220,8 @@ export interface AnalyzeOptions extends CommonOptions, PresetOptions {
   outfile?: string;
   external?: string[];
   shared?: string[];
+  /** What to leave out of the output, e.g. `["console", "debugger"]`. */
+  drop?: DropKind[];
   /** How imported CSS is referenced (default "auto"). */
   css?: CssMode;
 }

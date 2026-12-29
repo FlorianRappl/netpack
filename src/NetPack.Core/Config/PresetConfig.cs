@@ -52,6 +52,8 @@ public class BasePresetConfig
 
     [JsonPropertyName("provide")] public Dictionary<string, string>? Provide { get; set; }
 
+    [JsonPropertyName("drop")] public List<string>? Drop { get; set; }
+
     [JsonPropertyName("loader")] public Dictionary<string, string>? Loader { get; set; }
 
     [JsonPropertyName("entryNames")] public string? EntryNames { get; set; }

@@ -64,6 +64,10 @@ public sealed record BundleOptions
     /// <c>Buffer</c> from <c>buffer#Buffer</c>.</summary>
     public IReadOnlyDictionary<string, string>? Provide { get; init; }
 
+    /// <summary>What to leave out of the output (<c>--drop</c>), e.g. the calls of
+    /// <c>console</c>. By default nothing.</summary>
+    public DropKinds Drop { get; init; }
+
     /// <summary>Per-extension loader overrides (<c>--loader</c>).</summary>
     public IReadOnlyDictionary<string, string>? Loader { get; init; }
 
@@ -134,6 +138,7 @@ public static class Bundler
         defines: options.Define, aliases: options.Alias, loaders: options.Loader,
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
         splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target), provide: options.Provide,
+        drop: options.Drop,
         isOptimizing: options.Minify,
         otherEntries: entryPaths.Skip(1));
 

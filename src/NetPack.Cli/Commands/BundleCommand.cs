@@ -61,6 +61,9 @@ public class BundleCommand : ICommand
     [Option("provide", HelpText = "Take a global variable from a module where it is used, e.g. --provide Buffer=buffer#Buffer.")]
     public IEnumerable<string> Provide { get; set; } = [];
 
+    [Option("drop", HelpText = "Leave something out of the output: console (all calls of console.*, including their arguments) and debugger (all such statements).")]
+    public IEnumerable<string> Drop { get; set; } = [];
+
     [Option("loader", HelpText = "Override how a file extension is handled, e.g. --loader .svg=text (js, jsx, ts, tsx, json, css, text, base64, dataurl, file, copy, empty).")]
     public IEnumerable<string> Loader { get; set; } = [];
 
@@ -151,6 +154,22 @@ public class BundleCommand : ICommand
         return map;
     }
 
+    internal static DropKinds ParseDrop(IEnumerable<string> values)
+    {
+        var kinds = DropKinds.None;
+
+        foreach (var value in values.SelectMany(m => m.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            kinds |= value.ToLowerInvariant() switch
+            {
+                "console" => DropKinds.Console,
+                "debugger" => DropKinds.Debugger,
+                _ => throw new InvalidOperationException($"Unknown --drop '{value}'. Available: console, debugger."),
+            };
+        }
+
+        return kinds;
+    }
     internal static SourceMapMode ParseSourceMap(string value) => value.ToLowerInvariant() switch
     {
         "false" or "none" => SourceMapMode.None,
@@ -295,6 +314,7 @@ public class BundleCommand : ICommand
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"),
+            drop: ParseDrop(Drop),
             isOptimizing: Minify,
             otherEntries: files.Skip(1));
         var result = new DiskResultWriter(graph.Context, outdir);

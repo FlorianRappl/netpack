@@ -86,6 +86,7 @@ optional, so `new BundleOptions()` is a valid production-ESM build.
 | `Shared` | empty | dependencies emitted as shared bundles + import-map entries |
 | `Define` | — | compile-time constant substitutions |
 | `Alias` | — | import-specifier rewrites |
+| `Drop` | `DropKinds.None` | what to leave out: `Console`, `Debugger`, or both (see [drop](./other-features.md#drop---drop)) |
 | `Loader` | — | per-extension loader overrides |
 | `Conditions` | — | extra `package.json` `exports` conditions |
 | `ExternalPackages` | `false` | keep every `node_modules` import external |

@@ -105,6 +105,7 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `define` | object |
 | `alias` | object |
 | `provide` | object |
+| `drop` | array |
 | `loader` | object |
 | `proxy` | object |
 | `entryNames` | text |

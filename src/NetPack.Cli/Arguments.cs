@@ -26,6 +26,7 @@ static class Arguments
         "proxy",
         "conditions",
         "target",
+        "drop",
     };
 
     /// <summary>The lists in which each value is a <c>key=value</c> pair.</summary>

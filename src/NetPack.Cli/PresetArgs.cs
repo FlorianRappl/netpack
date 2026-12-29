@@ -31,6 +31,7 @@ static class PresetArgs
             "outdir", "minify", "sourcemap", "sources-content", "clean", "external", "shared", "format",
             "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
             "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
+            "drop",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
@@ -49,6 +50,7 @@ static class PresetArgs
             "css",
             "port",
             "host", "certfile", "keyfile",
+            "drop",
         },
         ["preview"] = new(StringComparer.Ordinal)
         {
@@ -58,6 +60,7 @@ static class PresetArgs
         {
             "entries",
             "external", "shared", "target", "banner", "licenses", "css", "port",
+            "drop",
         },
     };
 
@@ -298,6 +301,7 @@ static class PresetArgs
         if (o.External is { Count: > 0 }) yield return ("external", Repeat("--external", o.External));
         if (o.Shared is { Count: > 0 }) yield return ("shared", Repeat("--shared", o.Shared));
         if (o.Target is { Count: > 0 }) yield return ("target", Repeat("--target", o.Target));
+        if (o.Drop is { Count: > 0 }) yield return ("drop", Repeat("--drop", o.Drop));
         if (o.Conditions is { Count: > 0 }) yield return ("conditions", Repeat("--conditions", o.Conditions));
 
         if (o.Define is { Count: > 0 }) yield return ("define", Pairs("--define", o.Define));

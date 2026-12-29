@@ -100,6 +100,7 @@ public static class Presets
             result.Define ??= c.Define;
             result.Alias ??= c.Alias;
             result.Provide ??= c.Provide;
+            result.Drop ??= c.Drop;
             result.Loader ??= c.Loader;
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
@@ -156,6 +157,7 @@ public static class Presets
             Define = overrides.Define ?? base_.Define,
             Alias = overrides.Alias ?? base_.Alias,
             Provide = overrides.Provide ?? base_.Provide,
+            Drop = overrides.Drop ?? base_.Drop,
             Loader = overrides.Loader ?? base_.Loader,
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,

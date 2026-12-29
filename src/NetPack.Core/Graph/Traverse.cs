@@ -39,6 +39,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private bool _devServer;
     private bool _isWatching;
     private bool _quiet;
+    private DropKinds _drop;
     private bool _isOptimizing;
     private int _nextPostOrderIndex;
 
@@ -110,14 +111,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, bool isOptimizing = false, IEnumerable<string>? otherEntries = null)
+    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null)
     {
         // The project is the one of the first entry point.
         List<string> entries = [path, .. otherEntries ?? []];
         var root = Path.GetDirectoryName(path)!;
         var packageRoot = FindRoot(root);
         var features = await FindFeatures(packageRoot);
-        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _isWatching = devServer || isWatching, _quiet = quiet, _isOptimizing = isOptimizing };
+        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _isWatching = devServer || isWatching, _quiet = quiet, _drop = drop, _isOptimizing = isOptimizing };
         traverse.Context.CodegenCache = codegenCache;
         traverse.Context.RenderCache = renderCache;
         traverse.Context.PassContext = passContext;
@@ -2436,6 +2437,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             Visitors.TypeImportEraser.Erase(ast, [GetRootName(factory ?? "React"), GetRootName(fragmentFactory ?? "React")]);
         }
 
+        // An import that is only used there still counts as one of a value.
+        CodeDropper.Drop(ast, content, _drop);
+
         if (_isOptimizing)
         {
             // An import that is only used there still counts as one of a value.
@@ -2946,11 +2950,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     // Besides the content it is only the compile-time constants, the provided globals, the way how JSX is
-    // turned into code, and whether dead code is removed, that affect parsing.
+    // turned into code, and what gets dropped, that affect parsing.
     // Platform, format, loaders, and conditions affect graph resolution, not the AST —
     // so they are not part of the key.
     private string ComputeContentHash(string filePath, string content)
-        => Hash.OfContent(filePath, content, $"{_constants.GetKey(content)}{_provided.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}{(_isOptimizing ? "?min" : "")}");
+        => Hash.OfContent(filePath, content, $"{_constants.GetKey(content)}{_provided.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}{(_isOptimizing ? "?min" : "")}\0{(int)_drop}");
 
     /// <summary>
     /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless

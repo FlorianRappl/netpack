@@ -32,7 +32,7 @@
 
 ### Tier 2 — frequently needed
 
-6. Optimization knobs: `--drop:console`/`--drop:debugger`, `--pure:FN`,
+6. Optimization knobs: ~~`--drop:console`/`--drop:debugger`~~ (**done**), `--pure:FN`,
    `--tree-shaking=true|false`, `--keep-names`, `--ignore-annotations`.
 7. ~~Source-map modes~~ — **done** (`--sourcemap=linked|inline|external`,
    `--sources-content=false`); only `both` is missing.

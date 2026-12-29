@@ -161,6 +161,23 @@ This includes code that never runs, i.e. a branch whose condition is decided by 
 output. Without `--minify` the code stays as it is, apart from what is decided by a
 [constant](#compile-time-constants---define).
 
+## Drop (`--drop`)
+
+Leaves out code that only is of use during development:
+
+```sh
+npx netpack bundle src/index.html --drop console --drop debugger
+```
+
+- `console` removes all calls of the methods of `console` — **including the arguments**,
+  i.e. in `console.log(next())` the function is not called any more. Where the result is
+  used it becomes `undefined`. A variable of your own with the name `console` is not
+  affected, and neither is `window.console`.
+- `debugger` removes all `debugger` statements.
+
+This also applies to the code of packages. Something that is only imported to be logged
+is not a part of the output with `--minify`.
+
 ## Log level (`--log-level`)
 
 Controls how much netpack prints. It is a global flag — it works with any
