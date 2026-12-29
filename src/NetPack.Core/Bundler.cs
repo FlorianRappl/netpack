@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using NetPack.Graph;
+using NetPack.Graph.Bundles;
 using NetPack.Graph.Writers;
 
 /// <summary>
@@ -26,6 +27,15 @@ public sealed record BundleOptions
 
     /// <summary>The output module format for JS bundles (default ESM).</summary>
     public ModuleFormat Format { get; init; } = ModuleFormat.Esm;
+
+    /// <summary>The global variable for the exports of the entry point of a UMD bundle
+    /// (<c>--global-name</c>), e.g. <c>MyLib</c> or <c>Acme.MyLib</c>. By default it is
+    /// derived from the name of the file.</summary>
+    public string GlobalName { get; init; } = "";
+
+    /// <summary>The global variables in which a UMD bundle finds its externals
+    /// (<c>--globals</c>), e.g. <c>React</c> for <c>react</c>.</summary>
+    public IReadOnlyDictionary<string, string>? Globals { get; init; }
 
     /// <summary>The target runtime (default web).</summary>
     public Platform Platform { get; init; } = Platform.Web;
@@ -118,13 +128,15 @@ public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDic
 /// </summary>
 public static class Bundler
 {
-    private static OutputOptions ToOutputOptions(BundleOptions options) => new()
+    private static OutputOptions ToOutputOptions(BundleOptions options, int entries) => new()
     {
         IsOptimizing = options.Minify,
         IsReloading = false,
         SourceMaps = options.SourceMaps,
         SourcesContent = options.SourcesContent,
         Format = options.Format,
+        GlobalName = GlobalVariable.Check(options.GlobalName, options.Format, entries),
+        Globals = GlobalVariable.Check(options.Globals),
         EntryNames = options.EntryNames,
         PublicPath = options.PublicPath,
         Banner = options.Banner,
@@ -157,7 +169,7 @@ public static class Bundler
         options ??= new BundleOptions();
         using var graph = await BuildGraph(entryPaths, options);
         var writer = new MemoryResultWriter(graph.Context);
-        var files = await writer.WriteOut(ToOutputOptions(options));
+        var files = await writer.WriteOut(ToOutputOptions(options, entryPaths.Count));
         var outputs = files.ToDictionary(file => file.Name, file => writer.GetFile(file.Name) ?? []);
         return new BundleResult(files, outputs) { Messages = graph.Context.Messages };
     }
@@ -207,8 +219,8 @@ public static class Bundler
             EntryFile.Assign(graph.Context, entryFile);
         }
 
+        var outputOpts = ToOutputOptions(options, entryPaths.Count);
         Directory.CreateDirectory(outputDirectory);
-        var outputOpts = ToOutputOptions(options);
         var writer = new DiskResultWriter(graph.Context, outputDirectory);
         var emitted = await writer.WriteOut(outputOpts);
 

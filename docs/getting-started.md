@@ -105,6 +105,8 @@ npx netpack bundle src/index.html
 | `--target <targets>` | `esnext` | What the output has to run in, e.g. `es2020` or `chrome100,safari15`. Newer syntax is replaced. See [Target](./other-features.md#target---target). |
 | `--banner <text>` | — | Text placed on top of the entry JS bundle, followed by a newline. Empty banners are discarded. See [Banner](./other-features.md#banner---banner). |
 | `--licenses <mode>` | `skip` | Third-party license handling: `skip`, `preamble`, `json`, or `spdx`. See [Licenses](./other-features.md#licenses---licenses). |
+| `--global-name <name>` | file name | The global variable of a UMD bundle, e.g. `MyLib` or `Acme.MyLib`. See [Global names](./output-formats.md#global-names). |
+| `--globals <name>=<global>` | — | Repeatable. The global variable in which a UMD bundle finds an external, e.g. `react=React`. |
 | `--drop <what>` | — | Repeatable. Leave `console` calls or `debugger` statements out of the output. See [Drop](./other-features.md#drop---drop). |
 | `--external <name>` | — | Repeatable. Don't bundle this import; leave it as a real `import` for the browser/import map to resolve. |
 | `--shared <name>` | — | Repeatable. Like `--external`, but also builds the dependency as its own output chunk and wires it into an import map. See [Import maps & externals](./importmaps-and-externals.md). |

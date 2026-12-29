@@ -78,8 +78,8 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             options = options with { IsReloading = false };
         }
 
-        var format = IsStandalone ? GetStandaloneFormat(options) : JsModuleFormats.For(options.Format, options.PublicPath);
-        format.BundleName = BaseName;
+        var format = IsStandalone ? GetStandaloneFormat(options) : JsModuleFormats.For(options);
+        format.Bundle = this;
         var transpiler = new JsxToJavaScriptTranspiler(this, format, options);
 
         // Render cache: skip transpile + print for unchanged chunks.

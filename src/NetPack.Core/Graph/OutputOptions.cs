@@ -74,6 +74,20 @@ public record OutputOptions
     public ModuleFormat Format { get; init; } = ModuleFormat.Esm;
 
     /// <summary>
+    /// The global variable for the exports of the entry point if a UMD bundle is loaded by a
+    /// plain <c>&lt;script&gt;</c> (the <c>--global-name</c> option). It may be nested, e.g.
+    /// <c>Acme.MyLib</c>. Empty (the default) derives it from the name of the file.
+    /// </summary>
+    public string GlobalName { get; init; } = "";
+
+    /// <summary>
+    /// The global variables in which a UMD bundle finds its externals, by their specifiers,
+    /// e.g. <c>React</c> for <c>react</c> (the <c>--globals</c> option). Without an entry it
+    /// is the one that is called like the specifier.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Globals { get; init; }
+
+    /// <summary>
     /// The naming template for emitted JS/CSS bundles, with <c>[name]</c> and
     /// <c>[hash]</c> placeholders (the <c>--entry-names</c> option). The default
     /// <c>[name]</c> keeps the entry's own name. Including <c>[hash]</c> appends a

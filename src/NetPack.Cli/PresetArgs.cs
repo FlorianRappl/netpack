@@ -31,6 +31,7 @@ static class PresetArgs
             "outdir", "minify", "sourcemap", "sources-content", "clean", "external", "shared", "format",
             "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
             "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
+            "global-name", "globals",
             "outfile",
             "drop",
         },
@@ -297,6 +298,7 @@ static class PresetArgs
         if (o.SourcesContent == false) yield return ("sources-content", ["--sources-content=false"]);
         if (o.Clean == true) yield return ("clean", ["--clean"]);
         if (o.Format is not null) yield return ("format", ["--format", o.Format]);
+        if (o.GlobalName is not null) yield return ("global-name", ["--global-name", o.GlobalName]);
         if (o.Platform is not null) yield return ("platform", ["--platform", o.Platform]);
         if (o.EntryNames is not null) yield return ("entry-names", ["--entry-names", o.EntryNames]);
         if (o.PublicPath is not null) yield return ("public-path", ["--public-path", o.PublicPath]);
@@ -319,6 +321,7 @@ static class PresetArgs
         if (o.Define is { Count: > 0 }) yield return ("define", Pairs("--define", o.Define));
         if (o.Alias is { Count: > 0 }) yield return ("alias", Pairs("--alias", o.Alias));
         if (o.Provide is { Count: > 0 }) yield return ("provide", Pairs("--provide", o.Provide));
+        if (o.Globals is { Count: > 0 }) yield return ("globals", Pairs("--globals", o.Globals));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
         if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
     }

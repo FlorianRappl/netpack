@@ -11,16 +11,25 @@ using Ast = NetPack.Syntax.Ast;
 /// UMD IIFE that adapts to CommonJS, AMD, or a browser global. Externals and
 /// sibling bundles become factory parameters (resolved via <c>require</c>,
 /// <c>define([…])</c> or <c>root[…]</c>), and the entry is returned from the
-/// factory. The browser-global name is derived from the entry's file name.
+/// factory. The browser-global names are derived from the names of the files and
+/// specifiers, unless they are given (see <see cref="OutputOptions.GlobalName"/> and
+/// <see cref="OutputOptions.Globals"/>).
 /// </summary>
 sealed class UmdModuleFormat : JsModuleFormat
 {
     private const string BaseUrl = "__nurl";
     private const string Load = "__load";
 
-    private readonly List<(string Specifier, string Url, string Global, string Local)> _deps = [];
+    private readonly List<(string Specifier, string Url, string[] Global, string Local)> _deps = [];
     private bool _needsBaseUrl;
     private bool _needsLoad;
+    private bool _loadsNested;
+
+    /// <summary>The name for the exports of the entry point, if there is one.</summary>
+    public string ConfiguredName { get; init; } = "";
+
+    /// <summary>The names for the externals, as far as they are known.</summary>
+    public IReadOnlyDictionary<string, string>? Globals { get; init; }
 
     public override bool HasRawExternals => true;
 
@@ -28,13 +37,14 @@ sealed class UmdModuleFormat : JsModuleFormat
     {
         // The binding is provided directly by the matching factory parameter. A chunk
         // announces itself like any other bundle, i.e. under the name of its file.
-        _deps.Add((RequireRef(bundle.GetFileName()), Ref(bundle.GetFileName()), GlobalName(bundle.BaseName), local.Name));
+        _deps.Add((RequireRef(bundle.GetFileName()), Ref(bundle.GetFileName()), GetGlobal(bundle), local.Name));
         return new Ast.EmptyStatement();
     }
 
     public override Ast.Statement ImportExternal(Ast.Identifier local, string specifier, IReadOnlyList<Ast.ImportAttribute> attributes)
     {
-        _deps.Add((specifier, specifier, specifier, local.Name));
+        // Whatever is not known has to be available under its specifier.
+        _deps.Add((specifier, specifier, Globals?.GetValueOrDefault(specifier) is { } name ? GlobalVariable.Split(name) : [specifier], local.Name));
         return new Ast.EmptyStatement();
     }
 
@@ -64,7 +74,9 @@ sealed class UmdModuleFormat : JsModuleFormat
     {
         _needsLoad = true;
         var fileName = bundle.GetFileName();
-        var chunk = new Ast.CallExpression(new Ast.Identifier(Load), [MakeString(RequireRef(fileName)), AutoReference(fileName), MakeString(GlobalName(bundle.BaseName))], false);
+        var global = GetGlobal(bundle);
+        _loadsNested |= global.Length > 1;
+        var chunk = new Ast.CallExpression(new Ast.Identifier(Load), [MakeString(RequireRef(fileName)), AutoReference(fileName), MakeString(string.Join('.', global))], false);
         return convert is null ? chunk : Then(chunk, convert);
     }
 
@@ -80,27 +92,31 @@ sealed class UmdModuleFormat : JsModuleFormat
     {
         var requireDeps = string.Join(", ", _deps.Select(d => $"require({Quote(d.Specifier)})"));
         var depNames = string.Join(", ", _deps.Select(d => Quote(d.Url)));
-        var rootDeps = string.Join(", ", _deps.Select(d => $"root[{Quote(d.Global)}]"));
+        var rootDeps = string.Join(", ", _deps.Select(d => Access("root", d.Global)));
         var parameters = string.Join(", ", _deps.Select(d => d.Local));
-        var global = Quote(GlobalName(BundleName));
+        var global = Bundle is not null ? GetGlobal(Bundle) : [GlobalName("")];
+        // `Acme` may already exist, e.g. as there is another library within it.
+        var parents = string.Concat(Enumerable.Range(1, global.Length - 1).Select(m => Access("root", global[..m])).Select(m => $"{m} = {m} || {{}}; "));
 
         var template =
             "(function (root, factory) {\n" +
             "  if (typeof exports === \"object\" && typeof module !== \"undefined\") { module.exports = factory(" + requireDeps + "); }\n" +
             "  else if (typeof define === \"function\" && define.amd) { define([" + depNames + "], factory); }\n" +
-            "  else { root[" + global + "] = factory(" + rootDeps + "); }\n" +
+            "  else { " + parents + Access("root", global) + " = factory(" + rootDeps + "); }\n" +
             "})(typeof self !== \"undefined\" ? self : this, function (" + parameters + ") { \"__NETPACK_BODY__\"; });\n";
 
         var body = new List<Ast.Statement>();
 
         if (_needsLoad)
         {
+            const string root = "(typeof self !== \"undefined\" ? self : globalThis)";
+            var value = _loadsNested ? $"name.split(\".\").reduce((value, key) => value[key], {root})" : $"{root}[name]";
             body.AddRange(FormatSupport.Parse(
                 $$"""
                 function {{Load}}(file, url, name) {
                   if (typeof exports === "object" && typeof module !== "undefined") return Promise.resolve().then(() => require(file));
                   if (typeof define === "function" && define.amd) return new Promise((resolve, reject) => require([url], resolve, reject));
-                  return import(url).then(() => (typeof self !== "undefined" ? self : globalThis)[name]);
+                  return import(url).then(() => {{value}});
                 }
                 """));
         }
@@ -140,6 +156,13 @@ sealed class UmdModuleFormat : JsModuleFormat
     }
 
     private static string Quote(string value) => CssModules.JsString(value);
+
+    private static string Access(string root, IEnumerable<string> path) => root + string.Concat(path.Select(m => $"[{Quote(m)}]"));
+
+    /// <summary>The path to the global variable that has the exports of a bundle. Only the
+    /// entry point is known to others, everything else is called like its file.</summary>
+    private string[] GetGlobal(Bundle bundle)
+        => bundle.IsPrimary && ConfiguredName.Length > 0 ? GlobalVariable.Split(ConfiguredName) : [GlobalName(bundle.BaseName)];
 
     private static string GlobalName(string name)
     {

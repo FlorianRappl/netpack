@@ -102,6 +102,8 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `external` | array |
 | `shared` | array |
 | `format` | text |
+| `globalName` | text |
+| `globals` | object |
 | `platform` | text |
 | `define` | object |
 | `alias` | object |

@@ -80,6 +80,8 @@ optional, so `new BundleOptions()` is a valid production-ESM build.
 | `SourceMaps` | `SourceMapMode.None` | source map per JS bundle: `Linked`, `Inline`, `External` — see [source maps](./other-features.md#source-maps) |
 | `SourcesContent` | `true` | include the original code in the source maps |
 | `Format` | `ModuleFormat.Esm` | `Esm`, `CommonJs`, `Umd`, `SystemJs` — see [output formats](./output-formats.md) |
+| `GlobalName` | `""` | global variable of a UMD bundle, e.g. `Acme.MyLib` (see [global names](./output-formats.md#global-names)) |
+| `Globals` | — | global variables in which a UMD bundle finds its externals |
 | `Platform` | `Platform.Web` | `Web`, `Node`, `Deno` — see [platforms](./platforms.md) |
 | `EntryNames` | `[name]` | naming template, e.g. `[name]-[hash]` for cache-busting |
 | `PublicPath` | `""` | base URL/path prepended to emitted-file references |

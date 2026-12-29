@@ -102,6 +102,10 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   shared?: string[];
   /** Output module format (default "esm"). */
   format?: ModuleFormat;
+  /** The global variable for the exports of a UMD bundle, e.g. "MyLib" or "Acme.MyLib". */
+  globalName?: string;
+  /** The global variables in which a UMD bundle finds its externals, e.g. `{ react: "React" }`. */
+  globals?: Record<string, string>;
   /** Target runtime (default "web"). */
   platform?: Platform;
   /** Compile-time constant substitutions, e.g. `{ "process.env.NODE_ENV": '"production"' }`. */

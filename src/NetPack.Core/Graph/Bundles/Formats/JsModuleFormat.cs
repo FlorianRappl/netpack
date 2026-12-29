@@ -38,8 +38,8 @@ abstract class JsModuleFormat
     /// reference this format writes (see <see cref="Ref"/>). Empty by default.</summary>
     public string PublicPath { get; set; } = "";
 
-    /// <summary>The name of the bundle that is written, see <see cref="Bundle.BaseName"/>.</summary>
-    public string BundleName { get; set; } = "";
+    /// <summary>The bundle that is written.</summary>
+    public Bundle? Bundle { get; set; }
 
     /// <summary>True when the file as a whole is strict code, as ES modules are.</summary>
     public virtual bool IsStrict => false;

@@ -22,6 +22,7 @@ static class Arguments
         "define",
         "alias",
         "provide",
+        "globals",
         "loader",
         "proxy",
         "conditions",
@@ -35,6 +36,7 @@ static class Arguments
         "define",
         "alias",
         "provide",
+        "globals",
         "loader",
         "proxy",
     };

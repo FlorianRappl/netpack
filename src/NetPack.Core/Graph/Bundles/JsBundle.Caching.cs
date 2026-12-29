@@ -1,5 +1,6 @@
 namespace NetPack.Graph.Bundles;
 
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using NetPack.Fragments;
@@ -35,6 +36,7 @@ public sealed partial class JsBundle
             var text = new StringBuilder();
             text.Append(_bundle.GetFileName()).Append('|').Append(_format.GetType().Name).Append('|').Append(_bundle.IsPrimary).Append('|').Append(_bundle.IsShared)
                 .Append('|').Append(_options.SourceMaps).Append(_options.SourcesContent).Append('|').Append(_options.Banner)
+                .Append('|').Append(_options.GlobalName).Append('|').AppendJoin(',', _options.Globals ?? new Dictionary<string, string>())
                 .Append('|').Append(_options.Licenses).Append('|').Append(ResolveNativeRequire(referenced))
                 .Append('|').Append(GetHelpers(referenced));
 

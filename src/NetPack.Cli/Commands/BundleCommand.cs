@@ -3,6 +3,7 @@ namespace NetPack.Commands;
 using System.Diagnostics;
 using CommandLine;
 using NetPack.Graph;
+using NetPack.Graph.Bundles;
 using NetPack.Graph.Writers;
 using NetPack.Plugins;
 using NetPack.Server;
@@ -51,6 +52,12 @@ public class BundleCommand : ICommand
 
     [Option("format", Default = "esm", HelpText = "The output module format (esm, cjs, umd, systemjs).")]
     public string Format { get; set; } = "esm";
+
+    [Option("global-name", Default = "", HelpText = "The global variable for the exports of a UMD bundle, e.g. MyLib or Acme.MyLib. Derived from the file name by default.")]
+    public string GlobalName { get; set; } = "";
+
+    [Option("globals", HelpText = "The global variable in which a UMD bundle finds an external, e.g. --globals react=React.")]
+    public IEnumerable<string> Globals { get; set; } = [];
 
     [Option("platform", Default = "web", HelpText = "The target runtime (web, node, deno). Decides which modules stay external as runtime built-ins.")]
     public string Platform { get; set; } = "web";
@@ -270,6 +277,8 @@ public class BundleCommand : ICommand
             SourceMaps = ParseSourceMap(SourceMap),
             SourcesContent = SourcesContent && !NoSourcesContent,
             Format = ParseFormat(Format),
+            GlobalName = GlobalVariable.Check(GlobalName, ParseFormat(Format), files.Count),
+            Globals = GlobalVariable.Check(ParseKeyValues(Globals, "globals")),
             EntryNames = EntryNames,
             PublicPath = PublicPath,
             Banner = Banner,

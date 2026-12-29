@@ -53,8 +53,8 @@
 `analyze`) · `--inject` · granular minify (`--minify-whitespace`/`-identifiers`/
 `-syntax`) · `--charset=utf8` · explicit `--tsconfig`/`--tsconfig-raw` ·
 `--main-fields` · `--resolve-extensions` · `--out-extension` ·
-`--allow-overwrite` · `--preserve-symlinks` · `--node-paths` · `--global-name`
-(IIFE) · `--log-level`/`--color` · `--supported:feature` ·
+`--allow-overwrite` · `--preserve-symlinks` · `--node-paths` · ~~`--global-name`~~
+(**done** for UMD, along with `--globals`) · `--log-level`/`--color` · `--supported:feature` ·
 `--mangle-props`/`--reserve-props`.
 
 ## Implementation order

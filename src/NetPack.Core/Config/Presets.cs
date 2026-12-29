@@ -100,6 +100,8 @@ public static class Presets
             result.External ??= c.External;
             result.Shared ??= c.Shared;
             result.Format ??= c.Format;
+            result.GlobalName ??= c.GlobalName;
+            result.Globals ??= c.Globals;
             result.Platform ??= c.Platform;
             result.Define ??= c.Define;
             result.Alias ??= c.Alias;
@@ -158,6 +160,8 @@ public static class Presets
             External = overrides.External ?? base_.External,
             Shared = overrides.Shared ?? base_.Shared,
             Format = overrides.Format ?? base_.Format,
+            GlobalName = overrides.GlobalName ?? base_.GlobalName,
+            Globals = overrides.Globals ?? base_.Globals,
             Platform = overrides.Platform ?? base_.Platform,
             Define = overrides.Define ?? base_.Define,
             Alias = overrides.Alias ?? base_.Alias,

@@ -47,6 +47,10 @@ public class BasePresetConfig
 
     [JsonPropertyName("format")] public string? Format { get; set; }
 
+    [JsonPropertyName("globalName")] public string? GlobalName { get; set; }
+
+    [JsonPropertyName("globals")] public Dictionary<string, string>? Globals { get; set; }
+
     [JsonPropertyName("platform")] public string? Platform { get; set; }
 
     [JsonPropertyName("define")] public Dictionary<string, string>? Define { get; set; }

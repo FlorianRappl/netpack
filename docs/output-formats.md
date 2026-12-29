@@ -139,18 +139,44 @@ library consumed by unknown/legacy toolchains.
   has the name of its file, and needs a `<script>` before the ones that use it.
 - **Exports** — the factory `return`s the entry; the header assigns it to
   `module.exports`, the AMD module, or `root[<global>]`.
-- **Global name** — derived from the entry file name (e.g. `main.js` → `main`).
+- **Global name** — `--global-name MyLib`, or derived from the entry file name (e.g.
+  `main.js` → `main`). See [Global names](#global-names).
 - **Dynamic imports / assets** — best-effort base URL: the running script's URL
   (`document.currentScript.src`) in the browser, else `__filename`. A chunk is
   loaded by means of the module system that the bundle itself was loaded with.
 
+### Global names
+
+Without a module system, all that is left are global variables. Use `--global-name` for the
+one that your library provides, and `--globals` for those of its externals:
+
+```sh
+npx netpack bundle src/index.js --format umd --external react --external react-dom \
+  --global-name Acme.MyLib --globals react=React --globals react-dom=ReactDOM
+```
+
+The result works with the UMD builds of these packages from a CDN:
+
+```html
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="./dist/index.js"></script>
+<script>
+  Acme.MyLib.start();
+</script>
+```
+
+Both kinds of names may be nested. What `Acme` already contains is kept, and it is created if
+it does not exist. The options have no effect on the other formats, nor on how the bundle
+is loaded by CommonJS or AMD.
+
 **Limitations.**
 
-- **Global names are literal specifiers.** A browser-global dependency is looked
-  up as `root["react"]`, not `root.React` — netpack has no package-name → global
-  map, so the host must expose externals under their specifier name.
-- **The global export name is derived, not configured.** It comes from the file
-  name.
+- **An external without a name is looked up by its specifier.** Unless there is an entry in
+  `--globals`, it has to be available as `root["react"]`.
+- **Only the entry point has a configurable name.** A shared chunk is always found under the
+  name of its file. With several entry points `--global-name` is an error, as they would
+  replace each other; without it each of them is found under the name of its file, too.
 - **Base-URL resolution is best-effort.** Dynamic imports and asset URLs assume a
   browser `document.currentScript` or a Node `__filename`; other loaders (bare
   AMD) may not resolve them.
