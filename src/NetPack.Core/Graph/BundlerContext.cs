@@ -128,6 +128,19 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// </summary>
     public bool UseSolid { get; set; }
 
+    /// <summary>
+    /// True when Solid components can take over the markup that was rendered on a server,
+    /// or, for a build for the server, when their markup is made for that
+    /// (<c>--hydratable</c>).
+    /// </summary>
+    public bool IsHydratable { get; set; }
+
+    /// <summary>
+    /// True when Solid components are replaced in place (dev server + <c>solid-refresh</c>
+    /// resolvable).
+    /// </summary>
+    public bool SolidRefresh { get; set; }
+
     private readonly ConcurrentQueue<BuildMessage> _messages = [];
     private volatile bool _hasErrors;
 

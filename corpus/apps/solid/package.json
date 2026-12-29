@@ -1,0 +1,8 @@
+{
+  "name": "corpus-solid",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "solid-js": "*"
+  }
+}

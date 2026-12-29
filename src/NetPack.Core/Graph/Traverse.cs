@@ -112,7 +112,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null)
+    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false)
     {
         // The project is the one of the first entry point.
         List<string> entries = [path, .. otherEntries ?? []];
@@ -150,6 +150,19 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         traverse.Context.UsesJsxDevRuntime = tsConfig.Jsx == "react-jsxdev" && IsDevelopment(devServer, mode);
         traverse.Context.Decorators = new(tsConfig.HasLegacyDecorators, tsConfig.HasDecoratorMetadata, tsConfig is { HasLegacyDecorators: true, DefinesFields: false });
         traverse.Context.UseSolid = await FindSolidRuntime(packageRoot);
+        traverse.Context.IsHydratable = hydratable;
+
+        if (traverse.Context.UseSolid)
+        {
+            // Libraries provide their components as JSX for this condition, as only the
+            // application knows what they have to be compiled for. During development there
+            // is another build of Solid, which solid-refresh depends on.
+            var isDevelopment = devServer && IsDevelopment(devServer, mode);
+            traverse.Context.UserConditions = [.. traverse.Context.UserConditions, "solid", .. isDevelopment ? new[] { "development" } : []];
+            traverse.Context.SolidRefresh = isDevelopment && traverse.Context.Platform.HasDocument
+                && await traverse.ResolveFromNodeModules(traverse.Context.Root, "solid-refresh") is not null;
+        }
+
         // Resolve the CSS output mode: `auto` picks link for an HTML entry, none
         // for a JS/TS entry. Stored resolved so the rest of the build never sees Auto.
         var isHtmlEntry = entries.Any(m => m.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
@@ -3082,7 +3095,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         // JSX lowering must not run on it.
         if (_context.UseSolid && IsJsxFile(current))
         {
-            newContent = await CompileSolid(newContent, current.FileName);
+            newContent = await CompileSolid(newContent, current);
         }
 
         // The same applies to runes, which do not only exist in components.
@@ -3172,9 +3185,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// from <c>solid-js/web</c>), parsed like any other module. Requires
     /// <c>@babel/core</c> and <c>babel-preset-solid</c> to be installed.
     /// </summary>
-    private async Task<string> CompileSolid(string content, string file)
+    private async Task<string> CompileSolid(string content, Node current)
     {
-        var response = await Transpile("solid", file, content, file);
+        var target = !_context.Platform.HasDocument ? "server" : _context.SolidRefresh && !current.IsInPackage ? "hot" : "client";
+        var response = await Transpile("solid", current.FileName, content, current.FileName, target, _context.IsHydratable ? "true" : "");
         var result = response.Deserialize(SourceGenerationContext.Default.SolidCommandResult);
         return result?.Js ?? "";
     }

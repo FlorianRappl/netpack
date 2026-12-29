@@ -30,6 +30,8 @@ public class CorpusTests
         .. Directory.GetFiles(Path.Combine(Corpus.Root, "entries")).Where(m => !m.EndsWith(".txt")).Select(m => $"entries/{Path.GetFileName(m)}").Order(StringComparer.Ordinal),
         "apps/react/index.html",
         "apps/vue/index.html",
+        "apps/solid/index.html",
+        "apps/solid-server/main.tsx",
         "apps/svelte/index.html",
         "apps/svelte-server/main.ts",
         "apps/vue-macros/index.html",
@@ -58,6 +60,7 @@ public class CorpusTests
     private static BundleOptions GetOptions(string entry) => entry switch
     {
         "entries/buffer.js" => new() { Provide = new Dictionary<string, string> { ["Buffer"] = "buffer#Buffer" } },
+        "apps/solid-server/main.tsx" => new() { Platform = NetPack.Graph.Platform.Node, Hydratable = true },
         "apps/svelte-server/main.ts" => new() { Platform = NetPack.Graph.Platform.Node },
         _ => new(),
     };

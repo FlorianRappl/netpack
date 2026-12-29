@@ -107,6 +107,7 @@ public static class Presets
             result.Alias ??= c.Alias;
             result.Provide ??= c.Provide;
             result.Drop ??= c.Drop;
+            result.Hydratable ??= c.Hydratable;
             result.Loader ??= c.Loader;
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
@@ -167,6 +168,7 @@ public static class Presets
             Alias = overrides.Alias ?? base_.Alias,
             Provide = overrides.Provide ?? base_.Provide,
             Drop = overrides.Drop ?? base_.Drop,
+            Hydratable = overrides.Hydratable ?? base_.Hydratable,
             Loader = overrides.Loader ?? base_.Loader,
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,

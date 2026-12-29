@@ -71,6 +71,9 @@ public class BundleCommand : ICommand
     [Option("provide", HelpText = "Take a global variable from a module where it is used, e.g. --provide Buffer=buffer#Buffer.")]
     public IEnumerable<string> Provide { get; set; } = [];
 
+    [Option("hydratable", Default = false, HelpText = "Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds.")]
+    public bool Hydratable { get; set; } = false;
+
     [Option("drop", HelpText = "Leave something out of the output: console (all calls of console.*, including their arguments) and debugger (all such statements).")]
     public IEnumerable<string> Drop { get; set; } = [];
 
@@ -340,7 +343,7 @@ public class BundleCommand : ICommand
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"),
             drop: ParseDrop(Drop),
             isOptimizing: Minify,
-            otherEntries: files.Skip(1));
+            otherEntries: files.Skip(1), hydratable: Hydratable);
         var result = new DiskResultWriter(graph.Context, outdir);
 
         if (graph.Context.HasErrors)

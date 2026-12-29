@@ -24,6 +24,8 @@ All notable changes to **netpack** are documented here. The format is based on [
 - `import.meta.glob` with the options `eager`, `import`, `query`, and `exhaustive`, as in Vite. `?raw` and `?url` work for ordinary imports, too (#39).
 - `--sourcemap` accepts `linked` (as before), `inline`, and `external`, and `--sources-content=false` leaves the original code out of the source maps (#40).
 - `--drop console` and `--drop debugger` leave out the calls of `console` and the `debugger` statements (#41).
+- Solid: server-side rendering with `--platform node`, hydration with `--hydratable`, and hot reload in `serve` if `solid-refresh` is installed. The conditions `solid` and, for `serve`, `development` are active in such projects (#48).
+- `import.meta.hot.accept` passes the new module to its callback, and `invalidate` and `decline` lead to a reload of the page.
 - Svelte: `<script lang="ts">`, the `preprocess` and `compilerOptions` of a `svelte.config.js`, modules with runes (`*.svelte.js` / `*.svelte.ts`), server-side rendering with `--platform node`, and styles as files with `--css` (#47).
 - Hot reload for Svelte components in `serve`. Svelte 4 needs the package `svelte-hmr` (#47).
 - `import.meta.hot.accept` passes the new module to its callback, and `invalidate` and `decline` lead to a reload of the page.

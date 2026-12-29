@@ -93,6 +93,7 @@ optional, so `new BundleOptions()` is a valid production-ESM build.
 | `Define` | — | compile-time constant substitutions |
 | `Alias` | — | import-specifier rewrites |
 | `Drop` | `DropKinds.None` | what to leave out: `Console`, `Debugger`, or both (see [drop](./other-features.md#drop---drop)) |
+| `Hydratable` | `false` | compile Solid components so that the page can take over the markup of the server (see [hydration](./solid.md#hydration---hydratable)) |
 | `Loader` | — | per-extension loader overrides |
 | `Conditions` | — | extra `package.json` `exports` conditions |
 | `ExternalPackages` | `false` | keep every `node_modules` import external |

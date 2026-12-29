@@ -50,6 +50,82 @@ Because netpack's own `createElement` JSX lowering never runs in Solid mode, the
 is no `React`/`Preact` auto-import and no factory retargeting; the whole JSX story
 is handed to Solid's compiler.
 
+## Rendering on the server
+
+With `--platform node` (or `deno`) the components are compiled to code that yields HTML,
+and `solid-js/web` is the one for the server:
+
+```jsx
+// server.jsx
+import { renderToString } from 'solid-js/web';
+import App from './App';
+
+export const render = () => renderToString(() => <App />);
+```
+
+```sh
+netpack bundle src/server.jsx --platform node --outdir dist/server
+```
+
+`renderToStringAsync` and `renderToStream` work as well.
+
+## Hydration (`--hydratable`)
+
+To let the browser take over the markup from the server instead of creating it again, both
+builds need the option `--hydratable`. It is available for `bundle`, `serve`, and `analyze`,
+as well as in a [preset](./configuration.md) (`"hydratable": true`).
+
+```sh
+netpack bundle src/server.jsx --platform node --hydratable --outdir dist/server
+netpack bundle src/client.jsx --hydratable --outdir dist/client
+```
+
+```jsx
+// server.jsx
+import { generateHydrationScript, renderToString } from 'solid-js/web';
+import App from './App';
+
+export const render = () => `<!doctype html>
+<html>
+  <head>${generateHydrationScript()}</head>
+  <body>
+    <div id="app">${renderToString(() => <App />)}</div>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>`;
+```
+
+```jsx
+// client.jsx
+import { hydrate } from 'solid-js/web';
+import App from './App';
+
+hydrate(() => <App />, document.getElementById('app'));
+```
+
+Both sides have to render the same components, otherwise Solid does not find the elements it
+is looking for.
+
+## Hot reload
+
+Install `solid-refresh` to have `netpack serve` replace the components you edit without
+loading the page again:
+
+```sh
+npm i -D solid-refresh
+```
+
+If only the markup of a component changed its state is kept. With another change it starts
+from scratch, while the state of all other components stays. The page is still reloaded if a
+component is removed or renamed, and for every edit if the package is not installed.
+
+## Packages with components
+
+Libraries for Solid usually provide their components as JSX, by means of the condition `solid`
+in the `exports` of their `package.json`. netpack prefers these files, since only then the
+components are compiled for the same target as yours. In addition `serve` uses the condition
+`development`, i.e. the build of Solid with warnings and what `solid-refresh` needs.
+
 ## Requirements & limitations
 
 - **`@babel/core` and `babel-preset-solid` must be installed** and resolvable from
@@ -60,7 +136,4 @@ is handed to Solid's compiler.
   supported; React wins.
 - **Applies to `.jsx`/`.tsx`.** Only these extensions are routed through the Solid
   transform; plain `.js`/`.ts` files are bundled as-is.
-- **Client-side only.** Components compile for the browser; Solid's SSR /
-  hydration transform options are not wired up.
-- **No dedicated hot reload.** Edits rebuild the module like any other (the dev
-  server reloads); `solid-refresh` is not integrated.
+- **Solid 1.** Solid 2 moved the runtime to another package and is not supported yet.

@@ -28,7 +28,7 @@ public class PresetTests
 
         try
         {
-            Write(dir, "base.json", "{ \"minify\": true, \"banner\": \"base\" }");
+            Write(dir, "base.json", "{ \"minify\": true, \"hydratable\": true, \"banner\": \"base\" }");
             // JSONC: comments + trailing comma tolerated.
             Write(dir, "child.json", "{ \"banner\": \"child\", /* mine wins */ \"presets\": [\"./base.json\"], }");
 
@@ -36,6 +36,7 @@ public class PresetTests
 
             Assert.Equal("child", resolved.Options.Banner);   // child is higher priority
             Assert.True(resolved.Options.Minify);              // inherited from base
+            Assert.True(resolved.Options.Hydratable);
         }
         finally
         {

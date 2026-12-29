@@ -78,6 +78,10 @@ public sealed record BundleOptions
     /// <c>console</c>. By default nothing.</summary>
     public DropKinds Drop { get; init; }
 
+    /// <summary>Compile Solid components in a way that the page can take over what was
+    /// rendered on the server (<c>--hydratable</c>). Required for both builds.</summary>
+    public bool Hydratable { get; init; }
+
     /// <summary>Per-extension loader overrides (<c>--loader</c>).</summary>
     public IReadOnlyDictionary<string, string>? Loader { get; init; }
 
@@ -153,7 +157,8 @@ public static class Bundler
         splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target), provide: options.Provide,
         drop: options.Drop,
         isOptimizing: options.Minify,
-        otherEntries: entryPaths.Skip(1));
+        otherEntries: entryPaths.Skip(1),
+        hydratable: options.Hydratable);
 
     /// <summary>Bundles the project and returns every emitted file in memory. Check
     /// <see cref="BundleResult.Success"/> before making use of them.</summary>

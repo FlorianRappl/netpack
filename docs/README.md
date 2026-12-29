@@ -21,7 +21,7 @@ Usage docs for netpack, in addition to the feature overview in the
   decorators, and React Fast Refresh in the dev server.
 - **[Solid components](./solid.md)** — `.jsx`/`.tsx` compiled with Solid's
   `babel-preset-solid` transform over the Node bridge (auto-detected when
-  `solid-js` is a dependency).
+  `solid-js` is a dependency), server-side rendering, hydration, and hot reload.
 - **[Vue single-file components](./vue.md)** — native `.vue` compilation:
   `<script setup>` and its macros, build-time template precompilation, scoped
   styles, and the runtime-compiler fallback.

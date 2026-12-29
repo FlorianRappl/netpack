@@ -1,0 +1,3 @@
+true
+<main data-hk="00" class="page" title="<netpack>"><h1><!--$-->&lt;netpack><!--/--> <!--$-->1<!--/--></h1><!--$--><b data-hk="0100">a</b><b data-hk="0101">b</b><!--/--></main>
+<b data-hk="0100">loaded</b>

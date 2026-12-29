@@ -156,6 +156,8 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   provide?: Record<string, string>;
   /** What to leave out of the output, e.g. `["console", "debugger"]`. */
   drop?: DropKind[];
+  /** Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds. */
+  hydratable?: boolean;
   /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   loader?: Record<string, string>;
   /** Naming template with `[name]`/`[hash]`, e.g. "[name]-[hash]". */
@@ -202,6 +204,8 @@ export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions 
   provide?: Record<string, string>;
   /** What to leave out of the output, e.g. `["console", "debugger"]`. */
   drop?: DropKind[];
+  /** Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds. */
+  hydratable?: boolean;
   loader?: Record<string, string>;
   /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
   target?: string | string[];
@@ -228,6 +232,8 @@ export interface AnalyzeOptions extends CommonOptions, PresetOptions {
   shared?: string[];
   /** What to leave out of the output, e.g. `["console", "debugger"]`. */
   drop?: DropKind[];
+  /** Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds. */
+  hydratable?: boolean;
   /** How imported CSS is referenced (default "auto"). */
   css?: CssMode;
 }

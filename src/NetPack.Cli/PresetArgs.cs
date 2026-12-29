@@ -34,6 +34,7 @@ static class PresetArgs
             "global-name", "globals",
             "outfile",
             "drop",
+            "hydratable",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
@@ -53,6 +54,7 @@ static class PresetArgs
             "port",
             "host", "certfile", "keyfile",
             "drop",
+            "hydratable",
         },
         ["preview"] = new(StringComparer.Ordinal)
         {
@@ -63,6 +65,7 @@ static class PresetArgs
             "entries",
             "external", "shared", "target", "banner", "licenses", "css", "port",
             "drop",
+            "hydratable",
         },
     };
 
@@ -315,6 +318,7 @@ static class PresetArgs
         if (o.External is { Count: > 0 }) yield return ("external", Repeat("--external", o.External));
         if (o.Shared is { Count: > 0 }) yield return ("shared", Repeat("--shared", o.Shared));
         if (o.Target is { Count: > 0 }) yield return ("target", Repeat("--target", o.Target));
+        if (o.Hydratable == true) yield return ("hydratable", ["--hydratable"]);
         if (o.Drop is { Count: > 0 }) yield return ("drop", Repeat("--drop", o.Drop));
         if (o.Conditions is { Count: > 0 }) yield return ("conditions", Repeat("--conditions", o.Conditions));
 

@@ -175,20 +175,24 @@ const commands = {
     if (!compileModule) return { js: content };
     return { js: compileModule(content, { filename: file, generate: target === 'server' ? 'server' : 'client', dev: false }).js.code };
   },
-  solid: (content, file) => {
+  solid: (content, file, target, hydratable) => {
     // Solid's JSX is a whole compiler pass (dom-expressions), not a factory call,
     // so we delegate to the official transform: babel-preset-solid. TypeScript
     // sources (.tsx) additionally need @babel/preset-typescript to parse and strip
     // the type syntax. Presets are resolved from the project's node_modules.
     const babel = require('@babel/core');
     const isTs = /\.tsx?$/.test(file);
-    const presets = ['babel-preset-solid'];
+    const presets = [['babel-preset-solid', {
+      generate: target === 'server' ? 'ssr' : 'dom',
+      hydratable: hydratable === 'true',
+    }]];
     if (isTs) {
       presets.push(['@babel/preset-typescript', { isTSX: true, allExtensions: true }]);
     }
     const result = babel.transformSync(content, {
       filename: file,
       presets,
+      plugins: target === 'hot' ? [['solid-refresh/babel', { bundler: 'esm' }]] : [],
       babelrc: false,
       configFile: false,
       sourceMaps: false,

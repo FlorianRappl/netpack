@@ -41,6 +41,9 @@ public class AnalyzeCommand : ICommand
     [Option("target", HelpText = "What the output has to run in, e.g. es2020 or chrome100,safari15. Newer syntax is replaced; missing functions are not added. Default: esnext, i.e. no change.")]
     public IEnumerable<string> Target { get; set; } = [];
 
+    [Option("hydratable", Default = false, HelpText = "Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds.")]
+    public bool Hydratable { get; set; } = false;
+
     [Option("drop", HelpText = "Leave something out of the output: console (all calls of console.*, including their arguments) and debugger (all such statements).")]
     public IEnumerable<string> Drop { get; set; } = [];
 
@@ -71,7 +74,7 @@ public class AnalyzeCommand : ICommand
             InlineLimit = InlineLimit,
         };
 
-        using var graph = await Traverse.From(files[0], Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target), drop: BundleCommand.ParseDrop(Drop), isOptimizing: true, otherEntries: files.Skip(1));
+        using var graph = await Traverse.From(files[0], Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target), drop: BundleCommand.ParseDrop(Drop), isOptimizing: true, otherEntries: files.Skip(1), hydratable: Hydratable);
 
         if (graph.Context.HasErrors)
         {

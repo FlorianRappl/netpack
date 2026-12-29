@@ -109,6 +109,7 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `alias` | object |
 | `provide` | object |
 | `drop` | array |
+| `hydratable` | `true` or `false` |
 | `loader` | object |
 | `proxy` | object |
 | `entryNames` | text |

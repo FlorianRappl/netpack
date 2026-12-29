@@ -46,6 +46,7 @@ static class Arguments
     {
         "minify", "clean", "watch", "clear-screen", "interactive",
         "preload", "no-preload", "audit", "no-audit", "sources-content", "no-sources-content",
+        "hydratable",
     };
 
     /// <summary>The switches that are on by default, i.e. have a <c>--no-…</c> form.</summary>
