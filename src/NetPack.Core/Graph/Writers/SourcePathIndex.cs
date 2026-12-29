@@ -12,7 +12,7 @@ internal sealed class SourcePathIndex
     public SourcePathIndex(BundlerContext context)
     {
         _files = new HashSet<string>(StringComparer.Ordinal);
-        _directories = new HashSet<string>(StringComparer.Ordinal);
+        _directories = new HashSet<string>(context.WatchedDirectories.Keys, StringComparer.Ordinal);
 
         foreach (var fileName in context.Modules.Values.Select(m => m.FileName).Concat(context.WatchedFiles.Keys))
         {

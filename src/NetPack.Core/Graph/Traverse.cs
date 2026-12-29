@@ -1219,18 +1219,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var dirPart = slash >= 0 ? prefix[..(slash + 1)] : "";
         var pathPrefix = slash >= 0 ? prefix[(slash + 1)..] : prefix;
 
-        var dir = CombinePath(importer.ParentDir, dirPart);
-        if (!Directory.Exists(dir))
-        {
-            return [];
-        }
-
+        var dir = Path.TrimEndingDirectorySeparator(CombinePath(importer.ParentDir, dirPart));
         var matches = new List<(string Key, string Specifier)>();
 
-        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        foreach (var file in FindFiles(dir, withPackages: false, withHidden: true))
         {
-            if (string.Equals(file, importer.FileName, StringComparison.Ordinal)
-                || file.Contains($"{Path.DirectorySeparatorChar}node_modules{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            if (string.Equals(file, importer.FileName, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -1261,6 +1255,106 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         matches.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
         return matches;
     }
+
+    /// <summary>
+    /// Lists the files in a directory and all below it, and makes sure that the watcher
+    /// notices if there is another one later on.
+    /// </summary>
+    private IEnumerable<string> FindFiles(string directory, bool withPackages, bool withHidden)
+    {
+        if (!withPackages && directory.Split('/', '\\').Contains("node_modules"))
+        {
+            yield break;
+        }
+
+        if (!Directory.Exists(directory))
+        {
+            var parent = Path.GetDirectoryName(directory);
+
+            while (parent is not null && !Directory.Exists(parent))
+            {
+                parent = Path.GetDirectoryName(parent);
+            }
+
+            if (parent is not null)
+            {
+                _context.WatchedDirectories.TryAdd(parent, true);
+            }
+
+            yield break;
+        }
+
+        var pending = new Stack<string>([directory]);
+
+        while (pending.TryPop(out var current))
+        {
+            _context.WatchedDirectories.TryAdd(current, true);
+
+            foreach (var file in Directory.EnumerateFiles(current))
+            {
+                yield return file;
+            }
+
+            foreach (var child in Directory.EnumerateDirectories(current))
+            {
+                var name = Path.GetFileName(child);
+
+                if ((withPackages || name != "node_modules") && (withHidden || !name.StartsWith('.')))
+                {
+                    pending.Push(child);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Finds the files for <c>import.meta.glob</c>. The keys are the ones that Vite uses:
+    /// relative to the module, or to the project if one of the patterns starts with a
+    /// <c>/</c> or <c>**</c>.
+    /// </summary>
+    private IReadOnlyList<(string Key, string Specifier)>? FindGlobFiles(Node importer, IReadOnlyList<string> texts, bool isExhaustive)
+    {
+        var patterns = new List<GlobPattern>();
+
+        foreach (var text in texts)
+        {
+            if (GlobPattern.Parse(text, importer.ParentDir, _context.Root, isExhaustive) is not { } pattern)
+            {
+                return null;
+            }
+
+            patterns.Add(pattern);
+        }
+
+        // Someone who asks for `./.config/*` gets it, but `*` does not include it.
+        var withHidden = isExhaustive || texts.Any(m => m.Contains("/.", StringComparison.Ordinal) && m.Split('/').Any(n => n.StartsWith('.') && n is not ("." or "..")));
+        var isRelative = texts.All(m => m[0] is '.' or '!');
+        var excluded = patterns.Where(m => m.IsNegated).ToList();
+        var files = patterns.Where(m => !m.IsNegated)
+            .SelectMany(m => FindFiles(m.Directory, isExhaustive, withHidden).Where(m.IsMatch))
+            .Where(m => m != importer.FileName && !excluded.Any(n => n.IsMatch(m)))
+            .Distinct(StringComparer.Ordinal);
+
+        return [.. files.Select(file =>
+        {
+            var specifier = GetRelativePath(importer.ParentDir, file);
+            specifier = specifier.StartsWith('.') ? specifier : $"./{specifier}";
+            var path = GetRelativePath(_context.Root, file);
+            return (File: file.Replace('\\', '/'), Key: isRelative ? specifier : path.StartsWith("../", StringComparison.Ordinal) ? path : $"/{path}", Specifier: specifier);
+        }).OrderBy(m => m.File, StringComparer.Ordinal).Select(m => (m.Key, m.Specifier))];
+
+        static string GetRelativePath(string directory, string file) => Path.GetRelativePath(directory, file).Replace('\\', '/');
+    }
+
+    private void ExpandGlobs(Node current, Syntax.Ast.SourceFile ast) => ImportGlob.Expand(
+        ast,
+        (patterns, isExhaustive) => FindGlobFiles(current, patterns, isExhaustive),
+        (node, text) =>
+        {
+            // For others, e.g. a component, the position is the one in the generated code.
+            var (line, column) = current.Extension is ".vue" or ".astro" or ".svelte" ? (0, 0) : ast.GetLineColumn(node.Start) is var position ? (position.Line + 1, position.Column + 1) : default;
+            Report(new BuildMessage(DiagnosticSeverity.Error, text, current.FileName, line, column), $"{current.FileName}{(line > 0 ? $":{line}:{column}" : "")}: {text}");
+        });
 
     // Directory -> the closest ancestor (or itself) containing a node_modules folder.
     private readonly ConcurrentDictionary<string, string?> _nodeModulesOwners = new(StringComparer.Ordinal);
@@ -1554,6 +1648,23 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     /// <summary>
+    /// Recognizes the parameters that ask for the content (<c>./a.svg?raw</c>) or the location
+    /// (<c>./a.js?url</c>) of a file, instead of what it is otherwise used for.
+    /// </summary>
+    private static string? GetQueryLoader(Node parent, string name)
+    {
+        var index = name.IndexOf('?');
+
+        if (index < 0 || parent.Type is ".css" or ".html")
+        {
+            return null;
+        }
+
+        var parameters = name[(index + 1)..].Split('&');
+        return parameters.Contains("raw") ? "text" : parameters.Contains("url") ? "file" : null;
+    }
+
+    /// <summary>
     /// Handles a file that is referred to by its location. A script gets a bundle that runs
     /// on its own, wherever that is: apart from a worker nobody loads what else it needs.
     /// Pages and stylesheets are processed, too, and all other files are left as they are.
@@ -1729,7 +1840,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var (path, queryVariant, inlineOverride) = ParseVariantQuery(name);
         var usage = new FileUsage(variant.Width ?? queryVariant.Width, variant.Height ?? queryVariant.Height, variant.Format ?? queryVariant.Format, inlineOverride)
         {
-            Loader = GetLoader(parent, path, variant.Attributes),
+            Loader = GetLoader(parent, path, variant.Attributes) ?? GetQueryLoader(parent, name),
         };
 
         try
@@ -2373,6 +2484,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private async Task<JsFragment> ParseJsModuleFromAst(Bundle bundle, Node current, Syntax.Ast.SourceFile ast)
     {
         current.Host = bundle;
+        ExpandGlobs(current, ast);
         var visitor = new JsVisitor(bundle, current, ProcessReference, GlobContext, ProcessRequire);
         var fragment = await visitor.FindChildren(ast);
         return fragment;

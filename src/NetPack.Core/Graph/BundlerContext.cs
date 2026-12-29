@@ -155,6 +155,12 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// partials of a Sass stylesheet.</summary>
     internal ConcurrentDictionary<string, bool> WatchedFiles { get; } = [];
 
+    /// <summary>
+    /// The directories that have been searched for files, e.g. for <c>import.meta.glob</c>. A
+    /// new file in one of them can be a part of the build, even if there was none before.
+    /// </summary>
+    internal ConcurrentDictionary<string, bool> WatchedDirectories { get; } = [];
+
     public ConcurrentDictionary<string, string> Aliases = [];
 
     /// <summary>

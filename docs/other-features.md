@@ -83,6 +83,45 @@ match into the current bundle instead of code-splitting it:
 const handler = require(`./commands/${name}.js`);   // all ./commands/*.js inlined, one chosen
 ```
 
+### Glob imports
+
+`import.meta.glob` gives you all files that match a pattern, in the same way as Vite:
+
+```js
+const pages = import.meta.glob("./pages/*.js");
+// {
+//   "./pages/about.js": () => import("./pages/about.js"),
+//   "./pages/home.js": () => import("./pages/home.js"),
+// }
+
+for (const load of Object.values(pages)) {
+  const page = await load();
+}
+```
+
+Each file is a lazy chunk, unless you use `eager: true` to import all of them right away.
+The options are:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `eager` | `false` | The values are the modules themselves instead of functions. |
+| `import` | all exports | The name of a single export, e.g. `"setup"` or `"default"`. |
+| `query` | none | Something to add to each import: `"?raw"` for the content as text, `"?url"` for the location of the file, or the parameters of an [image](./images-and-assets.md). |
+| `exhaustive` | `false` | Also look for hidden files, and in `node_modules`. |
+
+```js
+const icons = import.meta.glob("./icons/*.svg", { query: "?raw", import: "default", eager: true });
+const pages = import.meta.glob(["./pages/**/*.{js,ts}", "!**/*.test.*"]);
+```
+
+A pattern starts with `./` or `../`, or with `/` or `**/` for the root of the project, in
+which case the keys start with a `/`. It may contain `*`, `**`, `?`, `[abc]` and `{a,b}`. With
+several patterns a file has to match one of them, and none that starts with a `!`. Aliases
+are not supported.
+
+All arguments have to be literals, as the files are found while the project is built. In
+watch mode there is a new build if a file is added or deleted.
+
 ## Source maps
 
 ```sh
