@@ -146,6 +146,19 @@ published.
 The source maps contain the original code. Use `--sources-content=false` to leave it out,
 in which case only the paths of the files (relative to the project) remain.
 
+## Output file (`--outfile`)
+
+By default the output is called like its source, within the directory given by `--outdir`. If
+the entry point is a script or a stylesheet, use `--outfile` to choose the name of the file:
+
+```sh
+npx netpack bundle src/index.ts --outfile lib/my-lib.min.js --minify --sourcemap
+```
+
+The source map (`my-lib.min.js.map`), chunks and assets are written to the same directory.
+The name is used as it is, i.e. a `[hash]` in `--entry-names` only applies to the chunks. The
+option cannot be combined with `--outdir`, and an HTML page still needs the latter.
+
 ## Minification
 
 ```sh

@@ -97,6 +97,7 @@ npx netpack bundle src/index.html
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--outdir <dir>` | `dist` | Where to write the output. |
+| `--outfile <file>` | — | The file for a script or stylesheet, instead of `--outdir`. See [Output file](./other-features.md#output-file---outfile). |
 | `--minify` | off | Minify the emitted JS/CSS/HTML. |
 | `--sourcemap[=<mode>]` | off | Emit a source map for each JS bundle: `linked` (default if there is no mode), `inline`, or `external`. See [Source maps](./other-features.md#source-maps). |
 | `--sources-content=false` | on | Leave the original code out of the source maps. |

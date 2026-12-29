@@ -29,6 +29,9 @@ public class BasePresetConfig
 
     [JsonPropertyName("outdir")] public string? OutDir { get; set; }
 
+    /// <summary>Takes the place of <see cref="OutDir"/>, i.e. there is only one of them.</summary>
+    [JsonPropertyName("outfile")] public string? OutFile { get; set; }
+
     [JsonPropertyName("minify")] public bool? Minify { get; set; }
 
     /// <summary>A mode, or just <c>true</c> or <c>false</c>.</summary>

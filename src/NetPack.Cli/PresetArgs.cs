@@ -31,6 +31,7 @@ static class PresetArgs
             "outdir", "minify", "sourcemap", "sources-content", "clean", "external", "shared", "format",
             "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
             "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
+            "outfile",
             "drop",
         },
         ["serve"] = new(StringComparer.Ordinal)
@@ -161,7 +162,11 @@ static class PresetArgs
             var merged = Config.Presets.MergeVariant(resolved.Options, variantOptions);
             var injected = new List<string>();
 
-            if (variantOptions.OutDir is null)
+            if (variantOptions.OutFile is null && merged.OutFile is { } file)
+            {
+                merged.OutFile = Path.Combine(Path.GetDirectoryName(file) ?? "", variantName, Path.GetFileName(file));
+            }
+            else if (variantOptions.OutFile is null && variantOptions.OutDir is null)
             {
                 merged.OutDir = merged.OutDir is not null
                     ? Path.Combine(merged.OutDir, variantName)
@@ -261,6 +266,12 @@ static class PresetArgs
                 names.Add(name);
             }
 
+            // One takes the place of the other.
+            if (name is "outdir" or "outfile")
+            {
+                names.UnionWith(["outdir", "outfile"]);
+            }
+
             // Another way to pass `--sources-content`.
             if (name.StartsWith("no-", StringComparison.Ordinal) && Arguments.Defaults.Contains(name[3..]))
             {
@@ -280,6 +291,7 @@ static class PresetArgs
     private static IEnumerable<(string Name, string[] Tokens)> Candidates(BasePresetConfig o)
     {
         if (o.OutDir is not null) yield return ("outdir", ["--outdir", o.OutDir]);
+        if (o.OutFile is not null) yield return ("outfile", ["--outfile", o.OutFile]);
         if (o.Minify == true) yield return ("minify", ["--minify"]);
         if (o.SourceMap is not null) yield return ("sourcemap", [$"--sourcemap={o.SourceMap}"]);
         if (o.SourcesContent == false) yield return ("sources-content", ["--sources-content=false"]);

@@ -27,6 +27,10 @@ public abstract class Bundle(BundlerContext context, Node root, BundleFlags flag
     /// </summary>
     public string? OutputName { get; private set; }
 
+    /// <summary>Set if the bundle has to be written to a certain file, no matter how the
+    /// others are called (see <see cref="EntryFile"/>).</summary>
+    internal string? FixedName { get; set; }
+
     public Node[] Items = [];
 
     /// <summary>The source map produced by the last <see cref="CreateStream"/>
@@ -56,7 +60,7 @@ public abstract class Bundle(BundlerContext context, Node root, BundleFlags flag
         }
     }
 
-    public string GetFileName() => OutputName ?? $"{BaseName}{Type}";
+    public string GetFileName() => FixedName ?? OutputName ?? $"{BaseName}{Type}";
 
     /// <summary>
     /// Applies a naming template (<c>[name]</c>/<c>[hash]</c>) to fix this

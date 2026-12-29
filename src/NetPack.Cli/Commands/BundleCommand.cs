@@ -22,8 +22,11 @@ public class BundleCommand : ICommand
     [Value(0, HelpText = "The entry point files where the bundler should start.")]
     public IEnumerable<string> FilePaths { get; set; } = [];
 
-    [Option("outdir", Default = "dist", HelpText = "The directory where the generated files should be placed.")]
-    public string OutDir { get; set; } = "dist";
+    [Option("outdir", HelpText = "(Default: dist) The directory where the generated files should be placed.")]
+    public string? OutDir { get; set; }
+
+    [Option("outfile", HelpText = "The file for the bundle of a script or stylesheet, instead of --outdir. Everything else is placed next to it.")]
+    public string? OutFile { get; set; }
 
     [Option("minify", Default = false, HelpText = "Indicates if the generated files should be optimized for file size.")]
     public bool Minify { get; set; } = false;
@@ -236,12 +239,19 @@ public class BundleCommand : ICommand
     {
         var files = GetEntries(FilePaths);
 
-        if (string.IsNullOrEmpty(OutDir))
+        if (OutDir is not null && OutFile is not null)
         {
-            throw new InvalidOperationException("You must specify a non-empty target directory.");
+            throw new InvalidOperationException("Use either --outdir or --outfile, but not both.");
         }
 
-        var outdir = Path.Combine(Environment.CurrentDirectory, OutDir);
+        if (OutDir is "" || OutFile is "")
+        {
+            throw new InvalidOperationException(OutFile is null ? "You must specify a non-empty target directory." : "You must specify a non-empty target file.");
+        }
+
+        var (outdir, entryFile) = OutFile is null
+            ? (Path.Combine(Environment.CurrentDirectory, OutDir ?? "dist"), null)
+            : EntryFile.Split(Path.Combine(Environment.CurrentDirectory, OutFile));
 
         var defines = ParseKeyValues(Define, "define");
         var aliases = ParseKeyValues(Alias, "alias");
@@ -268,7 +278,7 @@ public class BundleCommand : ICommand
         await using var hooks = RunHooks.For(files[0], PresetArgs.Hooks, isWatching: Watch);
         using var interruption = Watch ? new Interruption() : null;
 
-        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, files, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
+        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, files, outdir, entryFile,options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
 
         var writer = await Build();
 
@@ -297,7 +307,7 @@ public class BundleCommand : ICommand
     }
 
     private async Task<DiskResultWriter> BuildOnce(
-        RunHooks hooks, IReadOnlyList<string> files, string outdir, OutputOptions options,
+        RunHooks hooks, IReadOnlyList<string> files, string outdir, string? entryFile, OutputOptions options,
         IReadOnlyDictionary<string, string> defines, IReadOnlyDictionary<string, string> aliases,
         IReadOnlyDictionary<string, string> loaders, bool externalPackages, NetPack.Graph.Platform platform,
         NetPack.Config.SplitChunksConfig? splitChunks)
@@ -333,6 +343,11 @@ public class BundleCommand : ICommand
             return result;
         }
 
+        if (entryFile is not null)
+        {
+            EntryFile.Assign(graph.Context, entryFile);
+        }
+
         if (Clean && !_isCleaned)
         {
             OutputDirectory.Clean(outdir, files, Environment.CurrentDirectory);
@@ -343,7 +358,7 @@ public class BundleCommand : ICommand
         var emitted = await result.WriteOut(options);
         watch.Stop();
 
-        PrintSummary(emitted, OutDir, watch.ElapsedMilliseconds, Minify, options.SourceMaps);
+        PrintSummary(emitted, OutDir ?? Path.GetRelativePath(Environment.CurrentDirectory, outdir), watch.ElapsedMilliseconds, Minify, options.SourceMaps);
         return result;
     }
 

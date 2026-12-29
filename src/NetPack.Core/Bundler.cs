@@ -112,8 +112,9 @@ public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDic
 /// The public entry point for using netpack as a library. Bundles a project
 /// starting at an entry file (an <c>.html</c>, <c>.js</c>/<c>.ts</c>,
 /// <c>.jsx</c>/<c>.tsx</c>, <c>.css</c>, …) either to memory
-/// (<see cref="BundleAsync(string, BundleOptions?)"/>) or straight to a directory
-/// (<see cref="WriteToDirectoryAsync(string, string, BundleOptions?)"/>).
+/// (<see cref="BundleAsync(string, BundleOptions?)"/>), straight to a directory
+/// (<see cref="WriteToDirectoryAsync(string, string, BundleOptions?)"/>), or to a certain file
+/// (<see cref="WriteToFileAsync"/>).
 /// </summary>
 public static class Bundler
 {
@@ -174,15 +175,36 @@ public static class Bundler
     /// <see cref="BundleAsync(IReadOnlyList{string}, BundleOptions?)"/>, and writes every
     /// emitted file to <paramref name="outputDirectory"/>.</summary>
     /// <inheritdoc cref="WriteToDirectoryAsync(string, string, BundleOptions?)"/>
-    public static async Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
+    public static Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
         IReadOnlyList<string> entryPaths, string outputDirectory, BundleOptions? options = null)
+        => WriteAsync(entryPaths, outputDirectory, null, options ?? new BundleOptions());
+
+    /// <summary>Bundles the project and writes the result to <paramref name="outputFile"/>.
+    /// This is possible for a script or a stylesheet as the entry point. Whatever else there
+    /// is, e.g. a source map, chunks, or assets, ends up in the same directory (created if it
+    /// does not exist). Returns the emitted-file report.</summary>
+    /// <exception cref="BuildFailedException">The project has errors. Nothing is written
+    /// then, so whatever was in the directory before stays as it is.</exception>
+    public static Task<IReadOnlyList<EmittedFile>> WriteToFileAsync(
+        string entryPath, string outputFile, BundleOptions? options = null)
     {
-        options ??= new BundleOptions();
+        var (directory, name) = EntryFile.Split(Path.GetFullPath(outputFile));
+        return WriteAsync([entryPath], directory, name, options ?? new BundleOptions());
+    }
+
+    private static async Task<IReadOnlyList<EmittedFile>> WriteAsync(
+        IReadOnlyList<string> entryPaths, string outputDirectory, string? entryFile, BundleOptions options)
+    {
         using var graph = await BuildGraph(entryPaths, options);
 
         if (graph.Context.HasErrors)
         {
             throw new BuildFailedException(graph.Context.Messages);
+        }
+
+        if (entryFile is not null)
+        {
+            EntryFile.Assign(graph.Context, entryFile);
         }
 
         Directory.CreateDirectory(outputDirectory);

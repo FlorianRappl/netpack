@@ -40,7 +40,7 @@
    tree-shaking but there's no explicit shared-chunk splitting/naming).
 9. JSX controls: `--jsx=automatic|transform`, `--jsx-import-source`, `--jsx-dev`,
    `--jsx-factory`/`--jsx-fragment` (derived from tsconfig/heuristics only today).
-10. `--outfile` / `--outbase` (only `--outdir` exists).
+10. ~~`--outfile`~~ — **done**. `--outbase` does not exist.
 11. ~~`--public-path`~~ — **done** (asset/chunk/HTML URL base for CDN/subpath).
 12. ~~`--packages=external`~~ — **done** (mark all `node_modules` external).
 13. ~~`--conditions`~~ — **done** (user `exports` conditions atop platform ones).
@@ -91,5 +91,4 @@ Tier 2 batch (done): `--public-path`, `--conditions`, `--packages=external`, and
 - `bundle --watch` — `DiskResultWriter : IFileLocator`; `BundleCommand` reuses
   the dev-server `FileWatcher` to rebuild+write on change, no HTTP server.
 
-Tests in `NetPack.Tests/CliOptionsTier2Tests.cs`; docs in
-`docs/other-features.md`. Remaining Tier 2: optimization knobs, splitting, JSX controls, `--outfile`/`--outbase`, richer `serve`.
+Tests in `NetPack.Tests/CliOptionsTier2Tests.cs`; docs in `docs/other-features.md`. Remaining Tier 2: optimization knobs, splitting, JSX controls, `--outbase`, richer `serve`.

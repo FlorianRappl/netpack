@@ -126,6 +126,8 @@ export interface CommonOptions {
 export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions {
   /** Output directory (default "dist"). */
   outdir?: string;
+  /** The file for the bundle of a script or stylesheet, instead of `outdir`. Everything else is placed next to it. */
+  outfile?: string;
   /** Minify + tree-shake the output. */
   minify?: boolean;
   /** Emit a source map for each JS bundle. `true` is the same as "linked", i.e. a file next to it. */
@@ -514,7 +516,7 @@ async function captureJson(
  * `run` when calling the bundler from a Node.js program.
  */
 export const netpack = {
-  /** Produces a production build of `entry` (one or several) into `options.outdir` (default "dist"). */
+  /** Produces a production build of `entry` into `options.outdir` (default "dist") or `options.outfile`. */
   bundle(entry: EntryPoints, options: BundleOptions = {}): Promise<RunResult> {
     const preset = materializePresets(options.preset);
     return exec(["bundle", ...toEntries(entry), ...preset.args, ...buildArgs(options)], options.signal, options)

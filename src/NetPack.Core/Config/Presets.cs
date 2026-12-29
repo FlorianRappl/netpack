@@ -87,8 +87,12 @@ public static class Presets
 
         foreach (var c in configs)
         {
+            if (result.OutDir is null && result.OutFile is null)
+            {
+                (result.OutDir, result.OutFile) = (c.OutDir, c.OutFile);
+            }
+
             result.Entries ??= c.Entries;
-            result.OutDir ??= c.OutDir;
             result.Minify ??= c.Minify;
             result.SourceMap ??= c.SourceMap;
             result.SourcesContent ??= c.SourcesContent;
@@ -144,8 +148,9 @@ public static class Presets
     {
         return new BasePresetConfig
         {
+            OutDir = overrides.OutDir ?? (overrides.OutFile is null ? base_.OutDir : null),
+            OutFile = overrides.OutFile ?? (overrides.OutDir is null ? base_.OutFile : null),
             Entries = overrides.Entries ?? base_.Entries,
-            OutDir = overrides.OutDir ?? base_.OutDir,
             Minify = overrides.Minify ?? base_.Minify,
             SourceMap = overrides.SourceMap ?? base_.SourceMap,
             SourcesContent = overrides.SourcesContent ?? base_.SourcesContent,

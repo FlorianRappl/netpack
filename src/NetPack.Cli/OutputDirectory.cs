@@ -14,7 +14,7 @@ static class OutputDirectory
     {
         if (entries.Any(m => Contains(directory, m)) || Contains(directory, workingDirectory))
         {
-            throw new InvalidOperationException($"Cannot --clean '{directory}', as it contains the sources. Choose another --outdir.");
+            throw new InvalidOperationException($"Cannot --clean '{directory}', as it contains the sources. Choose another --outdir or --outfile.");
         }
 
         if (Directory.Exists(directory))
