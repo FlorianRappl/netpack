@@ -29,6 +29,7 @@ public class CorpusTests
         .. Directory.GetFiles(Path.Combine(Corpus.Root, "entries")).Where(m => !m.EndsWith(".txt")).Select(m => $"entries/{Path.GetFileName(m)}").Order(StringComparer.Ordinal),
         "apps/react/index.html",
         "apps/vue/index.html",
+        "apps/vue-macros/index.html",
         "apps/decorators/main.ts",
         "pnpm/index.html",
     ];

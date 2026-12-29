@@ -90,15 +90,79 @@ export default __sfc_main;
 
 The supported macros:
 
-- **`defineProps(...)`** — hoisted to the `props` option; the call evaluates to `__props`.
+- **`defineProps(...)`** — hoisted to the `props` option; the call evaluates to `__props`. The props can also be [declared by a type](#type-only-props-and-events).
 - **`withDefaults(defineProps(...), { … })`** — merged into `props` (via a tiny generated `__mergeDefaults` helper).
 - **`defineEmits(...)`** — hoisted to the `emits` option; the call evaluates to the emit function.
+- **`defineModel(...)`** — declares a prop together with its `update:` event, see [models](#models).
+- **`defineSlots<…>()`** — evaluates to the slots.
 - **`defineExpose({ … })`** — becomes `__ctx.expose({ … })`.
 - **`defineOptions({ … })`** — spread into the component options.
+
+They have to be used at the top level of `<script setup>`, either as a statement or as the
+value of a variable. Anywhere else they are a build error, as they do not exist at runtime.
 
 A classic `<script>` **alongside** `<script setup>` is allowed: its default
 export contributes base options that the setup component is spread on top of
 (`{ ...__sfc_base, setup() { … } }`).
+
+### Type-only props and events
+
+With `lang="ts"` a type is sufficient. netpack derives the declaration for the runtime
+from it:
+
+```html
+<script setup lang="ts">
+interface Props {
+  title: string;
+  size?: number;
+  kind?: "a" | "b";
+}
+
+const props = withDefaults(defineProps<Props>(), { size: 10 });
+const emit = defineEmits<{ change: [id: number] }>();
+</script>
+```
+
+```js
+// out (simplified):
+props: __mergeDefaults({
+  title: { type: String, required: true },
+  size: { type: Number, required: false },
+  kind: { type: String, required: false },
+}, { size: 10 }),
+emits: ["change"],
+```
+
+The type may be a literal, an interface (with `extends`), or an alias, including unions,
+intersections, and `Partial`, `Required`, `Readonly`, `Pick`, and `Omit`. It has to be
+**declared in the same file**, either in `<script setup>` or in the `<script>` next to it.
+If the members are not known, e.g. because the type is imported, the build fails and tells
+where. There are three ways out: move the type to the component, use the declaration for
+the runtime (`defineProps({ … })`), or put `/* @vue-ignore */` in front of a type that
+an interface extends, if its members are not meant to be props.
+
+This is only about the type as a whole. The type of a single prop may be imported (or
+anything else that netpack cannot follow). Vue does not check the value of such a prop.
+
+### Models
+
+```html
+<script setup lang="ts">
+const model = defineModel<string>({ required: true });
+const [name, modifiers] = defineModel<string>("firstName", {
+  default: "nobody",
+  set: (value) => (modifiers.trim ? value.trim() : value),
+});
+</script>
+
+<template>
+  <input v-model="model" />
+  <input v-model="name" />
+</template>
+```
+
+The name has to be a string literal, and the options an object literal. Models need Vue
+3.4 or later.
 
 ## Template precompilation
 
@@ -131,21 +195,26 @@ _vue_h(_vue_Fragment, null, _vue_renderList(_ctx.items, (item) =>
 Supported in the render compiler:
 
 - Text interpolation `{{ … }}`.
-- `v-bind` / `:attr` (incl. `.prop` / `.attr` / `.camel` modifiers), `v-on` / `@event` (incl. system/key/`.capture`/`.once`/`.passive` modifiers, e.g. `@click.stop.prevent`, `@keyup.enter`, `@scroll.passive`).
-- `v-if` / `v-else-if` / `v-else`, `v-for`.
+- `v-bind` / `:attr` (incl. `.prop` / `.attr` / `.camel` modifiers), `v-on` / `@event` (incl. system/key/`.capture`/`.once`/`.passive` modifiers, e.g. `@click.stop.prevent`, `@keyup.enter`, `@scroll.passive`), and both with an object (`v-bind="attrs"`, `v-on="listeners"`).
+- `v-if` / `v-else-if` / `v-else`, `v-for` (incl. destructuring, e.g. `v-for="({ id, name }, index) in items"`).
 - `v-show`, `v-html`, `v-text`.
 - `v-model` — native form controls (via the `vModel*` directives) and components (`modelValue` + `onUpdate:modelValue`), with `.lazy` / `.number` / `.trim` modifiers.
+- Custom directives with argument and modifiers. In `<script setup>` a variable such as `vFocus` is available as `v-focus`.
 - `key`, `ref`, static and dynamic attributes.
 - Components, `<component :is="…">` (via `resolveDynamicComponent`), default and named slots, and `<slot>` outlets.
 
 ### Graceful fallback
 
 Anything outside that subset makes netpack **fall back to Vue's runtime
-compiler** for that component: it attaches the raw template string as
-`.template` instead of a precompiled `.render`. Your app keeps working (a
-compiler-included Vue build is only needed for components that actually fall
-back). Constructs that currently fall back: custom directives, `v-once` /
-`v-memo` caching, and `v-bind="object"` spreads.
+compiler** for that component. The compiler (`vue/dist/vue.esm-bundler.js`) is only
+added to the bundle if there is such a component, and shares the runtime with the
+others. It evaluates code, which a strict content security policy does not allow.
+Constructs that currently fall back: `v-memo`, directives with a dynamic argument
+(`v-tip:[side]`), and event handlers with several statements.
+
+If Vue is not part of the bundle, e.g. since it is an external, the component gets
+the raw template string as `.template`. Make sure to provide a build of Vue that
+includes the compiler in this case.
 
 ### Component resolution
 
@@ -158,7 +227,8 @@ option so `resolveComponent` finds them.
 Because the template is parsed as HTML, tag names are lowercased — so **use
 kebab-case for child components** in templates (`<my-widget>`, not
 `<MyWidget>`). `resolveComponent("my-widget")` still resolves a component
-imported/registered as `MyWidget`.
+imported/registered as `MyWidget`. For the same reason they need a **closing tag**:
+`<my-widget />` would contain everything that follows it.
 
 ## The `<style>` blocks
 
@@ -168,6 +238,9 @@ Each `<style>` block's CSS is injected at runtime via a `<style>` element.
   selectors to require it (`.box` → `.box[data-v-1a2b3c]`). The precompiled
   render is wrapped in `pushScopeId`/`popScopeId` (and the component's
   `__scopeId` is set) so every element it renders is stamped with the attribute.
+- **`module`** — the names of the classes are made unique and are available as `$style`,
+  or by the name that is given (`<style module="theme">`). In `<script setup>` use
+  `useCssModule()` or `useCssModule("theme")`.
 - **`lang="scss" | "sass" | "less"`** — preprocessed with the same pipeline as
   standalone stylesheets (when the corresponding tool is enabled via
   `package.json`; see [Styling & assets](./styling-and-assets.md)).
@@ -180,5 +253,5 @@ Each `<style>` block's CSS is injected at runtime via a `<style>` element.
   you load it from a CDN.
 - Because templates are precompiled, a runtime-compiler Vue build is only needed
   for components that fall back to runtime compilation.
-- Not yet supported: `defineModel`, type-only props (`defineProps<T>()` with no
-  runtime argument produces empty props), and `<style module>`.
+- Props that are destructured (`const { title } = defineProps(…)`) are not reactive, for
+  which there is a warning. Assign them to a variable instead.

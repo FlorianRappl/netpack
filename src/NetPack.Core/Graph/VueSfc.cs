@@ -5,9 +5,6 @@ using System.Linq;
 using System.Text;
 using NetPack.Syntax;
 using NetPack.Syntax.Ast;
-// `Node` is ambiguous in this namespace (NetPack.Graph.Node vs the AST node), so
-// alias the AST node type for the pattern-collection helper below.
-using AstNode = NetPack.Syntax.Ast.Node;
 
 /// <summary>A single <c>&lt;style&gt;</c> block of a Vue SFC.</summary>
 public sealed class VueStyleBlock
@@ -38,8 +35,26 @@ public sealed class VueDescriptor
     /// <summary>Vue runtime helpers the render body references (canonical names).</summary>
     public IReadOnlyCollection<string> RenderHelpers { get; init; } = [];
 
-    /// <summary>Component tag names the render body resolves via <c>resolveComponent</c>.</summary>
+    /// <summary>The tags of the components in the template.</summary>
     public IReadOnlyCollection<string> RenderComponents { get; init; } = [];
+
+    /// <summary>The custom directives in the template, e.g. <c>focus</c> for <c>v-focus</c>.</summary>
+    public IReadOnlyCollection<string> RenderDirectives { get; init; } = [];
+
+    /// <summary>
+    /// The module with the compiler for a <see cref="Template"/> that is left to the browser,
+    /// as the usual build of Vue comes without it. If null it is up to the application to
+    /// provide a build that has one, e.g. since Vue is an external.
+    /// </summary>
+    public string? RuntimeCompiler { get; init; }
+
+    /// <summary>The names that occur in the template, or null if it is not known. An import in
+    /// TypeScript that is not among them may be a type, i.e. must not be used as a value.</summary>
+    public IReadOnlySet<string>? TemplateNames { get; init; }
+
+    /// <summary>The names of the classes of each <c>&lt;style module&gt;</c>, by the name that
+    /// the template has for it (<c>$style</c>).</summary>
+    public IReadOnlyDictionary<string, Dictionary<string, string>> StyleModules { get; init; } = new Dictionary<string, Dictionary<string, string>>();
 
     /// <summary>The classic <c>&lt;script&gt;</c> block contents, or null when absent.</summary>
     public string? Script { get; init; }
@@ -63,20 +78,24 @@ public sealed class VueDescriptor
 /// entirely native. A classic <c>&lt;script&gt;</c> default export becomes the
 /// component; a <c>&lt;script setup&gt;</c> block is compiled into a
 /// <c>setup()</c> function (imports hoisted, top-level bindings returned for the
-/// template, and the <c>defineProps</c> / <c>defineEmits</c> / <c>defineExpose</c>
-/// / <c>defineOptions</c> / <c>withDefaults</c> macros expanded). The template is
-/// attached as a string (compiled by Vue's runtime compiler) and scoped styles set
-/// <c>__scopeId</c>.
+/// template, and the macros such as <c>defineProps</c> expanded, see
+/// <see cref="VueSetup"/>). The template is attached as a render function, or as a string
+/// for Vue's runtime compiler, and scoped styles set <c>__scopeId</c>.
 /// </summary>
 public static class VueSfc
 {
     /// <summary>The local the component object is bound to inside the generated module.</summary>
     public const string ComponentLocal = "__sfc_main";
 
-    private static readonly ParserOptions ScriptOptions = new() { Tolerant = true, TypeScript = true, Jsx = true };
+    internal static readonly ParserOptions ScriptOptions = new() { Tolerant = true, TypeScript = true, Jsx = true };
 
-    public static string Generate(VueDescriptor sfc)
+    public static string Generate(VueDescriptor sfc) => Generate(sfc, []);
+
+    /// <exception cref="VueSfcException">There is something that cannot be compiled.</exception>
+    internal static string Generate(VueDescriptor sfc, ICollection<VueSfcException> warnings)
     {
+        var setup = string.IsNullOrWhiteSpace(sfc.ScriptSetup) ? null : new VueSetup(sfc);
+        setup?.Warnings.ForEach(warnings.Add);
         var sb = new StringBuilder();
 
         // Scoped styles are stamped onto the precompiled render's vnodes via
@@ -85,28 +104,35 @@ public static class VueSfc
             && sfc.Styles.Any(s => s.Scoped)
             && !string.IsNullOrEmpty(sfc.ScopeId);
 
-        // 0) Import the Vue runtime helpers the precompiled render function needs.
+        // 0) Import the Vue runtime helpers that the generated code needs.
+        var helpers = new SortedSet<string>(setup?.Helpers ?? [], System.StringComparer.Ordinal);
+
         if (sfc.RenderBody is not null)
         {
-            var helpers = new SortedSet<string>(sfc.RenderHelpers, System.StringComparer.Ordinal);
+            helpers.UnionWith(sfc.RenderHelpers);
 
             if (scopedRender)
             {
                 helpers.Add("pushScopeId");
                 helpers.Add("popScopeId");
             }
+        }
 
-            if (helpers.Count > 0)
-            {
-                var specifiers = string.Join(", ", helpers.Select(h => $"{h} as _vue_{h}"));
-                sb.Append("import { ").Append(specifiers).Append(" } from \"vue\";\n");
-            }
+        if (helpers.Count > 0)
+        {
+            var specifiers = string.Join(", ", helpers.Select(h => $"{h} as _vue_{h}"));
+            sb.Append("import { ").Append(specifiers).Append(" } from \"vue\";\n");
+        }
+
+        if (sfc is { RenderBody: null, Template: not null, RuntimeCompiler: { } compiler })
+        {
+            sb.Append("import { compile as _vue_compile } from ").Append(CssModules.JsString(compiler)).Append(";\n");
         }
 
         // 1) Build the component object bound to __sfc_main from the script block(s).
-        if (!string.IsNullOrWhiteSpace(sfc.ScriptSetup))
+        if (setup is not null)
         {
-            sb.Append(BuildSetupComponent(sfc.ScriptSetup!, sfc.Script, sfc.RenderComponents));
+            sb.Append(setup.Component);
         }
         else
         {
@@ -135,15 +161,25 @@ public static class VueSfc
             sb.Append(ComponentLocal).Append(".__scopeId = ").Append(CssModules.JsString(sfc.ScopeId)).Append(";\n");
         }
 
+        // What the names of the classes in a <style module> are. Vue looks here for `$style`.
+        if (sfc.StyleModules.Count > 0)
+        {
+            static string Print<T>(IEnumerable<KeyValuePair<string, T>> entries, System.Func<T, string> print)
+                => $"{{ {string.Join(", ", entries.Select(m => $"{CssModules.JsString(m.Key)}: {print(m.Value)}"))} }}";
+
+            sb.Append(ComponentLocal).Append(".__cssModules = ").Append(Print(sfc.StyleModules, m => Print(m, CssModules.JsString))).Append(";\n");
+        }
+
         // 4) Attach the render function. A precompiled render is preferred; otherwise
         //    the raw template string is left for Vue's runtime compiler.
         if (sfc.RenderBody is { } body)
         {
-            sb.Append(BuildRenderFunction(body, sfc.RenderComponents, scopedRender ? sfc.ScopeId : null));
+            sb.Append(BuildRenderFunction(body, sfc, setup, scopedRender ? sfc.ScopeId : null));
         }
         else if (sfc.Template is { } template)
         {
-            sb.Append(ComponentLocal).Append(".template = ").Append(CssModules.JsString(template)).Append(";\n");
+            var text = CssModules.JsString(template);
+            sb.Append(ComponentLocal).Append(sfc.RuntimeCompiler is null ? $".template = {text}" : $".render = _vue_compile({text})").Append(";\n");
         }
 
         sb.Append(ComponentLocal).Append(".__file = ").Append(CssModules.JsString(sfc.RelativePath)).Append(";\n");
@@ -152,19 +188,28 @@ public static class VueSfc
     }
 
     /// <summary>Emits <c>__sfc_main.render = function (_ctx, _cache) { … }</c>, with a
-    /// <c>resolveComponent</c> lookup hoisted for each component tag the body uses.
+    /// <c>resolveComponent</c> lookup hoisted for each component tag the body uses, and the
+    /// same for directives. Those that only exist within <c>setup</c> are taken from there.
     /// When <paramref name="scopeId"/> is set (scoped styles), the render body is
     /// wrapped in <c>pushScopeId</c>/<c>popScopeId</c> so the created vnodes carry
     /// the <c>data-v-*</c> attribute.</summary>
-    private static string BuildRenderFunction(string body, IReadOnlyCollection<string> components, string? scopeId)
+    private static string BuildRenderFunction(string body, VueDescriptor sfc, VueSetup? setup, string? scopeId)
     {
         var sb = new StringBuilder();
         sb.Append(ComponentLocal).Append(".render = function (_ctx, _cache) {\n");
 
-        foreach (var tag in components)
+        foreach (var tag in sfc.RenderComponents)
         {
-            sb.Append("  const _component_").Append(VueTemplateCompiler.Sanitize(tag))
-              .Append(" = _vue_resolveComponent(").Append(CssModules.JsString(tag)).Append(");\n");
+            var name = VueTemplateCompiler.PascalName(tag);
+            sb.Append("  const _component_").Append(VueTemplateCompiler.Sanitize(tag)).Append(" = ")
+              .Append(setup?.IsLocal(name) == true ? $"_ctx.{name}" : $"_vue_resolveComponent({CssModules.JsString(tag)})").Append(";\n");
+        }
+
+        foreach (var directive in sfc.RenderDirectives)
+        {
+            var name = VueTemplateCompiler.DirectiveLocal(directive);
+            sb.Append("  const _directive_").Append(VueTemplateCompiler.Sanitize(directive)).Append(" = ")
+              .Append(setup?.IsBound(name) == true ? $"_ctx.{name}" : $"_vue_resolveDirective({CssModules.JsString(directive)})").Append(";\n");
         }
 
         if (scopeId is not null)
@@ -206,275 +251,4 @@ public static class VueSfc
         var declaration = script[def.Declaration.Start..];
         return $"{head}const {ComponentLocal} = {declaration}";
     }
-
-    // --- <script setup> compilation ---------------------------------------
-
-    private sealed class Edit(int start, int end, string text)
-    {
-        public int Start { get; } = start;
-        public int End { get; } = end;
-        public string Text { get; } = text;
-    }
-
-    /// <summary>
-    /// Compiles a <c>&lt;script setup&gt;</c> block (plus an optional classic
-    /// <c>&lt;script&gt;</c>) into <c>const __sfc_main = { … , setup() { … } };</c>.
-    /// </summary>
-    private static string BuildSetupComponent(string setup, string? classic, IReadOnlyCollection<string> renderComponents)
-    {
-        var module = Parser.ParseModule(setup, "sfc-setup.js", ScriptOptions);
-
-        var hoistedImports = new List<string>();
-        var bindings = new List<string>();      // top-level names exposed to the template
-        var edits = new List<Edit>();           // rewrites applied to the setup body text
-        var seenBindings = new HashSet<string>();
-
-        string? propsExpr = null;
-        string? emitsExpr = null;
-        string? optionsExpr = null;
-        var usesMergeDefaults = false;
-
-        void AddBinding(string name)
-        {
-            if (!string.IsNullOrEmpty(name) && seenBindings.Add(name))
-            {
-                bindings.Add(name);
-            }
-        }
-
-        foreach (var statement in module.Body)
-        {
-            switch (statement)
-            {
-                case ImportDeclaration imp when !imp.TypeOnly:
-                    hoistedImports.Add(setup[imp.Start..imp.End]);
-                    edits.Add(new Edit(imp.Start, imp.End, ""));
-                    foreach (var specifier in imp.Specifiers)
-                    {
-                        if (specifier is ImportSpecifier { TypeOnly: true })
-                        {
-                            continue;
-                        }
-
-                        AddBinding(specifier.Local.Name);
-                    }
-                    break;
-
-                case ImportDeclaration imp:
-                    // `import type` — erase entirely.
-                    edits.Add(new Edit(imp.Start, imp.End, ""));
-                    break;
-
-                case VariableStatement variable:
-                    foreach (var declarator in variable.Declarations)
-                    {
-                        var names = new List<string>();
-                        BindingNames.Collect(declarator.Id, names);
-                        names.ForEach(AddBinding);
-                        RewriteMacroCall(setup, declarator.Init, edits, ref propsExpr, ref emitsExpr, ref usesMergeDefaults);
-                    }
-                    break;
-
-                case FunctionDeclaration { Id: { } fnId }:
-                    AddBinding(fnId.Name);
-                    break;
-
-                case ClassDeclaration { Id: { } clsId }:
-                    AddBinding(clsId.Name);
-                    break;
-
-                case ExpressionStatement { Expression: CallExpression call }:
-                    HandleMacroStatement(setup, statement, call, edits,
-                        ref propsExpr, ref emitsExpr, ref optionsExpr, ref usesMergeDefaults);
-                    break;
-            }
-        }
-
-        var body = ApplyEdits(setup, edits);
-
-        var sb = new StringBuilder();
-
-        foreach (var importText in hoistedImports)
-        {
-            sb.Append(importText).Append('\n');
-        }
-
-        if (usesMergeDefaults)
-        {
-            sb.Append(MergeDefaultsHelper);
-        }
-
-        // An optional classic <script> contributes hoisted statements and a base
-        // options object that the setup component is spread on top of.
-        string? baseLocal = null;
-
-        if (!string.IsNullOrWhiteSpace(classic))
-        {
-            sb.Append(BuildClassicBase(classic!, out baseLocal));
-        }
-
-        // Register imported components the template uses so `resolveComponent`
-        // finds them (script-setup bindings are otherwise invisible to it).
-        var registered = renderComponents
-            .Select(VueTemplateCompiler.PascalName)
-            .Where(seenBindings.Contains)
-            .Distinct()
-            .ToList();
-
-        sb.Append("const ").Append(ComponentLocal).Append(" = {\n");
-
-        if (baseLocal is not null)
-        {
-            sb.Append("  ...").Append(baseLocal).Append(",\n");
-        }
-
-        if (optionsExpr is not null)
-        {
-            sb.Append("  ...(").Append(optionsExpr).Append("),\n");
-        }
-
-        if (registered.Count > 0)
-        {
-            sb.Append("  components: { ").Append(string.Join(", ", registered)).Append(" },\n");
-        }
-
-        if (propsExpr is not null)
-        {
-            sb.Append("  props: ").Append(propsExpr).Append(",\n");
-        }
-
-        if (emitsExpr is not null)
-        {
-            sb.Append("  emits: ").Append(emitsExpr).Append(",\n");
-        }
-
-        sb.Append("  setup(__props, __ctx) {\n");
-        sb.Append(body).Append('\n');
-        sb.Append("    return { ").Append(string.Join(", ", bindings)).Append(" };\n");
-        sb.Append("  }\n");
-        sb.Append("};\n");
-        return sb.ToString();
-    }
-
-    /// <summary>Hoists a classic script's statements and captures its default export
-    /// as a base options local that the setup component spreads over.</summary>
-    private static string BuildClassicBase(string classic, out string baseLocal)
-    {
-        baseLocal = "__sfc_base";
-        var module = Parser.ParseModule(classic, "sfc-classic.js", ScriptOptions);
-        var def = module.Body.OfType<ExportDefaultDeclaration>().FirstOrDefault();
-
-        if (def is null)
-        {
-            return $"{classic}\nconst {baseLocal} = {{}};\n";
-        }
-
-        var head = classic[..def.Start];
-        var tail = classic[def.End..];
-        var expr = classic[def.Declaration.Start..def.Declaration.End];
-        return $"{head}const {baseLocal} = {expr};{tail}\n";
-    }
-
-    private static void HandleMacroStatement(
-        string source, Statement statement, CallExpression call, List<Edit> edits,
-        ref string? propsExpr, ref string? emitsExpr, ref string? optionsExpr, ref bool usesMergeDefaults)
-    {
-        var name = (call.Callee as Identifier)?.Name;
-
-        switch (name)
-        {
-            case "defineOptions":
-                optionsExpr = ArgText(source, call, 0);
-                edits.Add(new Edit(statement.Start, statement.End, ""));
-                break;
-
-            case "defineExpose":
-                // Keep the call but retarget it to the setup context.
-                edits.Add(new Edit(call.Callee.Start, call.Callee.End, "__ctx.expose"));
-                break;
-
-            default:
-                RewriteMacroCall(source, call, edits, ref propsExpr, ref emitsExpr, ref usesMergeDefaults);
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Detects and rewrites a <c>defineProps</c> / <c>withDefaults</c> /
-    /// <c>defineEmits</c> call used as an initializer or bare expression: the call
-    /// is replaced with the value the macro yields at runtime and the props/emits
-    /// definitions are captured for the component options.
-    /// </summary>
-    private static void RewriteMacroCall(
-        string source, Expression? expression, List<Edit> edits,
-        ref string? propsExpr, ref string? emitsExpr, ref bool usesMergeDefaults)
-    {
-        if (expression is not CallExpression call || call.Callee is not Identifier callee)
-        {
-            return;
-        }
-
-        switch (callee.Name)
-        {
-            case "defineProps":
-                propsExpr = ArgText(source, call, 0) ?? "{}";
-                edits.Add(new Edit(call.Start, call.End, "__props"));
-                break;
-
-            case "withDefaults" when call.Arguments.Count > 0 && call.Arguments[0] is CallExpression inner:
-                var innerArg = ArgText(source, inner, 0) ?? "{}";
-                var defaults = ArgText(source, call, 1) ?? "{}";
-                propsExpr = $"__mergeDefaults({innerArg}, {defaults})";
-                usesMergeDefaults = true;
-                edits.Add(new Edit(call.Start, call.End, "__props"));
-                break;
-
-            case "defineEmits":
-                emitsExpr = ArgText(source, call, 0) ?? "[]";
-                edits.Add(new Edit(call.Start, call.End, "__ctx.emit"));
-                break;
-        }
-    }
-
-    private static string? ArgText(string source, CallExpression call, int index)
-        => index < call.Arguments.Count ? source[call.Arguments[index].Start..call.Arguments[index].End] : null;
-
-    /// <summary>Collects the identifier names bound by a (possibly destructuring)
-    /// binding target.</summary>
-    private static string ApplyEdits(string source, List<Edit> edits)
-    {
-        if (edits.Count == 0)
-        {
-            return source;
-        }
-
-        var sb = new StringBuilder(source.Length);
-        var cursor = 0;
-
-        foreach (var edit in edits.OrderBy(e => e.Start))
-        {
-            if (edit.Start < cursor)
-            {
-                continue; // skip overlapping edits defensively
-            }
-
-            sb.Append(source, cursor, edit.Start - cursor);
-            sb.Append(edit.Text);
-            cursor = edit.End;
-        }
-
-        sb.Append(source, cursor, source.Length - cursor);
-        return sb.ToString();
-    }
-
-    private const string MergeDefaultsHelper =
-        "function __mergeDefaults(raw, defaults) {\n" +
-        "  const props = Array.isArray(raw) ? raw.reduce((n, p) => (n[p] = {}, n), {}) : Object.assign({}, raw);\n" +
-        "  for (const key in defaults) {\n" +
-        "    const val = props[key];\n" +
-        "    if (val && typeof val === \"object\" && !Array.isArray(val)) val.default = defaults[key];\n" +
-        "    else props[key] = { type: val, default: defaults[key] };\n" +
-        "  }\n" +
-        "  return props;\n" +
-        "}\n";
 }

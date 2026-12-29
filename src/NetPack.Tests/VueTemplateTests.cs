@@ -148,9 +148,9 @@ public class VueTemplateTests
     [Fact]
     public async Task Falls_back_to_runtime_template_for_unsupported_constructs()
     {
-        // A custom directive is outside the supported subset -> runtime compilation.
+        // This is outside the supported subset -> runtime compilation.
         var output = await BundleVue(
-            "<template><div v-custom=\"x\">hi</div></template>",
+            "<template><div v-memo=\"[x]\">hi</div></template>",
             "<script setup>\nconst x = 1\n</script>");
 
         Assert.Contains(".template =", output);
@@ -223,5 +223,80 @@ public class VueTemplateTests
         Assert.Contains("pushScopeId(\"data-v-", output);
         Assert.Contains("popScopeId()", output);
         Assert.Contains(".__scopeId = \"data-v-", output);
+    }
+
+    // -- what used to be left to the runtime compiler -------------------------
+
+    [Theory]
+    [InlineData("{ id, name = other }", "({ id, name = _ctx.other }) =>", "id")]
+    [InlineData("({ id }, index)", "({ id }, index) =>", "id + index")]
+    [InlineData("([id, ...rest])", "([id, ...rest]) =>", "id + rest")]
+    [InlineData("(item, key, index)", "(item, key, index) =>", "item + key + index")]
+    public async Task Compiles_a_pattern_in_v_for(string alias, string expected, string expression)
+    {
+        var output = await BundleVue($"<template><i v-for=\"{alias} in items\">{{{{ {expression} }}}}</i></template>", "<script setup>\nconst items = []\n</script>");
+
+        Assert.Contains(".render = function", output);
+        Assert.Contains(expected, System.Text.RegularExpressions.Regex.Replace(output, @"\s+", " "));
+        Assert.Contains($"toDisplayString({expression})", output);
+    }
+
+    [Fact]
+    public async Task Merges_objects_in_the_given_order()
+    {
+        var output = await BundleVue("<template><a id=\"x\" v-bind=\"attrs\" v-on=\"handlers\" title=\"y\">a</a></template>");
+
+        Assert.Contains("_vue_mergeProps({ id: \"x\" }, _ctx.attrs, _vue_toHandlers(_ctx.handlers), { title: \"y\" })", System.Text.RegularExpressions.Regex.Replace(output, @"\s+", " "));
+    }
+
+    [Fact]
+    public async Task Keeps_static_and_dynamic_classes()
+    {
+        var output = await BundleVue("<template><a class=\"x\" :class=\"y\">a</a></template>");
+        Assert.Contains("_vue_mergeProps({ class: \"x\" }, { class: _ctx.y })", System.Text.RegularExpressions.Regex.Replace(output, @"\s+", " "));
+    }
+
+    [Fact]
+    public async Task Resolves_custom_directives()
+    {
+        var output = await BundleVue(
+            "<template><a v-focus v-tip:top.lazy=\"text\">a</a></template>",
+            "<script setup>\nconst vFocus = {}\nconst text = ''\n</script>");
+
+        Assert.Contains("const _directive_focus = _ctx.vFocus;", output);
+        Assert.Contains("const _directive_tip = _vue_resolveDirective(\"tip\");", output);
+        Assert.Contains("[_directive_tip, _ctx.text, \"top\", { lazy: true }]", System.Text.RegularExpressions.Regex.Replace(output, @"\s+", " "));
+    }
+
+    [Fact]
+    public async Task Passes_props_and_the_fallback_to_a_slot()
+    {
+        var output = await BundleVue("<template><div><slot name=\"a\" :first-item=\"x\">b</slot><slot>c</slot></div></template>");
+        output = System.Text.RegularExpressions.Regex.Replace(output, @"\s+", " ");
+
+        Assert.Contains("_vue_renderSlot(_ctx.$slots, \"a\", { firstItem: _ctx.x }, () => [\"b\"])", output);
+        Assert.Contains("_vue_renderSlot(_ctx.$slots, \"default\", {}, () => [\"c\"])", output);
+    }
+
+    [Fact]
+    public async Task The_runtime_compiler_finds_what_is_in_setup()
+    {
+        var output = await BundleVue(
+            "<template><my-widget v-memo=\"[]\" v-focus></my-widget></template>",
+            "<script setup>\nimport MyWidget from './MyWidget.vue'\nconst vFocus = {}\n</script>",
+            ("MyWidget.vue", "<template><span>w</span></template>"));
+
+        Assert.Contains("components: { MyWidget }", output);
+        Assert.Contains("__sfc_main.directives = { ...__sfc_main.directives, focus: vFocus }", System.Text.RegularExpressions.Regex.Replace(output, @"\s+", " ").Replace("\"focus\"", "focus"));
+    }
+
+    [Fact]
+    public async Task Style_modules_provide_their_classes()
+    {
+        var output = await BundleVue(
+            "<template><p :class=\"$style.a\">x</p></template>\n<style module>.a { color: red }</style>\n<style module=\"other\">.b { color: blue }</style>");
+
+        Assert.Matches("""__cssModules = \{\s*"?\$style"?: \{\s*"?a"?: "a_\w+"\s*\},\s*"?other"?: \{\s*"?b"?: "b_\w+"\s*\}""", output);
+        Assert.Matches(@"\.a_\w+", output);
     }
 }

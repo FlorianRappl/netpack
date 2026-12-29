@@ -45,7 +45,7 @@ public static class VueExpression
         }
 
         var module = Parser.ParseModule($"({trimmed})", "expr.js",
-            new ParserOptions { Tolerant = true, TypeScript = false, Jsx = false });
+            new ParserOptions { Tolerant = true, TypeScript = true, Jsx = false });
 
         if (module.Diagnostics.Count > 0 || module.Body.Count == 0 || module.Body[0] is not ExpressionStatement statement)
         {
@@ -56,6 +56,36 @@ public static class VueExpression
         var scope = new HashSet<string>(locals);
         var rewritten = Rewrite(root, scope);
         return JsPrinter.Print(rewritten).Trim();
+    }
+
+    /// <summary>
+    /// Rewrites the parameters that a template declares (<c>v-for</c>, <c>v-slot</c>), whose
+    /// default values are expressions, too. Returns them in parentheses, together with
+    /// everything that is a local variable from there on.
+    /// </summary>
+    public static (string Parameters, IReadOnlySet<string> Locals) Parameters(string parameters, IReadOnlySet<string> locals)
+    {
+        const string body = "0";
+        var module = Parser.ParseModule($"({parameters}) => {body}", "expr.js",
+            new ParserOptions { Tolerant = true, TypeScript = true, Jsx = false });
+
+        if (module.Diagnostics.Count > 0 || module.Body is not [ExpressionStatement { Expression: ArrowFunctionExpression arrow }])
+        {
+            throw new VueTemplateException($"cannot parse parameters: {parameters}");
+        }
+
+        var inner = new HashSet<string>(locals);
+
+        foreach (var parameter in arrow.Parameters)
+        {
+            BindingNames.Collect(parameter.Pattern, inner);
+        }
+
+        RewriteArrow(arrow, [.. locals]);
+        var text = JsPrinter.Print(arrow).Trim();
+        var end = text.LastIndexOf("=>", System.StringComparison.Ordinal);
+        var result = text[..end].Trim();
+        return (result.StartsWith('(') ? result : $"({result})", inner);
     }
 
     private static Expression Rewrite(Expression node, HashSet<string> scope)

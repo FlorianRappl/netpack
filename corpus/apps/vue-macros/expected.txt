@@ -1,0 +1,9 @@
+A <10> false none no kind
+B <1> true x+y large
+B <2> true x+y large | change 7
+start Jane trim default
+changed! / Joe
+rgb(1, 2, 3) rgb(4, 5, 6) plain box_ dark_
+a b 1 local GLOBAL arg x,y 01one,12two
+one3!two3!emptyslotnone yes
+some

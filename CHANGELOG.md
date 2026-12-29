@@ -24,6 +24,8 @@ All notable changes to **netpack** are documented here. The format is based on [
 - `import.meta.glob` with the options `eager`, `import`, `query`, and `exhaustive`, as in Vite. `?raw` and `?url` work for ordinary imports, too (#39).
 - `--sourcemap` accepts `linked` (as before), `inline`, and `external`, and `--sources-content=false` leaves the original code out of the source maps (#40).
 - `--drop console` and `--drop debugger` leave out the calls of `console` and the `debugger` statements (#41).
+- Vue: `defineProps<T>()` and `defineEmits<T>()` with types of the same file, `defineModel`, `defineSlots`, and `<style module>`. What cannot be compiled is a build error instead of a component without props (#46).
+- Vue: custom directives, `v-bind="object"`, `v-on="object"`, and destructuring in `v-for` are compiled to the render function (#46).
 - `bundle --outfile` chooses the file for a script or stylesheet, instead of a directory. In the library this is `Bundler.WriteToFileAsync` (#42).
 
 ### Changed
@@ -50,6 +52,9 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Watch mode and dev server: the memory in use kept growing with each rebuild.
 - Watch mode and dev server: a new file that matches a context import, e.g. `` import(`./locales/${lang}.js`) ``, leads to a rebuild (#39).
 - LESS: `@import` and `url()` are relative to the stylesheet.
+- Vue: components with a template that is compiled in the browser stayed empty, as neither the compiler nor the components of `<script setup>` were available (#46).
+- Vue: a static `class` or `style` was lost next to a dynamic one, inline arrow functions were never called as event handlers, and slots neither had props nor a default content (#46).
+- Vue: the names of props and events in a template keep their case, e.g. `v-model:firstName` (#46).
 - Nested CSS: rules that start with the name of an element (`a:hover { }`) and declarations in a nested `@container`, `@layer`, `@scope`, or `@starting-style` were lost, `> .b` applied to all descendants, and declarations after a nested rule were moved in front of it.
 
 ## [0.10.0] — 2026-12-28

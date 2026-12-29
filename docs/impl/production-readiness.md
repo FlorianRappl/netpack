@@ -36,6 +36,7 @@ And there are complete applications:
 | --- | --- |
 | `corpus/apps/react` | React 18, `react-router-dom` with a lazy page, MUI with Emotion, `tsconfig.json` paths, the automatic JSX runtime |
 | `corpus/apps/vue` | Vue 3 components with `<script setup lang="ts">` and scoped styles, `vue-router` with a lazy page, `pinia`, `element-plus` with its stylesheet |
+| `corpus/apps/vue-macros` | the macros of `<script setup lang="ts">` with types and models, `<style module>`, custom directives, and a template that is compiled in the browser |
 | `corpus/apps/decorators` | `class-validator` and `class-transformer`, i.e. `experimentalDecorators` with `emitDecoratorMetadata` |
 | `corpus/pnpm` | React 19 and `antd`, installed by pnpm: links to a store, where a package sees nothing but its own dependencies |
 
@@ -59,9 +60,8 @@ a failure.
 does not load module scripts by itself. The applications are bundled for production only, i.e.
 the dev server with hot reloading is not covered.
 
-**Known gaps** that the applications work around, both about the native compiler for Vue:
+**Known gap** that the applications work around, about the native compiler for Vue:
 
-- `defineProps<{ … }>()` without a runtime argument does not declare any props (documented).
 - As a template is parsed as HTML, the `/` of a self-closing component has no meaning:
   `<my-input /><p>…</p>` puts the paragraph into the slot of the component, without a message.
 

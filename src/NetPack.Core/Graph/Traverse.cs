@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AngleSharp;
 using AngleSharp.Css.Parser;
 using AngleSharp.Text;
@@ -2274,8 +2275,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private async Task ProcessVue(Node current, byte[] bytes, Bundle bundle)
     {
-        using var stream = new MemoryStream(bytes);
-        var document = await _browser.OpenAsync(res => res.Content(stream));
+        var text = DecodeText(bytes);
+        using var document = ParseVue(text);
 
         // querySelectorAll does not descend into <template> content (it lives in a
         // separate fragment), so tags nested in the template are not seen as blocks.
@@ -2293,12 +2294,26 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var scriptSetup = await ReadVueBlock(current, setupEl, isTemplate: false);
 
         var styles = new List<VueStyleBlock>();
+        var styleModules = new Dictionary<string, Dictionary<string, string>>();
 
         foreach (var styleEl in styleEls)
         {
             var css = await ReadVueBlock(current, styleEl, isTemplate: false) ?? "";
             css = await PreprocessVueStyle(css, current.FileName, styleEl.GetAttribute("lang"));
             var scoped = styleEl.HasAttribute("scoped");
+
+            if (styleEl.GetAttribute("module") is { } moduleName)
+            {
+                // Several blocks may contribute to the same name.
+                var name = moduleName.Length > 0 ? moduleName : "$style";
+                var classes = styleModules.GetValueOrDefault(name) ?? (styleModules[name] = []);
+                (var map, css) = CssModules.Rewrite(CssWriter.Parse(css), relative, hashClasses: true);
+
+                foreach (var (original, hashed) in map)
+                {
+                    classes[original] = hashed;
+                }
+            }
 
             if (scoped && css.Length > 0)
             {
@@ -2315,6 +2330,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         string? renderBody = null;
         IReadOnlyCollection<string> renderHelpers = [];
         IReadOnlyCollection<string> renderComponents = [];
+        IReadOnlyCollection<string> renderDirectives = [];
+        string? runtimeCompiler = null;
 
         if (templateInfo is { } info)
         {
@@ -2324,10 +2341,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 renderBody = render.Body;
                 renderHelpers = render.Helpers;
                 renderComponents = render.Components;
+                renderDirectives = render.Directives;
             }
             catch (VueTemplateException)
             {
                 templateMarkup = info.Markup;
+                (renderComponents, renderDirectives) = VueTemplateCompiler.FindReferences(info.Nodes);
+                runtimeCompiler = await FindVueCompiler(current);
             }
         }
 
@@ -2337,6 +2357,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             RenderBody = renderBody,
             RenderHelpers = renderHelpers,
             RenderComponents = renderComponents,
+            RenderDirectives = renderDirectives,
+            RuntimeCompiler = runtimeCompiler,
+            TemplateNames = setupEl?.GetAttribute("lang") is "ts" or "tsx" ? FindNames(templateInfo?.Markup ?? "") : null,
+            StyleModules = styleModules,
             Script = script,
             ScriptSetup = scriptSetup,
             Styles = styles,
@@ -2344,9 +2368,74 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             ScopeId = scopeId,
         };
 
-        var source = VueSfc.Generate(descriptor);
+        var source = "export default {};";
+        var warnings = new List<VueSfcException>();
+
+        try
+        {
+            source = VueSfc.Generate(descriptor, warnings);
+        }
+        catch (VueSfcException ex)
+        {
+            await ReportVue(DiagnosticSeverity.Error, ex);
+        }
+
+        foreach (var warning in warnings)
+        {
+            await ReportVue(DiagnosticSeverity.Warning, warning);
+        }
+
         var fragment = await ParseJsModule(bundle, current, source);
         _context.JsFragments.TryAdd(current, fragment);
+
+        async Task ReportVue(DiagnosticSeverity severity, VueSfcException ex)
+        {
+            var element = ex.Script == scriptSetup ? setupEl : classicEl;
+            var file = element?.GetAttribute("src") is { Length: > 0 } src ? await Resolve(current.ParentDir, src) : current.FileName;
+            var content = file == current.FileName ? text : await File.ReadAllTextAsync(file);
+            // The parser for HTML has made this of the line breaks, too.
+            var before = content.ReplaceLineEndings("\n");
+            var start = before.IndexOf(ex.Script.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+            before = before[..Math.Max(0, start)] + ex.Script[..ex.Offset];
+            var message = new BuildMessage(severity, ex.Message, file, before.Count(m => m == '\n') + 1, before.Length - before.LastIndexOf('\n'));
+            Report(message, message.ToString());
+        }
+    }
+
+    /// <summary>
+    /// Parses a single-file component as HTML, apart from the names of the attributes. These are
+    /// usually lowercase, which would make <c>v-model:firstName</c> refer to another prop.
+    /// </summary>
+    private AngleSharp.Html.Dom.IHtmlDocument ParseVue(string text)
+        => new AngleSharp.Html.Parser.HtmlParser(new() { IsPreservingAttributeNames = true }, _browser).ParseDocument(text);
+
+    /// <summary>
+    /// The usual build of Vue for bundlers does not have the compiler for templates. There is a
+    /// second one that adds it to the same runtime. On Node it is always there. Null is returned
+    /// if it is not up to the bundle to provide Vue.
+    /// </summary>
+    private async Task<string?> FindVueCompiler(Node current)
+    {
+        const string name = "vue/dist/vue.esm-bundler.js";
+        var isBundled = _context.Platform.UseBrowserField && !_context.ExternalPackages && !_context.Externals.Contains("vue") && !_context.Shared.Contains("vue");
+        return isBundled && await ResolveFromNodeModules(current.ParentDir, name) is not null ? name : null;
+    }
+
+    /// <summary>Lists everything in a template that could be the name of a variable. Tags and
+    /// directives refer to one, too (<c>my-item</c> to <c>MyItem</c>).</summary>
+    private static HashSet<string> FindNames(string template)
+    {
+        var names = new HashSet<string>();
+
+        foreach (var match in Regex.EnumerateMatches(template, @"[\w$-]+"))
+        {
+            var name = template.Substring(match.Index, match.Length);
+            names.Add(VueTemplateCompiler.Camelize(name));
+            names.Add(VueTemplateCompiler.PascalName(name));
+            names.UnionWith(name.Split('-')); // `a-b` is a subtraction as well
+        }
+
+        return names;
     }
 
     /// <summary>
@@ -2368,9 +2457,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         {
             var path = await Resolve(current.ParentDir, src);
             var text = await File.ReadAllTextAsync(path);
-            using var s = new MemoryStream(Encoding.UTF8.GetBytes(text));
-            var doc = await _browser.OpenAsync(res => res.Content(s));
-            var body = doc.Body;
+            var body = ParseVue(text).Body;
             var nodes = body?.ChildNodes.ToList() ?? new List<AngleSharp.Dom.INode>();
             return (nodes, (body?.InnerHtml ?? text).Trim());
         }

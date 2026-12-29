@@ -17,6 +17,9 @@ public sealed class VueRenderResult
 
     /// <summary>Component tag names to resolve via <c>resolveComponent</c>.</summary>
     public IReadOnlyCollection<string> Components { get; init; } = [];
+
+    /// <summary>Names of the directives to resolve via <c>resolveDirective</c>.</summary>
+    public IReadOnlyCollection<string> Directives { get; init; } = [];
 }
 
 /// <summary>
@@ -25,7 +28,7 @@ public sealed class VueRenderResult
 /// (<c>h</c>, <c>toDisplayString</c>, <c>renderList</c>, …). Supported constructs
 /// cover interpolation, <c>v-bind</c>/<c>v-on</c>, <c>v-if</c>/<c>v-else-if</c>/
 /// <c>v-else</c>, <c>v-for</c>, <c>v-show</c>/<c>v-html</c>/<c>v-text</c>,
-/// <c>v-model</c>, components, slots and <c>&lt;slot&gt;</c> outlets. Anything
+/// <c>v-model</c>, custom directives, components, slots and <c>&lt;slot&gt;</c> outlets. Anything
 /// outside the subset raises <see cref="VueTemplateException"/> so the caller can
 /// fall back to Vue's runtime compiler.
 /// </summary>
@@ -37,8 +40,62 @@ public static class VueTemplateCompiler
     {
         var compiler = new Compiler();
         var body = compiler.CompileRoot(roots);
-        return new VueRenderResult { Body = body, Helpers = compiler.HelperNames, Components = compiler.ComponentNames };
+        return new VueRenderResult { Body = body, Helpers = compiler.HelperNames, Components = compiler.ComponentNames, Directives = compiler.DirectiveNames };
     }
+
+    /// <summary>Lists the components and directives of a template that is not compiled here.
+    /// They have to be known nevertheless, as a compiler at runtime only finds them if they
+    /// are registered.</summary>
+    internal static (IReadOnlyCollection<string> Components, IReadOnlyCollection<string> Directives) FindReferences(IEnumerable<INode> roots)
+    {
+        var components = new SortedSet<string>(System.StringComparer.Ordinal);
+        var directives = new SortedSet<string>(System.StringComparer.Ordinal);
+        var pending = new Stack<INode>(roots);
+
+        while (pending.TryPop(out var node))
+        {
+            if (node is IElement element)
+            {
+                if (!NativeTags.Contains(element.LocalName) && element.LocalName is not ("slot" or "template" or "component"))
+                {
+                    components.Add(element.LocalName);
+                }
+
+                foreach (var attribute in element.Attributes)
+                {
+                    if (GetCustomDirective(attribute.Name) is { } name)
+                    {
+                        directives.Add(name);
+                    }
+                }
+            }
+
+            foreach (var child in node is AngleSharp.Html.Dom.IHtmlTemplateElement template ? template.Content.ChildNodes : node.ChildNodes)
+            {
+                pending.Push(child);
+            }
+        }
+
+        return (components, directives);
+    }
+
+    private static string? GetCustomDirective(string attribute)
+    {
+        if (!attribute.StartsWith("v-", System.StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var name = attribute[2..].Split(':', '.')[0];
+        return name.Length == 0 || BuiltInDirectives.Contains(name) ? null : name;
+    }
+
+    private static readonly HashSet<string> BuiltInDirectives =
+        ["bind", "cloak", "else", "else-if", "for", "html", "if", "is", "memo", "model", "on", "once", "pre", "show", "slot", "text"];
+
+    /// <summary>The variable in <c>&lt;script setup&gt;</c> that is available as a directive
+    /// (<c>vFocus</c> for <c>v-focus</c>).</summary>
+    public static string DirectiveLocal(string name) => Camelize($"v-{name}");
 
     /// <summary>A component tag's canonical PascalCase name (<c>my-widget</c> → <c>MyWidget</c>).</summary>
     public static string PascalName(string tag) => Capitalize(Camelize(tag));
@@ -58,9 +115,11 @@ public static class VueTemplateCompiler
 
         private readonly HashSet<string> _helpers = [];
         private readonly HashSet<string> _components = [];
+        private readonly HashSet<string> _directives = [];
 
         public IReadOnlyCollection<string> HelperNames => _helpers;
         public IReadOnlyCollection<string> ComponentNames => _components;
+        public IReadOnlyCollection<string> DirectiveNames => _directives;
 
         private string Use(string helper)
         {
@@ -214,16 +273,10 @@ public static class VueTemplateCompiler
         {
             if (HasAttr(element, "v-for"))
             {
-                var (vars, list) = ParseFor(Attr(element, "v-for")!);
-                var inner = new HashSet<string>(locals);
-
-                foreach (var name in vars)
-                {
-                    inner.Add(name);
-                }
-
+                var (alias, list) = ParseFor(Attr(element, "v-for")!);
+                var (parameters, inner) = VueExpression.Parameters(alias, locals);
                 var core = CompileElementCore(element, inner);
-                var renderList = $"{Use("renderList")}({VueExpression.Prefix(list, locals)}, ({string.Join(", ", vars)}) => {core})";
+                var renderList = $"{Use("renderList")}({VueExpression.Prefix(list, locals)}, {parameters} => {core})";
                 return $"{Use("h")}({Use("Fragment")}, null, {renderList})";
             }
 
@@ -267,7 +320,7 @@ public static class VueTemplateCompiler
                 typeExpr = isComponent ? ComponentRef(tag) : Json(tag);
             }
 
-            var props = new List<string>();
+            var props = new PropList();
             var directives = new List<string>();
             string? textChild = null;
             var vModel = default((string Directive, string Expr, string? Mods)?);
@@ -299,7 +352,7 @@ public static class VueTemplateCompiler
                 };
             }
 
-            var propsArg = props.Count == 0 ? "null" : $"{{ {string.Join(", ", props)} }}";
+            var propsArg = PrintProps(props, "null");
 
             var vnode = childrenArg is null
                 ? $"{Use("h")}({typeExpr}, {propsArg})"
@@ -324,7 +377,7 @@ public static class VueTemplateCompiler
 
         private void ApplyAttribute(
             IElement element, bool isComponent, IAttr attr, IReadOnlySet<string> locals,
-            List<string> props, List<string> directives, ref string? textChild,
+            PropList props, List<string> directives, ref string? textChild,
             ref (string Directive, string Expr, string? Mods)? vModel)
         {
             var name = attr.Name;
@@ -349,7 +402,7 @@ public static class VueTemplateCompiler
                     return;
 
                 case "v-html":
-                    props.Add($"innerHTML: {VueExpression.Prefix(value, locals)}");
+                    props.Add("innerHTML", VueExpression.Prefix(value, locals));
                     return;
 
                 case "v-text":
@@ -357,15 +410,20 @@ public static class VueTemplateCompiler
                     return;
 
                 case "ref":
-                    props.Add($"ref: {Json(value)}");
+                    props.Add("ref", Json(value));
                     return;
 
                 case "key":
-                    props.Add($"key: {Json(value)}");
+                    props.Add("key", Json(value));
                     return;
 
                 case "v-bind":
-                    throw new VueTemplateException("v-bind=\"object\" is not supported");
+                    props.Spread(VueExpression.Prefix(value, locals));
+                    return;
+
+                case "v-on":
+                    props.Spread($"{Use("toHandlers")}({VueExpression.Prefix(value, locals)})");
+                    return;
             }
 
             if (name == "v-model" || name.StartsWith("v-model:", System.StringComparison.Ordinal)
@@ -387,7 +445,7 @@ public static class VueTemplateCompiler
             {
                 var raw = name.StartsWith('@') ? name[1..] : name["v-on:".Length..];
                 var (key, handler) = CompileEventBinding(raw, value, locals);
-                props.Add($"{key}: {handler}");
+                props.Add(key, handler);
                 return;
             }
 
@@ -396,13 +454,96 @@ public static class VueTemplateCompiler
                 return; // handled by the component-slot path
             }
 
+            if (GetCustomDirective(name) is { } directive)
+            {
+                directives.Add(CompileDirective(name["v-".Length..], directive, value, locals));
+                return;
+            }
+
             if (name.StartsWith("v-", System.StringComparison.Ordinal))
             {
-                throw new VueTemplateException($"custom directive {name} is not supported");
+                throw new VueTemplateException($"{name} is not supported");
             }
 
             // Plain static attribute.
-            props.Add($"{PropKey(name)}: {Json(value)}");
+            props.Add(PropKey(name), Json(value));
+        }
+
+        /// <summary>Compiles <c>v-name:argument.modifier="value"</c> to the entry for
+        /// <c>withDirectives</c>.</summary>
+        private string CompileDirective(string raw, string name, string value, IReadOnlySet<string> locals)
+        {
+            var rest = raw[name.Length..];
+            var argument = "void 0";
+
+            if (rest.StartsWith(':'))
+            {
+                if (rest.StartsWith(":["))
+                {
+                    throw new VueTemplateException($"dynamic argument in v-{raw} is not supported");
+                }
+
+                var dot = rest.IndexOf('.');
+                argument = Json(dot < 0 ? rest[1..] : rest[1..dot]);
+                rest = dot < 0 ? "" : rest[dot..];
+            }
+
+            _directives.Add(name);
+            _helpers.Add("resolveDirective");
+            var modifiers = string.Join(", ", SplitModifiers(rest).Select(m => $"{PropKey(m)}: true"));
+            var expression = string.IsNullOrWhiteSpace(value) ? "void 0" : VueExpression.Prefix(value, locals);
+            return $"[_directive_{Sanitize(name)}, {expression}, {argument}, {{ {modifiers} }}]";
+        }
+
+        /// <summary>
+        /// What an element is created with. Usually this is an object literal. An object that
+        /// is only known at runtime, or something that is given twice, such as the static and
+        /// the dynamic classes, has to be merged with it.
+        /// </summary>
+        private sealed class PropList
+        {
+            private readonly List<string> _parts = [];
+            private readonly List<(string Key, string Value)> _current = [];
+
+            public void Add(string key, string value)
+            {
+                if ((key is "class" or "style" || IsHandler(key)) && _current.Any(m => m.Key == key))
+                {
+                    Flush();
+                }
+
+                _current.Add((key, value));
+            }
+
+            public void Spread(string expression)
+            {
+                Flush();
+                _parts.Add(expression);
+            }
+
+            public IReadOnlyList<string> GetParts(out bool isLiteral)
+            {
+                isLiteral = _parts.Count == 0;
+                Flush();
+                return _parts;
+            }
+
+            private static bool IsHandler(string key) => key.TrimStart('"').StartsWith("on", System.StringComparison.Ordinal);
+
+            private void Flush()
+            {
+                if (_current.Count > 0)
+                {
+                    _parts.Add($"{{ {string.Join(", ", _current.Select(m => $"{m.Key}: {m.Value}"))} }}");
+                    _current.Clear();
+                }
+            }
+        }
+
+        private string PrintProps(PropList props, string empty)
+        {
+            var parts = props.GetParts(out var isLiteral);
+            return parts.Count == 0 ? empty : isLiteral ? parts[0] : $"{Use("mergeProps")}({string.Join(", ", parts)})";
         }
 
         private string? DynamicIs(IElement element, IReadOnlySet<string> locals)
@@ -425,7 +566,7 @@ public static class VueTemplateCompiler
 
         // -- v-bind (:) with modifiers ----------------------------------------
 
-        private void ApplyBind(string raw, string value, IReadOnlySet<string> locals, List<string> props)
+        private void ApplyBind(string raw, string value, IReadOnlySet<string> locals, PropList props)
         {
             var dot = raw.IndexOf('.');
             var key = dot < 0 ? raw : raw[..dot];
@@ -442,7 +583,7 @@ public static class VueTemplateCompiler
                 };
             }
 
-            props.Add($"{PropKey(key)}: {VueExpression.Prefix(value, locals)}");
+            props.Add(PropKey(key), VueExpression.Prefix(value, locals));
         }
 
         // -- v-on (@) with modifiers ------------------------------------------
@@ -535,7 +676,7 @@ public static class VueTemplateCompiler
 
         private (string Directive, string Expr, string? Mods)? BuildVModel(
             IElement element, bool isComponent, string arg, List<string> modifiers,
-            string value, IReadOnlySet<string> locals, List<string> props)
+            string value, IReadOnlySet<string> locals, PropList props)
         {
             var bound = VueExpression.Prefix(value, locals);
             var setter = $"$event => (({bound}) = $event)";
@@ -543,16 +684,16 @@ public static class VueTemplateCompiler
                 ? $"{{ {string.Join(", ", modifiers.Select(m => $"{m}: true"))} }}"
                 : null;
 
-            props.Add($"{EventKey("update:" + arg)}: {setter}");
+            props.Add(EventKey("update:" + arg), setter);
 
             if (isComponent)
             {
                 // Component v-model: a prop + update handler (+ modifiers prop), no directive.
-                props.Add($"{PropKey(arg)}: {bound}");
+                props.Add(PropKey(arg), bound);
 
                 if (modsObject is not null)
                 {
-                    props.Add($"{PropKey(ModifiersProp(arg))}: {modsObject}");
+                    props.Add(PropKey(ModifiersProp(arg)), modsObject);
                 }
 
                 return null;
@@ -596,10 +737,32 @@ public static class VueTemplateCompiler
 
         private string CompileSlotOutlet(IElement element, IReadOnlySet<string> locals)
         {
-            var slotName = Attr(element, "name") is { } n ? Json(n) : "\"default\"";
+            var slotName = "\"default\"";
+            var props = new PropList();
+            var directives = new List<string>();
+            string? textChild = null;
+            var vModel = default((string Directive, string Expr, string? Mods)?);
+
+            // Everything but the name is available to the content of the slot.
+            foreach (var attr in element.Attributes)
+            {
+                if (attr.Name is "name" or ":name" or "v-bind:name")
+                {
+                    slotName = attr.Name == "name" ? Json(attr.Value) : VueExpression.Prefix(attr.Value, locals);
+                }
+                else if (attr.Name.StartsWith(':') && !attr.Name.Contains('.'))
+                {
+                    props.Add(PropKey(Camelize(attr.Name[1..])), VueExpression.Prefix(attr.Value, locals));
+                }
+                else
+                {
+                    ApplyAttribute(element, true, attr, locals, props, directives, ref textChild, ref vModel);
+                }
+            }
+
             var fallback = CompileSiblings(element.ChildNodes.ToList(), locals);
             var fallbackArg = fallback.Count > 0 ? $", () => [{string.Join(", ", fallback)}]" : "";
-            return $"{Use("renderSlot")}({CtxLocal}.$slots, {slotName}{fallbackArg})";
+            return $"{Use("renderSlot")}({CtxLocal}.$slots, {slotName}, {PrintProps(props, "{}")}{fallbackArg})";
         }
 
         private string? CompileSlots(IElement component, IReadOnlySet<string> locals)
@@ -643,18 +806,15 @@ public static class VueTemplateCompiler
             foreach (var (name, binding, nodes) in named)
             {
                 var inner = locals;
-                var param = "";
+                var parameters = "()";
 
                 if (binding is not null)
                 {
-                    var scope = new HashSet<string>(locals);
-                    CollectBindingNames(binding, scope);
-                    inner = scope;
-                    param = binding;
+                    (parameters, inner) = VueExpression.Parameters(binding, locals);
                 }
 
                 var kids = CompileSiblings(nodes, inner);
-                entries.Add($"{PropKey(name)}: {Use("withCtx")}(({param}) => [{string.Join(", ", kids)}])");
+                entries.Add($"{PropKey(name)}: {Use("withCtx")}({parameters} => [{string.Join(", ", kids)}])");
             }
 
             return entries.Count == 0 ? null : $"{{ {string.Join(", ", entries)} }}";
@@ -687,9 +847,9 @@ public static class VueTemplateCompiler
 
         private string CompileHandler(string value, IReadOnlySet<string> locals)
         {
-            // A bare method path (`onClick="submit"` / `"user.save"`) is passed as a
-            // function reference; anything else becomes an inline `$event => (…)`.
-            if (Regex.IsMatch(value.Trim(), @"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\])*$"))
+            // A bare method path (`onClick="submit"` / `"user.save"`) or a function is passed
+            // as it is; anything else becomes an inline `$event => (…)`.
+            if (Regex.IsMatch(value.Trim(), @"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\])*$|^(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>"))
             {
                 return VueExpression.Prefix(value, locals);
             }
@@ -705,7 +865,8 @@ public static class VueTemplateCompiler
             return "_component_" + Sanitize(tag);
         }
 
-        private static (List<string> Vars, string List) ParseFor(string expression)
+        // The alias is what the parameters of a function are: `(item, index)`, `{ id, name }`.
+        private static (string Alias, string List) ParseFor(string expression)
         {
             var match = Regex.Match(expression.Trim(), @"^\s*(.*?)\s+(?:in|of)\s+(.*)$", RegexOptions.Singleline);
 
@@ -722,22 +883,7 @@ public static class VueTemplateCompiler
                 lhs = lhs[1..^1];
             }
 
-            var vars = lhs.Split(',').Select(v => v.Trim()).Where(v => v.Length > 0).ToList();
-
-            if (vars.Any(v => !Regex.IsMatch(v, @"^[A-Za-z_$][\w$]*$")))
-            {
-                throw new VueTemplateException($"destructuring v-for is not supported: {expression}");
-            }
-
-            return (vars, rhs);
-        }
-
-        private static void CollectBindingNames(string binding, HashSet<string> names)
-        {
-            foreach (Match m in Regex.Matches(binding, @"[A-Za-z_$][\w$]*"))
-            {
-                names.Add(m.Value);
-            }
+            return (lhs, rhs);
         }
 
         private static bool IsComponent(string tag) => !NativeTags.Contains(tag);
