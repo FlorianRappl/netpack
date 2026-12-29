@@ -131,7 +131,7 @@ public class ServeCommand : ICommand
         {
             IsOptimizing = Minify,
             IsReloading = true,
-            WithSourceMaps = true,
+            SourceMaps = SourceMapMode.Linked,
             Banner = Banner,
             Licenses = BundleCommand.ParseLicenses(Licenses),
             EnableModulePreload = Preload && !NoPreload,

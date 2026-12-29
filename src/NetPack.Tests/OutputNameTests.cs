@@ -14,7 +14,7 @@ public class OutputNameTests
 {
     private const string Page = """<!doctype html><html><head><title>x</title></head><body><script src="./app/index.js"></script><script src="./admin/index.js"></script></body></html>""";
 
-    private static BundleOptions Hashed(bool minify = false, bool maps = false)
+    private static BundleOptions Hashed(bool minify = false, SourceMapMode maps = SourceMapMode.None)
         => new() { EntryNames = "[name]-[hash]", Minify = minify, SourceMaps = maps };
 
     [Theory]
@@ -36,10 +36,12 @@ public class OutputNameTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task A_hash_covers_what_is_referenced(bool minify, bool maps)
+    [InlineData(false, SourceMapMode.None)]
+    [InlineData(true, SourceMapMode.None)]
+    [InlineData(true, SourceMapMode.Linked)]
+    [InlineData(true, SourceMapMode.Inline)]
+    [InlineData(true, SourceMapMode.External)]
+    public async Task A_hash_covers_what_is_referenced(bool minify, SourceMapMode maps)
     {
         using var project = new TestProject(
             ("index.html", """<!doctype html><html><head><title>x</title></head><body><script src="./main.js"></script><script src="./other.js"></script></body></html>"""),
@@ -74,9 +76,9 @@ public class OutputNameTests
             foreach (var (name, content) in files.Where(m => m.Key.EndsWith(".js", StringComparison.Ordinal)))
             {
                 Assert.DoesNotContain(content, c => c is >= '\uE000' and <= '\uF8FF'); // no placeholder is left
-                Assert.Equal(maps, files.ContainsKey($"{name}.map"));
+                Assert.Equal(maps is SourceMapMode.Linked or SourceMapMode.External, files.ContainsKey($"{name}.map"));
 
-                if (maps)
+                if (maps == SourceMapMode.Linked)
                 {
                     Assert.Contains($"sourceMappingURL={name}.map", content);
                 }

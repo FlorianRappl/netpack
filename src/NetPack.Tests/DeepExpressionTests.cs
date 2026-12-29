@@ -102,7 +102,7 @@ public class DeepExpressionTests
     {
         var file = name switch { "jsx" => "main.jsx", "types" => "main.ts", _ => "main.js" };
 
-        foreach (var options in new[] { new BundleOptions(), new BundleOptions { Minify = true, SourceMaps = true } })
+        foreach (var options in new[] { new BundleOptions(), new BundleOptions { Minify = true, SourceMaps = SourceMapMode.Linked } })
         {
             using var project = new TestProject((file, source));
             Assert.NotEmpty((await project.Bundle(file, options))["main.js"]);

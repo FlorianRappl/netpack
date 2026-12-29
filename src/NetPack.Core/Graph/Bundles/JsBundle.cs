@@ -104,17 +104,32 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
 
         StringBuilder code;
 
-        if (!options.WithSourceMaps)
+        if (options.SourceMaps == SourceMapMode.None)
         {
             code = ApplyPreamble(JsPrinter.PrintText(ast, printerOptions), options);
         }
         else
         {
-            var mapFile = $"{GetFileName()}.map";
-            var builder = new SourceMapBuilder(GetFileName(), _context.Root);
+            var isInline = options.SourceMaps == SourceMapMode.Inline;
+            // Within the bundle there is no need to say which one it belongs to. As the name
+            // may still change (see HashedNames) this would not even be possible.
+            var builder = new SourceMapBuilder(isInline ? null : GetFileName(), _context.Root, options.SourcesContent);
             code = ApplyPreamble(JsPrinter.PrintText(ast, printerOptions, builder), options, builder);
-            SourceMap = Encoding.UTF8.GetBytes(builder.ToJson());
-            code.Append("\n//# sourceMappingURL=").Append(mapFile).Append('\n');
+            var map = Encoding.UTF8.GetBytes(builder.ToJson());
+
+            if (isInline)
+            {
+                code.Append("\n//# sourceMappingURL=").Append(Helpers.ToDataUri(".json", map)).Append('\n');
+            }
+            else
+            {
+                SourceMap = map;
+
+                if (options.SourceMaps == SourceMapMode.Linked)
+                {
+                    code.Append("\n//# sourceMappingURL=").Append(GetFileName()).Append(".map\n");
+                }
+            }
         }
 
         VerifyOutput(code);

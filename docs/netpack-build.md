@@ -41,7 +41,7 @@ All options are MSBuild properties with sensible defaults:
 | `NetpackEntry` | — | entry file (enables the integration when set) |
 | `NetpackOutputDirectory` | `$(MSBuildProjectDirectory)/wwwroot` | output folder |
 | `NetpackMinify` | `true` | minify + tree-shake |
-| `NetpackSourceMaps` | `false` | emit source maps |
+| `NetpackSourceMaps` | `false` | emit source maps: `true` / `linked` / `inline` / `external` |
 | `NetpackFormat` | `esm` | `esm` / `cjs` / `umd` / `systemjs` |
 | `NetpackPlatform` | `web` | `web` / `node` / `deno` |
 | `NetpackEntryNames` | `[name]` | naming template, e.g. `[name]-[hash]` |

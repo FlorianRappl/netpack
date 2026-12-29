@@ -35,15 +35,39 @@ public enum ModuleFormat
     SystemJs,
 }
 
+/// <summary>Where the source map of a JavaScript bundle ends up.</summary>
+public enum SourceMapMode
+{
+    /// <summary>There is none (default).</summary>
+    None,
+
+    /// <summary>In a <c>.js.map</c> next to the bundle, which refers to it with a
+    /// <c>sourceMappingURL</c> comment.</summary>
+    Linked,
+
+    /// <summary>Within the bundle, as the data URI of the comment.</summary>
+    Inline,
+
+    /// <summary>In a <c>.js.map</c> the bundle does not mention, e.g. to upload it to an
+    /// error tracker without telling everyone about it.</summary>
+    External,
+}
+
 public record OutputOptions
 {
     public required bool IsOptimizing { get; init; }
 
     public required bool IsReloading { get; init; }
 
-    /// <summary>Emit a Source Map v3 next to each JS bundle and a
-    /// <c>sourceMappingURL</c> comment pointing at it.</summary>
-    public bool WithSourceMaps { get; init; }
+    /// <summary>Whether there is a Source Map v3 for each JS bundle, and where (the
+    /// <c>--sourcemap</c> option).</summary>
+    public SourceMapMode SourceMaps { get; init; }
+
+    /// <summary>
+    /// Puts the original code in the source maps, so that a debugger does not have to find
+    /// the files. Defaults to <c>true</c>. Disabled with <c>--sources-content=false</c>.
+    /// </summary>
+    public bool SourcesContent { get; init; } = true;
 
     /// <summary>The output module format each JS bundle is wrapped in
     /// (default <see cref="ModuleFormat.Esm"/>).</summary>

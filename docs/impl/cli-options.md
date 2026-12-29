@@ -34,8 +34,8 @@
 
 6. Optimization knobs: `--drop:console`/`--drop:debugger`, `--pure:FN`,
    `--tree-shaking=true|false`, `--keep-names`, `--ignore-annotations`.
-7. Source-map modes: `--sourcemap=linked|inline|external|both`,
-   `--sources-content=false` (currently boolean only).
+7. ~~Source-map modes~~ — **done** (`--sourcemap=linked|inline|external`,
+   `--sources-content=false`); only `both` is missing.
 8. `--splitting` + shared-chunk control (dynamic `import()` is recognized for
    tree-shaking but there's no explicit shared-chunk splitting/naming).
 9. JSX controls: `--jsx=automatic|transform`, `--jsx-import-source`, `--jsx-dev`,
@@ -92,5 +92,4 @@ Tier 2 batch (done): `--public-path`, `--conditions`, `--packages=external`, and
   the dev-server `FileWatcher` to rebuild+write on change, no HTTP server.
 
 Tests in `NetPack.Tests/CliOptionsTier2Tests.cs`; docs in
-`docs/other-features.md`. Remaining Tier 2: optimization knobs, source-map modes,
-splitting, JSX controls, `--outfile`/`--outbase`, richer `serve`.
+`docs/other-features.md`. Remaining Tier 2: optimization knobs, splitting, JSX controls, `--outfile`/`--outbase`, richer `serve`.

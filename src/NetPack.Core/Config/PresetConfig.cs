@@ -31,7 +31,10 @@ public class BasePresetConfig
 
     [JsonPropertyName("minify")] public bool? Minify { get; set; }
 
-    [JsonPropertyName("sourcemap")] public bool? SourceMap { get; set; }
+    /// <summary>A mode, or just <c>true</c> or <c>false</c>.</summary>
+    [JsonPropertyName("sourcemap"), JsonConverter(typeof(SwitchOrTextConverter))] public string? SourceMap { get; set; }
+
+    [JsonPropertyName("sourcesContent")] public bool? SourcesContent { get; set; }
 
     [JsonPropertyName("clean")] public bool? Clean { get; set; }
 
@@ -99,6 +102,33 @@ public sealed class PresetConfig : BasePresetConfig
     /// </summary>
     [JsonPropertyName("variants")]
     public Dictionary<string, BasePresetConfig>? Variants { get; set; }
+}
+
+/// <summary>
+/// Reads an option that is a switch, but also accepts further values. Either way it is what
+/// would be written behind the <c>=</c> on the command line.
+/// </summary>
+internal sealed class SwitchOrTextConverter : JsonConverter<string>
+{
+    public override string? Read(ref Utf8JsonReader reader, System.Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+    {
+        JsonTokenType.True => "true",
+        JsonTokenType.False => "false",
+        JsonTokenType.String => reader.GetString(),
+        _ => throw new JsonException(),
+    };
+
+    public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+    {
+        if (bool.TryParse(value, out var isOn))
+        {
+            writer.WriteBooleanValue(isOn);
+        }
+        else
+        {
+            writer.WriteStringValue(value);
+        }
+    }
 }
 
 /// <summary>The outcome of resolving a preset chain.</summary>

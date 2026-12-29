@@ -9,13 +9,14 @@ using NetPack.Syntax.Ast;
 /// Accumulates a Source Map v3 as the printer emits code. The printer calls
 /// <see cref="AddMapping"/> at each mappable node with the current generated
 /// position and the node's original position; segments are VLQ-encoded on the
-/// fly. <see cref="ToJson"/> renders the final map (including
+/// fly. <see cref="ToJson"/> renders the final map (by default including
 /// <c>sourcesContent</c>, so the original files do not need to be fetched).
 /// </summary>
 public sealed class SourceMapBuilder
 {
-    private readonly string _file;
+    private readonly string? _file;
     private readonly string _root;
+    private readonly bool _withContent;
     private readonly List<string> _sources = new();
     private readonly List<string> _sourcesContent = new();
     private readonly Dictionary<SourceFile, int> _sourceIndex = new(ReferenceComparer.Instance);
@@ -30,8 +31,9 @@ public sealed class SourceMapBuilder
     private int _mappedLine = -1;
     private int _mappedColumn = -1;
 
-    public SourceMapBuilder(string file, string root)
+    public SourceMapBuilder(string? file, string root, bool withContent = true)
     {
+        _withContent = withContent;
         _file = file;
         _root = root;
     }
@@ -124,12 +126,24 @@ public sealed class SourceMapBuilder
     public string ToJson()
     {
         var sb = new StringBuilder();
-        sb.Append("{\"version\":3,\"file\":");
-        JsonString(sb, _file);
-        sb.Append(",\"sourceRoot\":\"\",\"sources\":[");
+        sb.Append("{\"version\":3,");
+
+        if (_file is not null)
+        {
+            sb.Append("\"file\":");
+            JsonString(sb, _file);
+            sb.Append(',');
+        }
+
+        sb.Append("\"sourceRoot\":\"\",\"sources\":[");
         AppendStringArray(sb, _sources);
-        sb.Append("],\"sourcesContent\":[");
-        AppendStringArray(sb, _sourcesContent);
+
+        if (_withContent)
+        {
+            sb.Append("],\"sourcesContent\":[");
+            AppendStringArray(sb, _sourcesContent);
+        }
+
         sb.Append("],\"names\":[],\"mappings\":");
         JsonString(sb, _mappings.ToString());
         sb.Append('}');

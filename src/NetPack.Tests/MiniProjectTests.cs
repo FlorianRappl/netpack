@@ -61,7 +61,7 @@ internal sealed record MiniProject(string Name, bool IsCommonJs, IReadOnlyList<(
     {
         ["esm"] = new() { Platform = Platform.Node },
         ["esm-min"] = new() { Platform = Platform.Node, Minify = true },
-        ["esm-map"] = new() { Platform = Platform.Node, SourceMaps = true },
+        ["esm-map"] = new() { Platform = Platform.Node, SourceMaps = SourceMapMode.Linked },
         ["esm-hash"] = new() { Platform = Platform.Node, Minify = true, EntryNames = "[name]-[hash]" },
         ["esm-split"] = new() { Platform = Platform.Node, SplitChunks = new SplitChunksConfig { Chunks = "all", MinSize = 0 } },
         ["cjs"] = new() { Platform = Platform.Node, Format = ModuleFormat.CommonJs, PublicPath = "https://cdn.example.com/app" },

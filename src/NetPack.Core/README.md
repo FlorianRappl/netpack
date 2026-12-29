@@ -45,7 +45,7 @@ foreach (var file in result.Files)
 
 // …or straight to a directory
 await Bundler.WriteToDirectoryAsync("src/index.html", "dist",
-    new BundleOptions { Minify = true, SourceMaps = true });
+    new BundleOptions { Minify = true, SourceMaps = SourceMapMode.Linked });
 ```
 
 Both also accept a list of entry points, which share the chunks with common modules.
@@ -59,7 +59,8 @@ defaults:
 
 | Option | Purpose |
 | --- | --- |
-| `Minify`, `SourceMaps` | optimize for size; emit source maps |
+| `Minify` | optimize for size |
+| `SourceMaps`, `SourcesContent` | emit source maps (`Linked`, `Inline`, `External`), with or without the original code |
 | `Format` | `Esm` (default), `CommonJs`, `Umd`, `SystemJs` |
 | `Platform` | `Web` (default), `Node`, `Deno` |
 | `EntryNames` | naming template, e.g. `[name]-[hash]` for cache-busting |

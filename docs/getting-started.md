@@ -98,7 +98,8 @@ npx netpack bundle src/index.html
 | --- | --- | --- |
 | `--outdir <dir>` | `dist` | Where to write the output. |
 | `--minify` | off | Minify the emitted JS/CSS/HTML. |
-| `--sourcemap` | off | Emit a `.js.map` next to each JS bundle. |
+| `--sourcemap[=<mode>]` | off | Emit a source map for each JS bundle: `linked` (default if there is no mode), `inline`, or `external`. See [Source maps](./other-features.md#source-maps). |
+| `--sources-content=false` | on | Leave the original code out of the source maps. |
 | `--clean` | off | Delete `--outdir` before writing (refused if it contains the sources). |
 | `--target <targets>` | `esnext` | What the output has to run in, e.g. `es2020` or `chrome100,safari15`. Newer syntax is replaced. See [Target](./other-features.md#target---target). |
 | `--banner <text>` | — | Text placed on top of the entry JS bundle, followed by a newline. Empty banners are discarded. See [Banner](./other-features.md#banner---banner). |

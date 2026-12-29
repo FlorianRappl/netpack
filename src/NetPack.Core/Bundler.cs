@@ -16,8 +16,13 @@ public sealed record BundleOptions
     /// <summary>Optimize output for size (minify JS/CSS/HTML, tree-shake).</summary>
     public bool Minify { get; init; }
 
-    /// <summary>Emit a source map next to each JavaScript bundle.</summary>
-    public bool SourceMaps { get; init; }
+    /// <summary>Whether there is a source map for each JavaScript bundle, and where
+    /// (<c>--sourcemap</c>). By default there is none.</summary>
+    public SourceMapMode SourceMaps { get; init; }
+
+    /// <summary>Put the original code in the source maps (<c>--sources-content</c>).
+    /// Defaults to <c>true</c>.</summary>
+    public bool SourcesContent { get; init; } = true;
 
     /// <summary>The output module format for JS bundles (default ESM).</summary>
     public ModuleFormat Format { get; init; } = ModuleFormat.Esm;
@@ -112,7 +117,8 @@ public static class Bundler
     {
         IsOptimizing = options.Minify,
         IsReloading = false,
-        WithSourceMaps = options.SourceMaps,
+        SourceMaps = options.SourceMaps,
+        SourcesContent = options.SourcesContent,
         Format = options.Format,
         EntryNames = options.EntryNames,
         PublicPath = options.PublicPath,

@@ -24,8 +24,9 @@ public sealed class NetpackBundleTask : Task
     /// <summary>Optimize output for size (minify + tree-shake). Default true.</summary>
     public bool Minify { get; set; } = true;
 
-    /// <summary>Emit a source map next to each JavaScript bundle.</summary>
-    public bool SourceMaps { get; set; }
+    /// <summary>Source map of each JavaScript bundle: false (default), true or linked,
+    /// inline, external.</summary>
+    public string SourceMaps { get; set; } = "false";
 
     /// <summary>Output module format: esm (default), cjs, umd, systemjs.</summary>
     public string Format { get; set; } = "esm";
@@ -53,7 +54,7 @@ public sealed class NetpackBundleTask : Task
             var options = new BundleOptions
             {
                 Minify = Minify,
-                SourceMaps = SourceMaps,
+                SourceMaps = ParseSourceMaps(SourceMaps),
                 Format = ParseFormat(Format),
                 Platform = ParsePlatform(Platform),
                 EntryNames = EntryNames,
@@ -106,6 +107,15 @@ public sealed class NetpackBundleTask : Task
         "umd" => ModuleFormat.Umd,
         "system" or "systemjs" => ModuleFormat.SystemJs,
         _ => throw new InvalidOperationException($"Unknown format '{format}'. Available: esm, cjs, umd, systemjs."),
+    };
+
+    private static SourceMapMode ParseSourceMaps(string mode) => mode.ToLowerInvariant() switch
+    {
+        "false" or "none" or "" => SourceMapMode.None,
+        "true" or "linked" => SourceMapMode.Linked,
+        "inline" => SourceMapMode.Inline,
+        "external" => SourceMapMode.External,
+        _ => throw new InvalidOperationException($"Unknown source map mode '{mode}'. Available: linked, inline, external, none."),
     };
 
     // Fully qualified: the enum name collides with this task's `Platform` string

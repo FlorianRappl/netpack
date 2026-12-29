@@ -41,14 +41,21 @@ static class Arguments
     /// <summary>The options that go without a value.</summary>
     internal static readonly HashSet<string> Switches = new(StringComparer.Ordinal)
     {
-        "minify", "sourcemap", "clean", "watch", "clear-screen", "interactive",
-        "preload", "no-preload", "audit", "no-audit",
+        "minify", "clean", "watch", "clear-screen", "interactive",
+        "preload", "no-preload", "audit", "no-audit", "sources-content", "no-sources-content",
     };
 
     /// <summary>The switches that are on by default, i.e. have a <c>--no-…</c> form.</summary>
     internal static readonly HashSet<string> Defaults = new(StringComparer.Ordinal)
     {
-        "preload", "audit",
+        "preload", "audit", "sources-content",
+    };
+
+    /// <summary>The options that can be used like a switch, but also accept one of a few
+    /// values. Anything else that follows does not belong to them.</summary>
+    internal static readonly Dictionary<string, string[]> Modes = new(StringComparer.Ordinal)
+    {
+        ["sourcemap"] = ["true", "false", "linked", "inline", "external", "none"],
     };
 
     /// <summary>The commands that work with a single file (or folder).</summary>
@@ -104,6 +111,10 @@ static class Arguments
             {
                 var value = separator >= 0 ? args[i][(separator + 1)..] : HasValue(i) && bool.TryParse(args[i + 1], out _) ? args[++i] : null;
                 others.Add(bool.TryParse(value, out var isOn) && !isOn ? $"--no-{name}" : $"--{name}");
+            }
+            else if (separator < 0 && Modes.TryGetValue(name, out var modes))
+            {
+                others.Add($"--{name}={(HasValue(i) && modes.Contains(args[i + 1]) ? args[++i] : modes[0])}");
             }
             else if (separator < 0 && Switches.Contains(name) && HasValue(i) && bool.TryParse(args[i + 1], out var isSet))
             {

@@ -28,8 +28,14 @@ public class BundleCommand : ICommand
     [Option("minify", Default = false, HelpText = "Indicates if the generated files should be optimized for file size.")]
     public bool Minify { get; set; } = false;
 
-    [Option("sourcemap", Default = false, HelpText = "Emit a source map (.js.map) next to each JavaScript bundle.")]
-    public bool SourceMap { get; set; } = false;
+    [Option("sourcemap", Default = "false", HelpText = "Emit a source map for each JavaScript bundle: linked (a .js.map next to it, the default without a value), inline (within the bundle), or external (a .js.map that is not mentioned in the bundle).")]
+    public string SourceMap { get; set; } = "false";
+
+    [Option("sources-content", Default = true, HelpText = "Include the original code in the source maps (use --sources-content=false to leave it out).")]
+    public bool SourcesContent { get; set; } = true;
+
+    [Option("no-sources-content", HelpText = "Do not include the original code in the source maps.")]
+    public bool NoSourcesContent { get; set; } = false;
 
     [Option("clean", Default = false, HelpText = "Indicates if the output directory should be cleaned first.")]
     public bool Clean { get; set; } = false;
@@ -145,6 +151,15 @@ public class BundleCommand : ICommand
         return map;
     }
 
+    internal static SourceMapMode ParseSourceMap(string value) => value.ToLowerInvariant() switch
+    {
+        "false" or "none" => SourceMapMode.None,
+        "true" or "linked" or "" => SourceMapMode.Linked,
+        "inline" => SourceMapMode.Inline,
+        "external" => SourceMapMode.External,
+        _ => throw new InvalidOperationException($"Unknown --sourcemap '{value}'. Available: linked, inline, external, none."),
+    };
+
     internal static LicenseMode ParseLicenses(string value) => value.ToLowerInvariant() switch
     {
         "skip" or "none" or "" => LicenseMode.Skip,
@@ -218,7 +233,8 @@ public class BundleCommand : ICommand
         {
             IsOptimizing = Minify,
             IsReloading = false,
-            WithSourceMaps = SourceMap,
+            SourceMaps = ParseSourceMap(SourceMap),
+            SourcesContent = SourcesContent && !NoSourcesContent,
             Format = ParseFormat(Format),
             EntryNames = EntryNames,
             PublicPath = PublicPath,
@@ -307,11 +323,11 @@ public class BundleCommand : ICommand
         var emitted = await result.WriteOut(options);
         watch.Stop();
 
-        PrintSummary(emitted, OutDir, watch.ElapsedMilliseconds, Minify, SourceMap);
+        PrintSummary(emitted, OutDir, watch.ElapsedMilliseconds, Minify, options.SourceMaps);
         return result;
     }
 
-    private void PrintSummary(IReadOnlyList<EmittedFile> files, string outDir, long elapsedMs, bool minified, bool sourceMaps)
+    private void PrintSummary(IReadOnlyList<EmittedFile> files, string outDir, long elapsedMs, bool minified, SourceMapMode sourceMaps)
     {
         if (files.Count == 0)
         {
@@ -326,7 +342,12 @@ public class BundleCommand : ICommand
         Console.WriteLine();
         Console.WriteLine("[netpack] Emitted {0} file{1} to '{2}' in {3} ms (minify: {4}, sourcemap: {5}):",
             files.Count, files.Count == 1 ? "" : "s", outDir, elapsedMs,
-            minified ? "on" : "off", sourceMaps ? "on" : "off");
+            minified ? "on" : "off", sourceMaps switch
+            {
+                SourceMapMode.None => "off",
+                SourceMapMode.Linked => "on",
+                _ => sourceMaps.ToString().ToLowerInvariant(),
+            });
         Console.WriteLine();
 
         foreach (var f in files)

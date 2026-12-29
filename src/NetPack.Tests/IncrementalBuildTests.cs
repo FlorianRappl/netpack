@@ -1353,7 +1353,7 @@ public class IncrementalBuildTests
             {
                 IsOptimizing = false,
                 IsReloading = false,
-                WithSourceMaps = true,
+                SourceMaps = SourceMapMode.Linked,
             };
 
             // Cold build with source maps.

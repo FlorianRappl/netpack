@@ -233,7 +233,7 @@ public class ConstantsTests
     public async Task The_source_map_has_the_code_as_it_is_in_the_file()
     {
         using var project = new TestProject(("main.js", "const a = process.env.NODE_ENV; export default a;"));
-        var files = await project.Bundle("main.js", new BundleOptions { SourceMaps = true });
+        var files = await project.Bundle("main.js", new BundleOptions { SourceMaps = SourceMapMode.Linked });
         Assert.Contains("const a = process.env.NODE_ENV;", files["main.js.map"]);
     }
 }

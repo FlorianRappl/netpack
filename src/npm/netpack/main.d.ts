@@ -16,6 +16,7 @@ export type ModuleFormat = "esm" | "cjs" | "umd" | "systemjs";
 export type Platform = "web" | "node" | "deno";
 export type PackagesMode = "bundle" | "external";
 export type LicenseMode = "skip" | "preamble" | "json" | "spdx";
+export type SourceMapMode = "linked" | "inline" | "external" | "none";
 export type CssMode = "auto" | "link" | "style" | "none" | "export";
 
 /** Details passed to {@link BuildEvents.onBuild} when a (re)build succeeds. */
@@ -86,8 +87,10 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   outdir?: string;
   /** Minify + tree-shake the output. */
   minify?: boolean;
-  /** Emit a source map next to each JS bundle. */
-  sourcemap?: boolean;
+  /** Emit a source map for each JS bundle. `true` is the same as "linked", i.e. a file next to it. */
+  sourcemap?: boolean | SourceMapMode;
+  /** Set to `false` to leave the original code out of the source maps (default `true`). */
+  sourcesContent?: boolean;
   /** Clean the output directory first. */
   clean?: boolean;
   /** Import specifiers to keep external. */

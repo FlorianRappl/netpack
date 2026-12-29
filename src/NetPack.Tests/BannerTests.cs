@@ -161,7 +161,7 @@ public class BannerTests
             // (its single embedded newline plus the newline appended after it), so
             // every mapping shifts down by two lines — i.e. two extra ';' separators
             // are prepended to the encoded mappings.
-            var options = new OutputOptions { IsOptimizing = false, IsReloading = false, WithSourceMaps = true };
+            var options = new OutputOptions { IsOptimizing = false, IsReloading = false, SourceMaps = SourceMapMode.Linked };
 
             using var plain = await Traverse.From(Path.Combine(dir, "main.js"), Array.Empty<string>(), Array.Empty<string>());
             var plainBundle = Primary(plain);

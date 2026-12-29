@@ -49,7 +49,7 @@ foreach (var file in result.Files)
 
 // …or straight to a directory (created if missing)
 await Bundler.WriteToDirectoryAsync("src/index.html", "dist",
-    new BundleOptions { Minify = true, SourceMaps = true });
+    new BundleOptions { Minify = true, SourceMaps = SourceMapMode.Linked });
 ```
 
 Both also accept a list of entry points, which share the chunks with common modules:
@@ -73,7 +73,8 @@ optional, so `new BundleOptions()` is a valid production-ESM build.
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `Minify` | `false` | minify + tree-shake |
-| `SourceMaps` | `false` | emit a source map per JS bundle |
+| `SourceMaps` | `SourceMapMode.None` | source map per JS bundle: `Linked`, `Inline`, `External` — see [source maps](./other-features.md#source-maps) |
+| `SourcesContent` | `true` | include the original code in the source maps |
 | `Format` | `ModuleFormat.Esm` | `Esm`, `CommonJs`, `Umd`, `SystemJs` — see [output formats](./output-formats.md) |
 | `Platform` | `Platform.Web` | `Web`, `Node`, `Deno` — see [platforms](./platforms.md) |
 | `EntryNames` | `[name]` | naming template, e.g. `[name]-[hash]` for cache-busting |

@@ -91,6 +91,7 @@ public static class Presets
             result.OutDir ??= c.OutDir;
             result.Minify ??= c.Minify;
             result.SourceMap ??= c.SourceMap;
+            result.SourcesContent ??= c.SourcesContent;
             result.Clean ??= c.Clean;
             result.External ??= c.External;
             result.Shared ??= c.Shared;
@@ -146,6 +147,7 @@ public static class Presets
             OutDir = overrides.OutDir ?? base_.OutDir,
             Minify = overrides.Minify ?? base_.Minify,
             SourceMap = overrides.SourceMap ?? base_.SourceMap,
+            SourcesContent = overrides.SourcesContent ?? base_.SourcesContent,
             Clean = overrides.Clean ?? base_.Clean,
             External = overrides.External ?? base_.External,
             Shared = overrides.Shared ?? base_.Shared,

@@ -95,7 +95,8 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `entries` | array (used if there is no entry point on the command line, relative to the working directory) |
 | `outdir` | text |
 | `minify` | `true` or `false` |
-| `sourcemap` | `true` or `false` |
+| `sourcemap` | `true`, `false`, or a mode (`"linked"`, `"inline"`, `"external"`) |
+| `sourcesContent` | `true` or `false` |
 | `clean` | `true` or `false` |
 | `external` | array |
 | `shared` | array |

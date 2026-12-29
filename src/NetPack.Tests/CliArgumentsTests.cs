@@ -31,6 +31,12 @@ public class CliArgumentsTests
     [InlineData("bundle a.js --preload true", "bundle a.js --preload")]
     [InlineData("bundle --preload a.js", "bundle a.js --preload")]
     [InlineData("analyze --audit false a.js", "analyze a.js --no-audit")]
+    // A switch that also has values.
+    [InlineData("bundle a.js --sourcemap", "bundle a.js --sourcemap=true")]
+    [InlineData("bundle --sourcemap a.js", "bundle a.js --sourcemap=true")]
+    [InlineData("bundle --sourcemap inline a.js", "bundle a.js --sourcemap=inline")]
+    [InlineData("bundle --sourcemap=external --minify a.js", "bundle a.js --sourcemap=external --minify")]
+    [InlineData("bundle a.js --sources-content=false", "bundle a.js --no-sources-content")]
     // Nothing to do.
     [InlineData("bundle", "bundle")]
     [InlineData("--help", "--help")]

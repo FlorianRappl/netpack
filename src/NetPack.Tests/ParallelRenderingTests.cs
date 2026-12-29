@@ -25,7 +25,7 @@ public class ParallelRenderingTests
     [InlineData(ModuleFormat.SystemJs, true)]
     public async Task A_large_bundle_is_valid_and_always_the_same(ModuleFormat format, bool minify)
     {
-        var options = new OutputOptions { IsReloading = false, Format = format, IsOptimizing = minify, WithSourceMaps = true };
+        var options = new OutputOptions { IsReloading = false, Format = format, IsOptimizing = minify, SourceMaps = SourceMapMode.Linked };
         var (code, map) = await Render(options);
         var (again, mapAgain) = await Render(options);
 

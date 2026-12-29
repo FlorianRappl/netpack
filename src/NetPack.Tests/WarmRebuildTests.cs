@@ -34,7 +34,7 @@ public class WarmRebuildTests
         {
             IsOptimizing = minify,
             IsReloading = false,
-            WithSourceMaps = maps,
+            SourceMaps = maps ? SourceMapMode.Linked : SourceMapMode.None,
             EntryNames = hash ? "[name]-[hash]" : "[name]",
         };
         using var project = new RandomProject(seed);

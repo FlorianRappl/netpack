@@ -28,7 +28,7 @@ static class PresetArgs
         ["bundle"] = new(StringComparer.Ordinal)
         {
             "entries",
-            "outdir", "minify", "sourcemap", "clean", "external", "shared", "format",
+            "outdir", "minify", "sourcemap", "sources-content", "clean", "external", "shared", "format",
             "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
             "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
         },
@@ -257,6 +257,12 @@ static class PresetArgs
             {
                 names.Add(name);
             }
+
+            // Another way to pass `--sources-content`.
+            if (name.StartsWith("no-", StringComparison.Ordinal) && Arguments.Defaults.Contains(name[3..]))
+            {
+                names.Add(name[3..]);
+            }
         }
 
         return names;
@@ -264,15 +270,16 @@ static class PresetArgs
 
     /// <summary>
     /// Turns the merged preset options into CLI tokens, grouped by option name.
-    /// Boolean flags are emitted only when <c>true</c> (their CLI default is off),
-    /// so a preset can enable but never spuriously disable them; a repeated/keyed
+    /// Boolean flags are emitted only when they differ from their CLI default, so a
+    /// preset never spuriously changes them; a repeated/keyed
     /// option is emitted in full only when the user supplied none of its own.
     /// </summary>
     private static IEnumerable<(string Name, string[] Tokens)> Candidates(BasePresetConfig o)
     {
         if (o.OutDir is not null) yield return ("outdir", ["--outdir", o.OutDir]);
         if (o.Minify == true) yield return ("minify", ["--minify"]);
-        if (o.SourceMap == true) yield return ("sourcemap", ["--sourcemap"]);
+        if (o.SourceMap is not null) yield return ("sourcemap", [$"--sourcemap={o.SourceMap}"]);
+        if (o.SourcesContent == false) yield return ("sources-content", ["--sources-content=false"]);
         if (o.Clean == true) yield return ("clean", ["--clean"]);
         if (o.Format is not null) yield return ("format", ["--format", o.Format]);
         if (o.Platform is not null) yield return ("platform", ["--platform", o.Platform]);

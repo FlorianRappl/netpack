@@ -426,7 +426,7 @@ public class SyntaxLoweringTests
     {
         const string code = "class A {\n  #first = one();\n  second = two();\n}\nconst r = three()?.four(five());\n";
         using var project = new TestProject(("main.js", code + "console.log(new A(), r);"));
-        var result = await Bundler.BundleAsync(project.PathOf("main.js"), new() { Target = ["es2018"], SourceMaps = true });
+        var result = await Bundler.BundleAsync(project.PathOf("main.js"), new() { Target = ["es2018"], SourceMaps = SourceMapMode.Linked });
         var output = Encoding.UTF8.GetString(result.Outputs["main.js"]);
         var map = Encoding.UTF8.GetString(result.Outputs["main.js.map"]);
         var original = code.Split('\n');

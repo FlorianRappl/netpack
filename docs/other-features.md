@@ -131,6 +131,21 @@ npx netpack bundle src/index.html --sourcemap
 Emits a `.js.map` next to each JavaScript bundle. `serve` always emits
 source maps, regardless of this flag, since you're debugging live.
 
+The option also accepts a mode:
+
+| Mode | Source map | Comment in the bundle |
+| --- | --- | --- |
+| `--sourcemap=linked` | `.js.map` next to the bundle | name of that file |
+| `--sourcemap=inline` | part of the bundle | the source map itself |
+| `--sourcemap=external` | `.js.map` next to the bundle | none |
+
+`--sourcemap` alone is the same as `--sourcemap=linked`. Use `external` if the source maps
+are only for yourself, e.g. to upload them to an error tracker before the rest gets
+published.
+
+The source maps contain the original code. Use `--sources-content=false` to leave it out,
+in which case only the paths of the files (relative to the project) remain.
+
 ## Minification
 
 ```sh
