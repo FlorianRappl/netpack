@@ -61,7 +61,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Vue: a static `class` or `style` was lost next to a dynamic one, inline arrow functions were never called as event handlers, and slots neither had props nor a default content (#46).
 - Vue: the names of props and events in a template keep their case, e.g. `v-model:firstName` (#46).
 - Nested CSS: rules that start with the name of an element (`a:hover { }`) and declarations in a nested `@container`, `@layer`, `@scope`, or `@starting-style` were lost, `> .b` applied to all descendants, and declarations after a nested rule were moved in front of it.
-- Deeply nested JSX ended the process with a stack overflow on systems with a small stack, e.g. macOS.
+- Code that is nested deeply, e.g. JSX, patterns, or the templates and types of Vue components, and long chains of `export *` or `@import` ended the process with a stack overflow, in particular on systems with a small stack such as macOS.
 
 ## [0.10.0] — 2026-12-28
 

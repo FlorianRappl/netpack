@@ -144,6 +144,12 @@ internal sealed class LinkChecker
     /// anything about types.</param>
     private bool Provides(Node node, string name, ref bool hasScripts, HashSet<Node>? seen)
     {
+        if (StackGuard.IsLow)
+        {
+            (var result, hasScripts) = StackGuard.Continue(static m => (m.self.Provides(m.node, m.name, ref m.hasScripts, m.seen), m.hasScripts), (self: this, node, name, hasScripts, seen));
+            return result;
+        }
+
         if (GetExports(node) is not { } exports || exports.Names.Contains(name))
         {
             return true;

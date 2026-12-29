@@ -16,6 +16,11 @@ public sealed partial class Parser
     /// <c>class</c> keyword onward. Shared by declaration and expression forms.</summary>
     private (Identifier? Id, Expression? SuperClass, ClassBody Body) ParseClassTail()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseClassTail);
+        }
+
         Expect(TokenKind.ClassKeyword, "'class'");
         Identifier? id = Keywords.IsIdentifierName(_current.Kind)
             && !Check(TokenKind.ExtendsKeyword) && !Check(TokenKind.OpenBrace) && !Check(TokenKind.ImplementsKeyword)
@@ -209,6 +214,11 @@ public sealed partial class Parser
 
     private IList<Decorator> ParseDecorators()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseDecorators);
+        }
+
         List<Decorator>? list = null;
         while (Check(TokenKind.At))
         {

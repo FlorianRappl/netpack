@@ -1,5 +1,6 @@
 namespace NetPack.Graph.Bundles;
 
+using NetPack.Syntax;
 using System.Collections.Generic;
 using System.Linq;
 using NetPack.Fragments;
@@ -171,6 +172,11 @@ internal sealed class ModuleLinks
 
     private bool HasLiveExports(Node node, HashSet<Node> seen)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => m.self.HasLiveExports(m.node, m.seen), (self: this, node, seen));
+        }
+
         if (!seen.Add(node) || Get(node) is not { IsEsModule: true } link)
         {
             return false;
@@ -197,6 +203,11 @@ internal sealed class ModuleLinks
 
     private bool Changes(Node node, string name, HashSet<(Node, string)>? seen)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => m.self.Changes(m.node, m.name, m.seen), (self: this, node, name, seen));
+        }
+
         if (Get(node) is not { IsEsModule: true } link)
         {
             return false;
@@ -241,6 +252,11 @@ internal sealed class ModuleLinks
 
     private bool AddExportNames(Node node, bool isRoot, List<string> names, HashSet<string> known, HashSet<Node> seen)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => m.self.AddExportNames(m.node, m.isRoot, m.names, m.known, m.seen), (self: this, node, isRoot, names, known, seen));
+        }
+
         if (!seen.Add(node))
         {
             return true;

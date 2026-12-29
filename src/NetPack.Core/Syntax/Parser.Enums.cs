@@ -124,6 +124,11 @@ public sealed partial class Parser
     /// </summary>
     private static object? EvaluateEnumValue(Node? expression, string enumName, Dictionary<string, object?> values)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => EvaluateEnumValue(m.expression, m.enumName, m.values), (expression, enumName, values));
+        }
+
         switch (expression)
         {
             case ParenthesizedExpression paren:
@@ -216,14 +221,14 @@ public sealed partial class Parser
         // The names of properties are no references.
         protected override Node VisitMemberExpression(MemberExpression node)
         {
-            node.Object = (Expression)Dispatch(node.Object);
-            node.Property = node.Computed ? Dispatch(node.Property) : node.Property;
+            node.Object = (Expression)Visit(node.Object)!;
+            node.Property = node.Computed ? Visit(node.Property)! : node.Property;
             return node;
         }
 
         protected override Node VisitProperty(Property node)
         {
-            node.Key = node.Computed ? Dispatch(node.Key) : node.Key;
+            node.Key = node.Computed ? Visit(node.Key)! : node.Key;
             node.Value = Visit(node.Value);
             node.Shorthand = false;
             return node;

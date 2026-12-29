@@ -619,6 +619,11 @@ internal sealed partial class SyntaxLowering : LoweringRewriter
     /// that has ended but still matters for the call.</param>
     private static bool HasOptional(Expression? node, bool isCallee = false)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => HasOptional(m.node, m.isCallee), (node, isCallee));
+        }
+
         for (; node is not null; node = GetPrevious(node))
         {
             if (isCallee && node is CallExpression { Callee: ParenthesizedExpression inner } && Unwrap(inner) is MemberExpression member && HasOptional(member))
@@ -673,6 +678,12 @@ internal sealed partial class SyntaxLowering : LoweringRewriter
     /// asked for by <paramref name="isCallee"/>.</param>
     private Expression LowerChain(Expression node, out Func<Expression>? receiver, UnaryExpression? deletion = null, bool isCallee = false)
     {
+        if (StackGuard.IsLow)
+        {
+            (var result, receiver) = StackGuard.Continue(static m => (m.self.LowerChain(m.node, out var from, m.deletion, m.isCallee), from), (self: this, node, deletion, isCallee));
+            return result;
+        }
+
         var links = new List<Expression>();
         var lowersOptional = LowersOptional(node);
         var current = node;

@@ -10,6 +10,12 @@ internal static class BindingNames
 {
     public static void Collect(Node? target, ICollection<string> names)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => Collect(m.target, m.names), (target, names));
+            return;
+        }
+
         switch (target)
         {
             case Identifier id:

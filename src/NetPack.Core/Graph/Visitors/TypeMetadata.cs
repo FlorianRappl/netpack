@@ -1,5 +1,6 @@
 namespace NetPack.Graph.Visitors;
 
+using NetPack.Syntax;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -16,6 +17,11 @@ internal static class TypeMetadata
     /// </summary>
     public static string? GetName(string? type, bool isRest = false)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => GetName(m.type, m.isRest), (type, isRest));
+        }
+
         if (isRest)
         {
             // The type of a single one: `...names: string[]`

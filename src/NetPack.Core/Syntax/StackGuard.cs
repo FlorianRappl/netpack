@@ -12,8 +12,9 @@ using System.Threading;
 /// in .NET, it ends the process.
 ///
 /// Every function at which a recursion closes has to check <see cref="IsLow"/> and move
-/// on by means of <see cref="Continue{T}"/> if so. The lambda for that belongs in a
-/// function of its own, as otherwise each call allocates its closure.
+/// on by means of <see cref="Continue{T}(Func{T})"/> if so. The lambda for that belongs in
+/// a function of its own, as otherwise each call allocates its closure. With a static lambda
+/// that gets the arguments, as in <see cref="Continue{T, TResult}"/>, there is none.
 /// </summary>
 internal static class StackGuard
 {
@@ -30,6 +31,12 @@ internal static class StackGuard
         Continue(() => { result = function(); });
         return result;
     }
+
+    /// <inheritdoc cref="Continue{T}(Func{T})"/>
+    public static TResult Continue<T, TResult>(Func<T, TResult> function, T argument) => Continue(() => function(argument));
+
+    /// <inheritdoc cref="Continue{T}(Func{T})"/>
+    public static void Continue<T>(Action<T> action, T argument) => Continue(() => action(argument));
 
     /// <inheritdoc cref="Continue{T}(Func{T})"/>
     public static void Continue(Action action)

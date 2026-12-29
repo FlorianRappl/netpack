@@ -146,7 +146,7 @@ public static class ReactRefresh
         return function is not null && (IsComponentName(name) || IsHookName(name)) ? (name, function) : default;
     }
 
-    private static Ast.Expression? GetInnerFunction(Ast.Expression init) => init switch
+    private static Ast.Expression? GetInnerFunction(Ast.Expression init) => StackGuard.IsLow ? StackGuard.Continue(GetInnerFunction, init) : init switch
     {
         Ast.ArrowFunctionExpression or Ast.FunctionExpression => init,
         // The runtime finds the signature of a wrapped function by the wrapper.
@@ -212,7 +212,7 @@ public static class ReactRefresh
             return base.Dispatch(node);
         }
 
-        private static string? GetHookName(Ast.Expression callee) => callee switch
+        private static string? GetHookName(Ast.Expression callee) => StackGuard.IsLow ? StackGuard.Continue(GetHookName, callee) : callee switch
         {
             Ast.Identifier identifier when IsHookName(identifier.Name) => identifier.Name,
             Ast.MemberExpression { Property: Ast.Identifier property } when IsHookName(property.Name) => property.Name,

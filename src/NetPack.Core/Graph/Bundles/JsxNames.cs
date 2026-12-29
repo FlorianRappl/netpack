@@ -1,5 +1,6 @@
 namespace NetPack.Graph.Bundles;
 
+using NetPack.Syntax;
 using Ast = NetPack.Syntax.Ast;
 
 /// <summary>Provides what the name of a JSX element stands for.</summary>
@@ -19,7 +20,7 @@ internal static class JsxNames
         return new Ast.StringLiteral(text, text);
     }
 
-    public static string GetText(Ast.JsxName name) => name switch
+    public static string GetText(Ast.JsxName name) => StackGuard.IsLow ? StackGuard.Continue(GetText, name) : name switch
     {
         Ast.JsxIdentifier id => id.Name,
         Ast.JsxMemberExpression m => $"{GetText(m.Object)}.{m.Property.Name}",
@@ -27,7 +28,7 @@ internal static class JsxNames
         _ => string.Empty,
     };
 
-    private static Ast.Expression GetReference(Ast.JsxName name) => name switch
+    private static Ast.Expression GetReference(Ast.JsxName name) => StackGuard.IsLow ? StackGuard.Continue(GetReference, name) : name switch
     {
         Ast.JsxMemberExpression member => new Ast.MemberExpression(GetReference(member.Object), new Ast.Identifier(member.Property.Name), false, false),
         Ast.JsxIdentifier { Name: "this" } => new Ast.ThisExpression(),

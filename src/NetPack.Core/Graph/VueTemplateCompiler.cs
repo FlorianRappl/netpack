@@ -1,5 +1,6 @@
 namespace NetPack.Graph;
 
+using NetPack.Syntax;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -271,6 +272,11 @@ public static class VueTemplateCompiler
 
         private string CompileElement(IElement element, IReadOnlySet<string> locals)
         {
+            if (StackGuard.IsLow)
+            {
+                return StackGuard.Continue(static m => m.self.CompileElement(m.element, m.locals), (self: this, element, locals));
+            }
+
             if (HasAttr(element, "v-for"))
             {
                 var (alias, list) = ParseFor(Attr(element, "v-for")!);

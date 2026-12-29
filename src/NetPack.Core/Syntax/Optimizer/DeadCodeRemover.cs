@@ -34,7 +34,7 @@ internal sealed class DeadCodeRemover : AstRewriter
     // -- conditions ------------------------------------------------------------
 
     /// <summary>Tells which way a condition goes, if that is known without running it.</summary>
-    private static bool? Decide(Expression node) => node switch
+    private static bool? Decide(Expression node) => StackGuard.IsLow ? StackGuard.Continue(static m => Decide(m), node) : node switch
     {
         ParenthesizedExpression group => Decide(group.Expression),
         BooleanLiteral value => value.Value,
@@ -313,7 +313,7 @@ internal sealed class DeadCodeRemover : AstRewriter
     }
 
     /// <summary>Tells whether the statement behind the given one is out of reach.</summary>
-    private static bool IsEnd(Statement node) => node switch
+    private static bool IsEnd(Statement node) => StackGuard.IsLow ? StackGuard.Continue(IsEnd, node) : node switch
     {
         ReturnStatement or ThrowStatement or BreakStatement or ContinueStatement => true,
         BlockStatement block => block.Body.Any(IsEnd),

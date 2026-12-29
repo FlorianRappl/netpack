@@ -598,6 +598,12 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
         // Nobody knows the names behind `export * from "react"` if that is an external.
         private void FindProvidedStars(ModuleLink link, List<string> names, HashSet<GraphNode> seen)
         {
+            if (StackGuard.IsLow)
+            {
+                StackGuard.Continue(static m => m.self.FindProvidedStars(m.link, m.names, m.seen), (self: this, link, names, seen));
+                return;
+            }
+
             if (!seen.Add(link.Node))
             {
                 return;

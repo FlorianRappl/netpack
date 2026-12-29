@@ -210,6 +210,12 @@ public static class AstroSfc
     /// nested fragments) as template-literal source text.</summary>
     private static void EmitChildren(IList<AstNode> children, StringBuilder sb, string source)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => EmitChildren(m.children, m.sb, m.source), (children, sb, source));
+            return;
+        }
+
         foreach (var child in children)
         {
             switch (child)

@@ -115,10 +115,11 @@ internal sealed class VueTypes
         return [.. names.Distinct()];
     }
 
-    private IEnumerable<string> GetStrings(VueType type, HashSet<string> seen) => type switch
+    // A list, as otherwise the work is done later on, where nobody checks the stack.
+    private List<string> GetStrings(VueType type, HashSet<string> seen) => StackGuard.IsLow ? StackGuard.Continue(static m => m.self.GetStrings(m.type, m.seen), (self: this, type, seen)) : type switch
     {
         VueLiteral { TypeName: "String", Value: { } value } => [value],
-        VueUnion { IsIntersection: false } union => union.Types.SelectMany(m => GetStrings(m, seen)),
+        VueUnion { IsIntersection: false } union => [.. union.Types.SelectMany(m => GetStrings(m, seen))],
         VueReference { Name: var name } when Find(name) is [var alias] && seen.Add(name) => GetStrings(alias, seen),
         _ => throw Fail(type, $"The names of the events have to be literals, which {Describe(type)}"),
     };
@@ -153,6 +154,11 @@ internal sealed class VueTypes
 
     private Members GetMembers(VueType type, HashSet<string> seen)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => m.self.GetMembers(m.type, m.seen), (self: this, type, seen));
+        }
+
         switch (type)
         {
             case VueObject obj:
@@ -232,7 +238,11 @@ internal sealed class VueTypes
 
     private const string Unknown = "";
 
-    private IEnumerable<string> Infer(VueType type, HashSet<string> seen)
+    // A list, as otherwise the work is done later on, where nobody checks the stack.
+    private List<string> Infer(VueType type, HashSet<string> seen)
+        => StackGuard.IsLow ? StackGuard.Continue(static m => m.self.Infer(m.type, m.seen), (self: this, type, seen)) : [.. InferCore(type, seen)];
+
+    private IEnumerable<string> InferCore(VueType type, HashSet<string> seen)
     {
         switch (type)
         {
@@ -427,6 +437,11 @@ internal sealed class VueTypeReader
 
     private VueType ReadType()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ReadType);
+        }
+
         var start = _current.Start;
         var type = ReadUnion(TokenKind.Bar);
 
@@ -491,6 +506,11 @@ internal sealed class VueTypeReader
 
     private VueType ReadPrimary()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ReadPrimary);
+        }
+
         var start = _current.Start;
         var token = _current;
         var text = _tokenizer.GetText(token);
@@ -820,6 +840,12 @@ internal sealed class VueTypeReader
 
     private void SkipOne()
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(SkipOne);
+            return;
+        }
+
         if (_current.Kind is TokenKind.OpenParen or TokenKind.OpenBrace or TokenKind.OpenBracket)
         {
             SkipBalanced();

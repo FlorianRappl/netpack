@@ -90,6 +90,11 @@ public static class VueExpression
 
     private static Expression Rewrite(Expression node, HashSet<string> scope)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => Rewrite(m.node, m.scope), (node, scope));
+        }
+
         switch (node)
         {
             case Identifier id:
@@ -263,6 +268,12 @@ public static class VueExpression
     // The fallbacks within a pattern (`{ a = b }`) are expressions like any other.
     private static void RewritePattern(AstNode pattern, HashSet<string> scope)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => RewritePattern(m.pattern, m.scope), (pattern, scope));
+            return;
+        }
+
         switch (pattern)
         {
             case ObjectExpression obj:

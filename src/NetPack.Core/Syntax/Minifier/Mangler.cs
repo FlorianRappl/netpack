@@ -219,6 +219,12 @@ public sealed class Mangler
 
     private void DeclarePattern(Node pattern, bool isVar)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => m.self.DeclarePattern(m.pattern, m.isVar), (self: this, pattern, isVar));
+            return;
+        }
+
         switch (pattern)
         {
             case Identifier id:

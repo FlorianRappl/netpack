@@ -537,7 +537,7 @@ class JsVisitor(
     }
 
     // Also `new URL(…).href` and `new URL(…).toString()`, as some functions only take a text.
-    private static NewExpression? GetScript(AstNode argument) => argument switch
+    private static NewExpression? GetScript(AstNode argument) => StackGuard.IsLow ? StackGuard.Continue(GetScript, argument) : argument switch
     {
         NewExpression url when GetUrl(url) is not null => url,
         ParenthesizedExpression group => GetScript(group.Expression),
@@ -741,7 +741,7 @@ class JsVisitor(
     /// template with substitutions) returns null and is left untouched — a real
     /// runtime <c>require</c>/<c>import</c>.
     /// </summary>
-    private static string? StaticString(Expression expression) => expression switch
+    private static string? StaticString(Expression expression) => StackGuard.IsLow ? StackGuard.Continue(StaticString, expression) : expression switch
     {
         StringLiteral s => s.Value,
         ParenthesizedExpression p => StaticString(p.Expression),

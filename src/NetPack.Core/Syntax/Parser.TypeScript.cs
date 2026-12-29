@@ -627,6 +627,11 @@ public sealed partial class Parser
     /// </summary>
     private Statement ParseNamespace()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseNamespace);
+        }
+
         var start = _current.Start;
         Advance(); // namespace or module (or the dot of a nested name)
         var name = ParseIdentifierName();

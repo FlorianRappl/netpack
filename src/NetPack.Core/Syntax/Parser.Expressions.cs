@@ -158,7 +158,10 @@ public sealed partial class Parser
             Advance();
             // `**` is right-associative; everything else is left-associative.
             var nextMin = kind == TokenKind.AsteriskAsterisk ? precedence - 1 : precedence;
-            var right = ParseBinary(nextMin);
+            // Only `**` closes a recursion, the others end with the highest precedence.
+            var right = kind == TokenKind.AsteriskAsterisk && StackGuard.IsLow
+                ? StackGuard.Continue(static m => m.self.ParseBinary(m.nextMin), (self: this, nextMin))
+                : ParseBinary(nextMin);
             left = IsLogical(kind)
                 ? new LogicalExpression(kind, left, right) { Start = left.Start, End = right.End }
                 : new BinaryExpression(kind, left, right) { Start = left.Start, End = right.End };
@@ -504,6 +507,11 @@ public sealed partial class Parser
 
     private Expression ParseNew()
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(ParseNew);
+        }
+
         var start = _current.Start;
         Advance(); // 'new'
         if (Check(TokenKind.Dot))

@@ -73,6 +73,12 @@ internal sealed class ReferenceCollector
 
     private void DeclarePattern(Node pattern)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => m.self.DeclarePattern(m.pattern), (self: this, pattern));
+            return;
+        }
+
         switch (pattern)
         {
             case Identifier id:
@@ -437,10 +443,14 @@ internal sealed class ReferenceCollector
 
     private void VisitJsxName(JsxName name)
     {
+        while (name is JsxMemberExpression member)
+        {
+            name = member.Object;
+        }
+
         switch (name)
         {
             case JsxIdentifier id: Use(id.Name); break;
-            case JsxMemberExpression member: VisitJsxName(member.Object); break;
             case JsxNamespacedName ns: Use(ns.Namespace.Name); break;
         }
     }

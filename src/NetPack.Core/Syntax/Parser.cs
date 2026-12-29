@@ -132,6 +132,12 @@ public sealed partial class Parser
     /// </summary>
     private void SkipToken()
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(SkipToken);
+            return;
+        }
+
         if (!Check(TokenKind.TemplateHead))
         {
             Advance();

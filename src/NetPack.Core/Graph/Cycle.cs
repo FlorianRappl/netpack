@@ -1,5 +1,7 @@
 namespace NetPack.Graph;
 
+using NetPack.Syntax;
+
 public class Cycle
 {
     private readonly HashSet<Node> visited = [];
@@ -15,6 +17,11 @@ public class Cycle
 
     private bool HasCycle(Node node)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(HasCycle, node);
+        }
+
         if (recursionStack.Contains(node))
         {
             return true;

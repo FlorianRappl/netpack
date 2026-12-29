@@ -100,6 +100,11 @@ internal sealed partial class SyntaxLowering
     /// these. A declaration is also possible, e.g. in loops.</summary>
     private Node VisitTarget(Node node)
     {
+        if (StackGuard.IsLow)
+        {
+            return StackGuard.Continue(static m => m.self.VisitTarget(m.node), (self: this, node));
+        }
+
         switch (node)
         {
             case ParenthesizedExpression inner:

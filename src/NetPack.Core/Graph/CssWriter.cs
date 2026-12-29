@@ -1,5 +1,6 @@
 namespace NetPack.Graph;
 
+using NetPack.Syntax;
 using System.Collections.Generic;
 using System.Linq;
 using AngleSharp;
@@ -152,6 +153,12 @@ internal static class CssWriter
         BundlerContext context, Node node, List<Node> path, List<string> conditions,
         List<string> head, List<(Node? Node, string Text, string Conditions)> body)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => Collect(m.context, m.node, m.path, m.conditions, m.head, m.body), (context, node, path, conditions, head, body));
+            return;
+        }
+
         if (path.Contains(node) || !context.CssFragments.TryGetValue(node, out var fragment))
         {
             return; // imports itself

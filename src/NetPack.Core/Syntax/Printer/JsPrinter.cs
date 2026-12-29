@@ -1700,6 +1700,12 @@ public sealed class JsPrinter
 
     private void PrintJsxName(JsxName name)
     {
+        if (StackGuard.IsLow)
+        {
+            StackGuard.Continue(static m => m.self.PrintJsxName(m.name), (self: this, name));
+            return;
+        }
+
         switch (name)
         {
             case JsxIdentifier id: Write(id.Name); break;
