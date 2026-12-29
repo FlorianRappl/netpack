@@ -10,9 +10,9 @@ static class OutputDirectory
     /// be a directory the sources are in: <c>--outdir . --clean</c> would delete the
     /// project instead of the output.
     /// </summary>
-    public static void Clean(string directory, string entry, string workingDirectory)
+    public static void Clean(string directory, IEnumerable<string> entries, string workingDirectory)
     {
-        if (Contains(directory, entry) || Contains(directory, workingDirectory))
+        if (entries.Any(m => Contains(directory, m)) || Contains(directory, workingDirectory))
         {
             throw new InvalidOperationException($"Cannot --clean '{directory}', as it contains the sources. Choose another --outdir.");
         }

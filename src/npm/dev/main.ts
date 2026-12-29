@@ -456,10 +456,17 @@ function exec(argv: string[], signal?: AbortSignal, events?: BuildEvents): Promi
   });
 }
 
+/** One or several files to start from. */
+export type EntryPoints = string | string[];
+
+function toEntries(entry: EntryPoints): string[] {
+  return Array.isArray(entry) ? entry : [entry];
+}
+
 /** Runs a command that writes JSON to `--outfile`, returning the parsed JSON. */
 async function captureJson(
   command: string,
-  entry: string,
+  entry: EntryPoints,
   options: Record<string, unknown>,
   extraArgs: string[] = []
 ): Promise<{ code: number; json: unknown }> {
@@ -470,7 +477,7 @@ async function captureJson(
     path.join(os.tmpdir(), `netpack-${command}-${process.pid}-${Date.now()}.json`);
 
   const args = buildArgs({ ...options, outfile });
-  const result = await exec([command, entry, ...extraArgs, ...args], signal);
+  const result = await exec([command, ...toEntries(entry), ...extraArgs, ...args], signal);
 
   let json: unknown;
   try {
@@ -493,10 +500,10 @@ async function captureJson(
  * `run` when calling the bundler from a Node.js program.
  */
 export const netpack = {
-  /** Produces a production build of `entry` into `options.outdir` (default "dist"). */
-  bundle(entry: string, options: BundleOptions = {}): Promise<RunResult> {
+  /** Produces a production build of `entry` (one or several) into `options.outdir` (default "dist"). */
+  bundle(entry: EntryPoints, options: BundleOptions = {}): Promise<RunResult> {
     const preset = materializePresets(options.preset);
-    return exec(["bundle", entry, ...preset.args, ...buildArgs(options)], options.signal, options)
+    return exec(["bundle", ...toEntries(entry), ...preset.args, ...buildArgs(options)], options.signal, options)
       .finally(preset.cleanup);
   },
 
@@ -504,9 +511,9 @@ export const netpack = {
    * Starts the dev server for `entry`. Long-running: the returned Promise
    * resolves once the server stops (e.g. via `options.signal`).
    */
-  serve(entry: string, options: ServeOptions = {}): Promise<RunResult> {
+  serve(entry: EntryPoints, options: ServeOptions = {}): Promise<RunResult> {
     const preset = materializePresets(options.preset);
-    return exec(["serve", entry, ...preset.args, ...buildArgs(options)], options.signal, options)
+    return exec(["serve", ...toEntries(entry), ...preset.args, ...buildArgs(options)], options.signal, options)
       .finally(preset.cleanup);
   },
 
@@ -517,7 +524,7 @@ export const netpack = {
   },
 
   /** Analyzes `entry` and resolves with the parsed analysis JSON. */
-  async analyze(entry: string, options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
+  async analyze(entry: EntryPoints, options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
     const preset = materializePresets(options.preset);
     try {
       const { code, json } = await captureJson("analyze", entry, options, preset.args);

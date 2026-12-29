@@ -8,6 +8,10 @@ public abstract class Bundle(BundlerContext context, Node root, BundleFlags flag
 
     public bool IsPrimary => flags.HasFlag(BundleFlags.Primary);
 
+    /// <summary>Makes it one of the entry points, which may only turn out later: another one
+    /// can refer to it.</summary>
+    internal void MarkAsEntry() => flags |= BundleFlags.Primary;
+
     public bool IsShared => flags.HasFlag(BundleFlags.Shared);
 
     public bool IsStandalone => flags.HasFlag(BundleFlags.Standalone);

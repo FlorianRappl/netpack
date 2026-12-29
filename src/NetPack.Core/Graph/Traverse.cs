@@ -108,8 +108,10 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null)
+    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, IEnumerable<string>? otherEntries = null)
     {
+        // The project is the one of the first entry point.
+        List<string> entries = [path, .. otherEntries ?? []];
         var root = Path.GetDirectoryName(path)!;
         var packageRoot = FindRoot(root);
         var features = await FindFeatures(packageRoot);
@@ -146,8 +148,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         traverse.Context.UseSolid = await FindSolidRuntime(packageRoot);
         // Resolve the CSS output mode: `auto` picks link for an HTML entry, none
         // for a JS/TS entry. Stored resolved so the rest of the build never sees Auto.
-        var isHtmlEntry = path.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
+        var isHtmlEntry = entries.Any(m => m.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+            || m.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
         traverse.Context.CssMode = cssMode == CssMode.Auto
             ? (isHtmlEntry ? CssMode.Link : CssMode.None)
             : cssMode;
@@ -165,7 +167,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             traverse.Context.Hooks = buildHooks;
         }
 
-        await traverse.Run([path, .. shared]);
+        await traverse.Run(entries, shared);
         return traverse;
     }
 
@@ -249,7 +251,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         }
     }
 
-    private async Task Run(params IEnumerable<string> entryPoints)
+    private async Task Run(IEnumerable<string> entryPoints, IEnumerable<string> shared)
     {
         // Compiler + compilation lifecycle hooks fire before any module is built.
         FireSync(_context.Hooks?.Compiler.Initialize);
@@ -267,8 +269,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             pc.Store(IncrementalPass.BuildModuleGraph, "started", true);
         }
 
-        var queue = new List<Task>();
-        Node? primaryEntry = null;
+        var entries = new List<Node>();
 
         foreach (var entryPoint in entryPoints)
         {
@@ -282,13 +283,15 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                     await AddFederation(entry);
                     break;
                 default:
-                    var node = await AddNewBundle(entry);
-                    primaryEntry ??= node;
+                    entries.Add(await AddEntry(entry));
                     break;
             }
         }
 
-        await Task.WhenAll(queue);
+        foreach (var name in shared)
+        {
+            await AddNewBundle(await Resolve(_context.Root, name));
+        }
 
         _packageEntries.Unify(_context);
         CompleteBundles();
@@ -319,9 +322,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         await TransformCssModules(sharedCss, cssSheets);
         cssSheets?.Apply();
 
-        if (_devServer && primaryEntry is not null)
+        if (_devServer && entries.Count > 0)
         {
-            await SetupReactRefresh(primaryEntry);
+            await SetupReactRefresh(entries);
         }
 
         if (pc is not null)
@@ -385,7 +388,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// instruments component modules. A no-op (normal HMR) when the package is
     /// absent.
     /// </summary>
-    private async Task SetupReactRefresh(Node entryNode)
+    private async Task SetupReactRefresh(IReadOnlyList<Node> entries)
     {
         var runtimePath = await ResolveFromNodeModules(_context.Root, "react-refresh/runtime");
 
@@ -396,7 +399,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         // Usually the entry point is a page, in which case it is about its scripts. Any of
         // them may be the first one to load React.
-        foreach (var node in entryNode.References.Append(entryNode).Distinct().ToList())
+        foreach (var node in entries.SelectMany(m => m.References.Append(m)).Distinct().ToList())
         {
             if (_context.Bundles.TryGetValue(node, out var bundle) && bundle is JsBundle)
             {
@@ -471,6 +474,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private void AssignUniqueNames(IEnumerable<Bundle> bundles)
     {
+        AssignEntryNames(bundles);
+
         // Entry points and shared dependencies are referred to by name from the outside.
         var dependencies = _context.Dependencies.Select(m => m.Entry).ToHashSet();
         var ordered = bundles
@@ -496,6 +501,43 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
                 bundle.UniqueName = $"{name}-{number}";
             }
         }
+    }
+
+    /// <summary>
+    /// Entry points with the same name get that of their folder, too: <c>home/index.html</c>
+    /// and <c>about/index.html</c> are <c>home-index.html</c> and <c>about-index.html</c>. A
+    /// number would do as well, but nobody could tell which one is which. The folders are
+    /// relative to the one that all of them are in, so <c>index.html</c> next to
+    /// <c>about/index.html</c> keeps its name.
+    /// </summary>
+    private static void AssignEntryNames(IEnumerable<Bundle> bundles)
+    {
+        foreach (var group in bundles.Where(m => m.IsPrimary).GroupBy(m => m.GetFileName(), StringComparer.OrdinalIgnoreCase))
+        {
+            var entries = group.ToList();
+
+            if (entries.Count < 2)
+            {
+                continue;
+            }
+
+            var folder = entries[0].Root.ParentDir;
+
+            while (entries.Any(m => !IsInside(folder, m.Name)) && Path.GetDirectoryName(folder) is { } parent)
+            {
+                folder = parent;
+            }
+
+            foreach (var entry in entries.Where(m => IsInside(folder, m.Name)))
+            {
+                var parts = Path.GetRelativePath(folder, entry.Root.ParentDir).Split('/', '\\').Where(m => m != ".");
+                entry.UniqueName = string.Join('-', parts.Append(entry.BaseName));
+            }
+        }
+
+        // They may be on different drives.
+        static bool IsInside(string folder, string file)
+            => Path.GetRelativePath(folder, file) is var path && !Path.IsPathRooted(path) && path.Split('/', '\\')[0] != "..";
     }
 
     /// <summary>
@@ -3058,6 +3100,21 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     private Task<Node> AddNewBundle(string fileName) => AddToBundle(null, fileName);
+
+    private async Task<Node> AddEntry(string fileName)
+    {
+        var node = await AddNewBundle(fileName);
+
+        // If another entry point refers to it, it has been found before. In case of a mere
+        // import it does not have a bundle yet.
+        if (_context.Bundles.TryGetValue(node, out var bundle) || TryCreateBundle(node, BundleFlags.Primary, out bundle))
+        {
+            bundle.MarkAsEntry();
+            _context.Bundles.TryAdd(node, bundle);
+        }
+
+        return node;
+    }
 
     /// <summary>
     /// How a file is used by a reference to it. An image may be needed in a certain size and

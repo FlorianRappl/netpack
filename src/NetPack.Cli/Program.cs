@@ -102,7 +102,7 @@ static class Program
 
         try
         {
-            allArgs = PresetArgs.Apply(args);
+            allArgs = [.. PresetArgs.Apply(args).Select(Arguments.Normalize)];
         }
         catch (Exception ex)
         {
@@ -115,7 +115,7 @@ static class Program
 
         foreach (var variantArgs in allArgs)
         {
-            var result = Parser.Default.ParseArguments<BundleCommand, GraphCommand, InspectCommand, ServeCommand, AnalyzeCommand, PreviewCommand>(Arguments.Normalize(variantArgs))
+            var result = Parser.Default.ParseArguments<BundleCommand, GraphCommand, InspectCommand, ServeCommand, AnalyzeCommand, PreviewCommand>(variantArgs)
                 .MapResult(
                     (BundleCommand opts) => Run(opts),
                     (GraphCommand opts) => Run(opts),

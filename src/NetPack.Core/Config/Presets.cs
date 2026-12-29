@@ -87,6 +87,7 @@ public static class Presets
 
         foreach (var c in configs)
         {
+            result.Entries ??= c.Entries;
             result.OutDir ??= c.OutDir;
             result.Minify ??= c.Minify;
             result.SourceMap ??= c.SourceMap;
@@ -141,6 +142,7 @@ public static class Presets
     {
         return new BasePresetConfig
         {
+            Entries = overrides.Entries ?? base_.Entries,
             OutDir = overrides.OutDir ?? base_.OutDir,
             Minify = overrides.Minify ?? base_.Minify,
             SourceMap = overrides.SourceMap ?? base_.SourceMap,

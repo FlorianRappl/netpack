@@ -51,6 +51,17 @@ static class Arguments
         "preload", "audit",
     };
 
+    /// <summary>The commands that work with a single file (or folder).</summary>
+    private static readonly HashSet<string> Single = new(StringComparer.Ordinal)
+    {
+        "graph", "inspect", "preview",
+    };
+
+    /// <summary>Tells whether there is an entry point among the arguments.</summary>
+    public static bool HasEntry(string[] args) => Normalize(args) is [_, var first, ..] && !IsOption(first);
+
+    /// <exception cref="InvalidOperationException">There are more files than the command can
+    /// deal with. It would ignore them.</exception>
     public static string[] Normalize(string[] args)
     {
         if (args.Length == 0 || IsOption(args[0]))
@@ -94,6 +105,16 @@ static class Arguments
                 var value = separator >= 0 ? args[i][(separator + 1)..] : HasValue(i) && bool.TryParse(args[i + 1], out _) ? args[++i] : null;
                 others.Add(bool.TryParse(value, out var isOn) && !isOn ? $"--no-{name}" : $"--{name}");
             }
+            else if (separator < 0 && Switches.Contains(name) && HasValue(i) && bool.TryParse(args[i + 1], out var isSet))
+            {
+                // Not an entry point, although a switch does not need a value.
+                i++;
+
+                if (isSet)
+                {
+                    others.Add($"--{name}");
+                }
+            }
             else
             {
                 others.Add(args[i]);
@@ -116,6 +137,11 @@ static class Arguments
                 positional.Add(values[^1]);
                 values.RemoveAt(values.Count - 1);
             }
+        }
+
+        if (positional.Count > 1 && Single.Contains(args[0]))
+        {
+            throw new InvalidOperationException($"The command '{args[0]}' takes a single path, but got {positional.Count}: {string.Join(", ", positional)}.");
         }
 
         return [

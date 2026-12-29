@@ -27,12 +27,14 @@ static class PresetArgs
     {
         ["bundle"] = new(StringComparer.Ordinal)
         {
+            "entries",
             "outdir", "minify", "sourcemap", "clean", "external", "shared", "format",
             "platform", "define", "alias", "provide", "loader", "entry-names", "public-path",
             "conditions", "packages", "target", "banner", "licenses", "css", "split-chunks",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
+            "entries",
             "minify",
             "external",
             "shared",
@@ -54,6 +56,7 @@ static class PresetArgs
         },
         ["analyze"] = new(StringComparer.Ordinal)
         {
+            "entries",
             "external", "shared", "target", "banner", "licenses", "css", "port",
         },
     };
@@ -122,6 +125,7 @@ static class PresetArgs
         Hooks = resolved.Hooks;
 
         var present = PresentOptionNames(passthrough);
+        var hasEntry = Arguments.HasEntry([.. passthrough]);
 
         // If no variants, return single arg set (original behavior). There is only one
         // folder to preview, however many of them were built.
@@ -137,7 +141,7 @@ static class PresetArgs
                 }
             }
 
-            return [[.. passthrough, .. injected]];
+            return [[args[0], .. GetEntries(resolved.Options), .. passthrough.Skip(1), .. injected]];
         }
 
         // Variants: one arg set per variant. CLI args that conflict with a
@@ -169,10 +173,14 @@ static class PresetArgs
                 }
             }
 
-            result.Add([.. passthrough, .. injected]);
+            result.Add([args[0], .. GetEntries(merged), .. passthrough.Skip(1), .. injected]);
         }
 
         return result;
+
+        // These are not an option, i.e. do not have a name on the command line.
+        IEnumerable<string> GetEntries(BasePresetConfig options)
+            => !hasEntry && allowed.Contains("entries") ? options.Entries ?? [] : [];
     }
 
     /// <summary>

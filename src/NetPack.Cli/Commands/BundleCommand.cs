@@ -19,8 +19,8 @@ public class BundleCommand : ICommand
     private static readonly PassContext _passContext = new();
     private static readonly ModuleIdMap _moduleIds = new();
 
-    [Value(0, HelpText = "The entry point file where the bundler should start.")]
-    public string FilePath { get; set; } = "";
+    [Value(0, HelpText = "The entry point files where the bundler should start.")]
+    public IEnumerable<string> FilePaths { get; set; } = [];
 
     [Option("outdir", Default = "dist", HelpText = "The directory where the generated files should be placed.")]
     public string OutDir { get; set; } = "dist";
@@ -154,6 +154,13 @@ public class BundleCommand : ICommand
         _ => throw new InvalidOperationException($"Unknown --licenses '{value}'. Available: skip, preamble, json, spdx."),
     };
 
+    /// <summary>Provides the absolute paths of the entry points, at least one.</summary>
+    internal static IReadOnlyList<string> GetEntries(IEnumerable<string> paths)
+    {
+        var files = paths.Where(m => m.Length > 0).Select(m => Path.Combine(Environment.CurrentDirectory, m)).ToList();
+        return files.Count > 0 ? files : throw new InvalidOperationException("You must specify an entry point.");
+    }
+
     internal static CssMode ParseCssMode(string value) => value.ToLowerInvariant() switch
     {
         "auto" or "" => CssMode.Auto,
@@ -193,17 +200,13 @@ public class BundleCommand : ICommand
 
     public async Task Run()
     {
-        if (string.IsNullOrEmpty(FilePath))
-        {
-            throw new InvalidOperationException("You must specify an entry point.");
-        }
-        
+        var files = GetEntries(FilePaths);
+
         if (string.IsNullOrEmpty(OutDir))
         {
             throw new InvalidOperationException("You must specify a non-empty target directory.");
         }
 
-        var file = Path.Combine(Environment.CurrentDirectory, FilePath);
         var outdir = Path.Combine(Environment.CurrentDirectory, OutDir);
 
         var defines = ParseKeyValues(Define, "define");
@@ -227,10 +230,10 @@ public class BundleCommand : ICommand
 
         var platform = ParsePlatform(Platform);
 
-        await using var hooks = RunHooks.For(file, PresetArgs.Hooks, isWatching: Watch);
+        await using var hooks = RunHooks.For(files[0], PresetArgs.Hooks, isWatching: Watch);
         using var interruption = Watch ? new Interruption() : null;
 
-        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, file, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
+        Task<DiskResultWriter> Build() => hooks.Track(() => BuildOnce(hooks, files, outdir, options, defines, aliases, loaders, externalPackages, platform, ParseSplitChunks(SplitChunksJson)));
 
         var writer = await Build();
 
@@ -259,23 +262,24 @@ public class BundleCommand : ICommand
     }
 
     private async Task<DiskResultWriter> BuildOnce(
-        RunHooks hooks, string file, string outdir, OutputOptions options,
+        RunHooks hooks, IReadOnlyList<string> files, string outdir, OutputOptions options,
         IReadOnlyDictionary<string, string> defines, IReadOnlyDictionary<string, string> aliases,
         IReadOnlyDictionary<string, string> loaders, bool externalPackages, NetPack.Graph.Platform platform,
         NetPack.Config.SplitChunksConfig? splitChunks)
     {
         var watch = Stopwatch.StartNew();
-        Console.WriteLine("[netpack] Bundling '{0}' ({1}) ...", FilePath, platform.ToString().ToLowerInvariant());
+        Console.WriteLine("[netpack] Bundling '{0}' ({1}) ...", string.Join("', '", FilePaths), platform.ToString().ToLowerInvariant());
         Log.Debug($"[netpack] options: minify={Minify}, sourcemap={SourceMap}, format={Format}, packages={Packages}, outdir={outdir}");
         using var graph = await Traverse.From(
-            file, Externals, Shared, platform: platform,
+            files[0], Externals, Shared, platform: platform,
             defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders,
             conditions: Conditions, externalPackages: externalPackages, target: ParseTarget(Target),
             moduleIds: Watch ? _moduleIds : null, directoryFiles: Watch ? _resolutionCache : null,
             // Filling these is only worth it if there is going to be another build.
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
-            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"));
+            splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"),
+            otherEntries: files.Skip(1));
         var result = new DiskResultWriter(graph.Context, outdir);
 
         if (graph.Context.HasErrors)
@@ -294,7 +298,7 @@ public class BundleCommand : ICommand
 
         if (Clean && !_isCleaned)
         {
-            OutputDirectory.Clean(outdir, file, Environment.CurrentDirectory);
+            OutputDirectory.Clean(outdir, files, Environment.CurrentDirectory);
             _isCleaned = true;
         }
 

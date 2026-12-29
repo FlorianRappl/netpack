@@ -35,11 +35,14 @@ public class ServeCommand : ICommand
     // What is wrong with the project, shown as long as there is nothing else to show.
     private IReadOnlyList<BuildMessage> _errors = [];
 
+    /// <summary>The names of the pages among the entry points, in the given order.</summary>
+    private IReadOnlyList<string> _pages = [];
+
     // The current server-sent-event payload consumed by the browser client.
     private volatile string _hmrMessage = ReloadMessage;
 
-    [Value(0, HelpText = "The entry point file where the bundler should start.")]
-    public string FilePath { get; set; } = "";
+    [Value(0, HelpText = "The entry point files where the bundler should start.")]
+    public IEnumerable<string> FilePaths { get; set; } = [];
 
     [Option("host", Default = "localhost", HelpText = "The host to bind to. Use 0.0.0.0 to make the server available in the network.")]
     public string Host { get; set; } = "localhost";
@@ -109,12 +112,12 @@ public class ServeCommand : ICommand
 
     private async Task<(MemoryResultWriter Writer, Dictionary<int, string> Factories, HashSet<string> Scripts)> Compile(RunHooks hooks)
     {
-        var file = Path.Combine(Environment.CurrentDirectory, FilePath);
+        var files = BundleCommand.GetEntries(FilePaths);
         var defines = BundleCommand.ParseKeyValues(Define, "define");
         var aliases = BundleCommand.ParseKeyValues(Alias, "alias");
         var loaders = BundleCommand.ParseKeyValues(Loader, "loader");
         Console.WriteLine("[netpack] Starting build ...");
-        using var graph = await Traverse.From(file, Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), target: BundleCommand.ParseTarget(Target), provide: BundleCommand.ParseKeyValues(Provide, "provide"));
+        using var graph = await Traverse.From(files[0], Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), target: BundleCommand.ParseTarget(Target), provide: BundleCommand.ParseKeyValues(Provide, "provide"), otherEntries: files.Skip(1));
         var compilation = new MemoryResultWriter(graph.Context);
 
         if (compilation.HasFailed)
@@ -135,6 +138,9 @@ public class ServeCommand : ICommand
             InlineLimit = InlineLimit,
         };
         await compilation.WriteOut(options);
+        _pages = [.. files
+            .Select(m => graph.Context.Bundles.Values.FirstOrDefault(n => n.IsPrimary && n.Type == ".html" && n.Name == Path.GetFullPath(m))?.GetFileName())
+            .OfType<string>()];
         var factories = new Dictionary<int, string>(graph.Context.ModuleFactories);
         Console.WriteLine("[netpack] Everything bundled!");
         return (compilation, factories, graph.Context.Bundles.Values.Where(m => m.IsStandalone).Select(m => m.GetFileName()).ToHashSet());
@@ -219,13 +225,10 @@ public class ServeCommand : ICommand
 
     public async Task Run()
     {
-        if (string.IsNullOrEmpty(FilePath))
-        {
-            throw new InvalidOperationException("You must specify an entry point.");
-        }
+        var files = BundleCommand.GetEntries(FilePaths);
 
         var proxy = new DevProxy(BundleCommand.ParseKeyValues(Proxy, "proxy"));
-        await using var hooks = RunHooks.For(Path.Combine(Environment.CurrentDirectory, FilePath), PresetArgs.Hooks, isDevelopment: true, isWatching: true);
+        await using var hooks = RunHooks.For(files[0], PresetArgs.Hooks, isDevelopment: true, isWatching: true);
         using var interruption = new Interruption();
         var address = new ServerAddress(Host, Port, CertFile, KeyFile);
         var initial = await hooks.Track(() => Compile(hooks));
@@ -248,7 +251,7 @@ public class ServeCommand : ICommand
                 return ShowErrors();
             }
 
-            var content = GetPage(watcher.Result);
+            var content = GetPage(watcher.Result, "");
 
             if (content is null)
             {
@@ -267,7 +270,7 @@ public class ServeCommand : ICommand
             }
 
             var original = watcher.Result.GetFile(file);
-            var content = original ?? GetPage(watcher.Result);
+            var content = original ?? GetPage(watcher.Result, file);
 
             if (content is null)
             {
@@ -322,9 +325,16 @@ public class ServeCommand : ICommand
         return Results.Content(page, "text/html", Encoding.UTF8, StatusCodes.Status500InternalServerError);
     }
 
-    /// <summary>The page to show if none is asked for, i.e. the entry point.</summary>
-    private byte[]? GetPage(MemoryResultWriter result)
-        => result.GetFile($"{Path.GetFileNameWithoutExtension(FilePath)}.html") ?? result.GetFile("index.html");
+    /// <summary>
+    /// The page to show if there is no such file. Usually this is the entry point, whose
+    /// router takes care of the rest. If there are several pages, each of them is also
+    /// available without the extension.
+    /// </summary>
+    private byte[]? GetPage(MemoryResultWriter result, string path)
+    {
+        var name = _pages.Count > 1 ? _pages.FirstOrDefault(m => m == $"{path.TrimEnd('/')}.html") : null;
+        return result.GetFile(name ?? _pages.FirstOrDefault() ?? $"{Path.GetFileNameWithoutExtension(FilePaths.First())}.html") ?? result.GetFile("index.html");
+    }
 
     private string GetMimeType(string name)
     {

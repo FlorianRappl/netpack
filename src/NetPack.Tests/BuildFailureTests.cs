@@ -105,7 +105,7 @@ public class BuildFailureTests
         Directory.CreateDirectory(output);
         File.WriteAllText(Path.Combine(output, "old.js"), "old");
 
-        Task Run() => new BundleCommand { FilePath = project.PathOf("main.js"), OutDir = output, Clean = true }.Run();
+        Task Run() => new BundleCommand { FilePaths = [project.PathOf("main.js")], OutDir = output, Clean = true }.Run();
 
         await Assert.ThrowsAsync<BuildFailedException>(Run);
         Assert.Equal(["old.js"], TestProject.ReadAll(output).Keys);

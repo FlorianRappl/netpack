@@ -19,6 +19,11 @@ public class CliArgumentsTests
     [InlineData("bundle --outdir=dist a.js", "bundle a.js --outdir=dist")]
     [InlineData("bundle --define X=1 a.js", "bundle a.js --define X=1")]
     [InlineData("bundle --alias a=b a.js --alias c=d", "bundle a.js --alias a=b c=d")]
+    // There can be several.
+    [InlineData("bundle a.js b.js --minify", "bundle a.js b.js --minify")]
+    [InlineData("bundle a.js --minify b.js --external x", "bundle a.js b.js --minify --external x")]
+    [InlineData("bundle a.js --minify true", "bundle a.js --minify")]
+    [InlineData("bundle --minify false a.js --clean", "bundle a.js --clean")]
     // What is on by default can be turned off.
     [InlineData("bundle a.js --no-preload", "bundle a.js --no-preload")]
     [InlineData("bundle a.js --preload false", "bundle a.js --no-preload")]
@@ -64,6 +69,37 @@ public class CliArgumentsTests
         var args = Arguments.Normalize(Assert.Single(PresetArgs.Apply(["bundle", "a.js", "--preset", project.PathOf("p.json"), "--external", "c"])));
 
         Assert.Equal(["bundle", "a.js", "--minify", "--external", "c", "--define", "X=1", "Y=2"], args);
+    }
+
+    [Theory]
+    [InlineData("graph a.js b.js")]
+    [InlineData("graph a.js --outfile g.json b.js")]
+    [InlineData("inspect a.json b.json")]
+    [InlineData("preview dist other")]
+    public void Files_are_not_ignored(string args)
+        => Assert.Contains("takes a single path", Assert.Throws<InvalidOperationException>(() => Arguments.Normalize(args.Split(' '))).Message);
+
+    [Theory]
+    [InlineData("bundle --minify", "bundle x.html y.js --minify --clean")]
+    [InlineData("bundle", "bundle x.html y.js --clean")]
+    [InlineData("bundle --external react", "bundle x.html y.js --external react --clean")]
+    [InlineData("serve", "serve x.html y.js")]
+    [InlineData("analyze", "analyze x.html y.js")]
+    [InlineData("bundle a.js", "bundle a.js --clean")]
+    [InlineData("bundle --minify a.js", "bundle --minify a.js --clean")]
+    public void Presets_can_have_the_entry_points(string args, string expected)
+    {
+        using var project = new TestProject();
+        project.Edit("p.json", """{ "entries": ["x.html", "y.js"], "clean": true }""");
+        project.Edit("v.json", """{ "clean": true, "outdir": "o", "variants": { "one": { "entries": ["x.html", "y.js"] } } }""");
+
+        Assert.Equal(expected.Split(' '), Assert.Single(PresetArgs.Apply([.. args.Split(' '), "--preset", project.PathOf("p.json")])));
+
+        if (args.StartsWith("bundle"))
+        {
+            var variant = Assert.Single(PresetArgs.Apply([.. args.Split(' '), "--preset", project.PathOf("v.json")]));
+            Assert.Equal(expected.Split(' ').SkipLast(1), variant.Take(expected.Split(' ').Length - 1));
+        }
     }
 
     /// <summary>The kinds of options are listed by name, which must not get out of sync.</summary>

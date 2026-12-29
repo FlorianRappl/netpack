@@ -103,8 +103,8 @@ public sealed record BundleResult(IReadOnlyList<EmittedFile> Files, IReadOnlyDic
 /// The public entry point for using netpack as a library. Bundles a project
 /// starting at an entry file (an <c>.html</c>, <c>.js</c>/<c>.ts</c>,
 /// <c>.jsx</c>/<c>.tsx</c>, <c>.css</c>, …) either to memory
-/// (<see cref="BundleAsync"/>) or straight to a directory
-/// (<see cref="WriteToDirectoryAsync"/>).
+/// (<see cref="BundleAsync(string, BundleOptions?)"/>) or straight to a directory
+/// (<see cref="WriteToDirectoryAsync(string, string, BundleOptions?)"/>).
 /// </summary>
 public static class Bundler
 {
@@ -122,18 +122,27 @@ public static class Bundler
         MetafilePath = options.MetafilePath,
     };
 
-    private static Task<Traverse> BuildGraph(string entryPath, BundleOptions options) => Traverse.From(
-        entryPath, options.Externals, options.Shared, platform: options.Platform,
+    private static Task<Traverse> BuildGraph(IReadOnlyList<string> entryPaths, BundleOptions options) => Traverse.From(
+        entryPaths.Count > 0 ? entryPaths[0] : throw new System.ArgumentException("There has to be at least one entry point.", nameof(entryPaths)),
+        options.Externals, options.Shared, platform: options.Platform,
         defines: options.Define, aliases: options.Alias, loaders: options.Loader,
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
-        splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target), provide: options.Provide);
+        splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target), provide: options.Provide,
+        otherEntries: entryPaths.Skip(1));
 
     /// <summary>Bundles the project and returns every emitted file in memory. Check
     /// <see cref="BundleResult.Success"/> before making use of them.</summary>
-    public static async Task<BundleResult> BundleAsync(string entryPath, BundleOptions? options = null)
+    public static Task<BundleResult> BundleAsync(string entryPath, BundleOptions? options = null)
+        => BundleAsync([entryPath], options);
+
+    /// <summary>Bundles several entry points at once. They share the chunks with the modules
+    /// that more than one of them uses. Entry points with the same file name get the name of
+    /// their folder, too, e.g. <c>about-index.html</c>.</summary>
+    /// <inheritdoc cref="BundleAsync(string, BundleOptions?)"/>
+    public static async Task<BundleResult> BundleAsync(IReadOnlyList<string> entryPaths, BundleOptions? options = null)
     {
         options ??= new BundleOptions();
-        using var graph = await BuildGraph(entryPath, options);
+        using var graph = await BuildGraph(entryPaths, options);
         var writer = new MemoryResultWriter(graph.Context);
         var files = await writer.WriteOut(ToOutputOptions(options));
         var outputs = files.ToDictionary(file => file.Name, file => writer.GetFile(file.Name) ?? []);
@@ -145,11 +154,19 @@ public static class Bundler
     /// returning the emitted-file report.</summary>
     /// <exception cref="BuildFailedException">The project has errors. Nothing is written
     /// then, so whatever was in the directory before stays as it is.</exception>
-    public static async Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
+    public static Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
         string entryPath, string outputDirectory, BundleOptions? options = null)
+        => WriteToDirectoryAsync([entryPath], outputDirectory, options);
+
+    /// <summary>Bundles several entry points at once, see
+    /// <see cref="BundleAsync(IReadOnlyList{string}, BundleOptions?)"/>, and writes every
+    /// emitted file to <paramref name="outputDirectory"/>.</summary>
+    /// <inheritdoc cref="WriteToDirectoryAsync(string, string, BundleOptions?)"/>
+    public static async Task<IReadOnlyList<EmittedFile>> WriteToDirectoryAsync(
+        IReadOnlyList<string> entryPaths, string outputDirectory, BundleOptions? options = null)
     {
         options ??= new BundleOptions();
-        using var graph = await BuildGraph(entryPath, options);
+        using var graph = await BuildGraph(entryPaths, options);
 
         if (graph.Context.HasErrors)
         {

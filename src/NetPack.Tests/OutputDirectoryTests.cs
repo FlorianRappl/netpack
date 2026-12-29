@@ -19,7 +19,7 @@ public class OutputDirectoryTests
         var root = project.PathOf("app");
 
         Assert.Throws<InvalidOperationException>(() =>
-            OutputDirectory.Clean(Path.Combine(root, outdir), Path.Combine(root, "src/main.js"), outdir == "other" ? Path.Combine(root, "other") : root));
+            OutputDirectory.Clean(Path.Combine(root, outdir), [Path.Combine(root, "src/main.js")], outdir == "other" ? Path.Combine(root, "other") : root));
         Assert.True(File.Exists(Path.Combine(root, "src/main.js")));
         Assert.True(File.Exists(Path.Combine(root, "other/x.js")));
     }
@@ -43,7 +43,7 @@ public class OutputDirectoryTests
             File.WriteAllText(Path.Combine(directory, "old.js"), "");
         }
 
-        OutputDirectory.Clean(directory, Path.Combine(root, "src/main.js"), root);
+        OutputDirectory.Clean(directory, [Path.Combine(root, "src/main.js")], root);
 
         Assert.False(Directory.Exists(directory));
         Assert.True(File.Exists(Path.Combine(root, "src/main.js")));

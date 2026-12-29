@@ -52,6 +52,12 @@ await Bundler.WriteToDirectoryAsync("src/index.html", "dist",
     new BundleOptions { Minify = true, SourceMaps = true });
 ```
 
+Both also accept a list of entry points, which share the chunks with common modules:
+
+```csharp
+await Bundler.WriteToDirectoryAsync(["src/index.html", "src/admin.html"], "dist");
+```
+
 If the project has errors, `WriteToDirectoryAsync` throws a `BuildFailedException` and
 writes nothing. `BundleAsync` returns what it has got; look at `result.Success` before
 using it. Either way `Messages` contains the errors and warnings with file and position.

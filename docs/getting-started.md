@@ -16,7 +16,7 @@ your OS/architecture (`@netpack/linux-x64`, `@netpack/osx-arm64`, `@netpack/win-
 
 ## Entry points
 
-netpack takes a single entry point and follows whatever it imports/references
+netpack takes an entry point and follows whatever it imports/references
 from there — same convention as Vite or Parcel:
 
 - an **HTML file** (`index.html`) — script/link/img/etc. references are
@@ -25,6 +25,27 @@ from there — same convention as Vite or Parcel:
   directly, no HTML wrapper required;
 - a file literally named **`federation.json`** — treated specially, see
   [Module Federation](./module-federation.md).
+
+### Several entry points
+
+`bundle`, `serve`, and `analyze` accept more than one:
+
+```sh
+npx netpack bundle src/index.html src/admin.html
+npx netpack bundle src/app.js src/worker.js --format esm
+```
+
+Each of them gets an output of its own, and the modules they have in common are moved to
+chunks they share. All outputs are in one directory. If two entry points have the same file
+name, the name of the folder is added: `home/index.html` and `about/index.html` become
+`home-index.html` and `about-index.html`, while `index.html` next to `about/index.html`
+stays as it is.
+
+The first one decides which project (`package.json`, `tsconfig.json`) is used. The dev server
+shows the first page at `/`, and the others by their name, e.g. `/admin`.
+
+Put them in front of options that take several values, such as `--external`. With a preset
+they can also be a part of the [configuration](./configuration.md) (`entries`).
 
 You don't need a build config. If your project needs externals, shared
 dependencies, or has a `tsconfig.json` with JSX options, netpack picks that up

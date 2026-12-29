@@ -17,8 +17,8 @@ public class AnalyzeCommand : ICommand
 {
     private readonly FileExtensionContentTypeProvider provider = new();
     
-    [Value(0, HelpText = "The entry point file where the bundler should start.", Required = true)]
-    public string FilePath { get; set; } = "";
+    [Value(0, HelpText = "The entry point files where the bundler should start.", Required = true)]
+    public IEnumerable<string> FilePaths { get; set; } = [];
 
     [Option("outfile", HelpText = "The optional file where the inspection data should be stored as a JSON.")]
     public string? OutFile { get; set; }
@@ -58,7 +58,7 @@ public class AnalyzeCommand : ICommand
 
     private async Task<Metadata> Compile(RunHooks hooks)
     {
-        var file = Path.Combine(Environment.CurrentDirectory, FilePath!);
+        var files = BundleCommand.GetEntries(FilePaths);
         var options = new OutputOptions
         {
             IsOptimizing = true,
@@ -68,7 +68,7 @@ public class AnalyzeCommand : ICommand
             InlineLimit = InlineLimit,
         };
 
-        using var graph = await Traverse.From(file, Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target));
+        using var graph = await Traverse.From(files[0], Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target), otherEntries: files.Skip(1));
 
         if (graph.Context.HasErrors)
         {
@@ -146,11 +146,7 @@ public class AnalyzeCommand : ICommand
 
     public async Task Run()
     {
-        if (string.IsNullOrEmpty(FilePath))
-        {
-            throw new InvalidOperationException("You must specify an entry point.");
-        }
-        
+        var files = BundleCommand.GetEntries(FilePaths);
         var assembly = GetType().GetTypeInfo().Assembly;
         var names = assembly.GetManifestResourceNames();
 
@@ -168,7 +164,7 @@ public class AnalyzeCommand : ICommand
         }
 
         Console.WriteLine("[netpack] Gathering bundle information ...");
-        await using var hooks = RunHooks.For(Path.Combine(Environment.CurrentDirectory, FilePath), PresetArgs.Hooks, isWatching: IsInteractive);
+        await using var hooks = RunHooks.For(files[0], PresetArgs.Hooks, isWatching: IsInteractive);
         using var interruption = IsInteractive ? new Interruption() : null;
         var results = await hooks.Track(() => Compile(hooks));
         Console.WriteLine("[netpack] Everything done!");

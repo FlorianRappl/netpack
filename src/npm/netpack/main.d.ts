@@ -191,23 +191,26 @@ export interface AnalyzeResult extends RunResult {
   analysis: unknown;
 }
 
+/** One or several files to start from. */
+export type EntryPoints = string | string[];
+
 /**
  * Typed, Promise-based wrappers around the netpack commands. Prefer these over
  * `run` when calling the bundler from a Node.js program. Each rejects on a
  * non-zero exit code.
  */
 export const netpack: {
-  /** Produces a production build of `entry` into `options.outdir` (default "dist"). */
-  bundle(entry: string, options?: BundleOptions): Promise<RunResult>;
+  /** Produces a production build of `entry` (one or several) into `options.outdir` (default "dist"). */
+  bundle(entry: EntryPoints, options?: BundleOptions): Promise<RunResult>;
   /**
    * Starts the dev server for `entry`. Long-running: the returned Promise
    * resolves once the server stops (e.g. via `options.signal`).
    */
-  serve(entry: string, options?: ServeOptions): Promise<RunResult>;
+  serve(entry: EntryPoints, options?: ServeOptions): Promise<RunResult>;
   /** Builds the dependency graph for `entry` and resolves with the parsed JSON. */
   graph(entry: string, options?: GraphOptions): Promise<GraphResult>;
   /** Analyzes `entry` and resolves with the parsed analysis JSON. */
-  analyze(entry: string, options?: AnalyzeOptions): Promise<AnalyzeResult>;
+  analyze(entry: EntryPoints, options?: AnalyzeOptions): Promise<AnalyzeResult>;
   /** Inspects a previously produced graph JSON file. */
   inspect(graphFile: string, options?: CommonOptions): Promise<RunResult>;
 };

@@ -6,7 +6,7 @@
 
 ## What netpack exposes today
 
-- `bundle` — entry, `--outdir`, `--minify`, `--sourcemap`, `--clean`,
+- `bundle` — one or more entries, `--outdir`, `--minify`, `--sourcemap`, `--clean`,
   `--external`, `--shared`, `--format` (esm/cjs/umd/systemjs), `--platform`
   (web/node/deno).
 - `serve` — entry, `--port`, `--minify`, `--external`, `--shared`.

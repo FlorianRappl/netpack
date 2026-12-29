@@ -23,6 +23,10 @@ public class BasePresetConfig
     [JsonPropertyName("hooks")]
     public Dictionary<string, List<HookEntry>>? Hooks { get; set; }
 
+    /// <summary>The entry points, if there are none on the command line. They are relative to
+    /// the working directory, just like there.</summary>
+    [JsonPropertyName("entries")] public List<string>? Entries { get; set; }
+
     [JsonPropertyName("outdir")] public string? OutDir { get; set; }
 
     [JsonPropertyName("minify")] public bool? Minify { get; set; }

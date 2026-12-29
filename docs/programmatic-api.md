@@ -19,6 +19,9 @@ import { netpack } from "netpack";
 // Production build
 await netpack.bundle("src/index.html", { minify: true, entryNames: "[name]-[hash]" });
 
+// Several entry points, which share common modules
+await netpack.bundle(["src/index.html", "src/admin.html"]);
+
 // Inspect the dependency graph as JSON
 const { graph } = await netpack.graph("src/index.html");
 
