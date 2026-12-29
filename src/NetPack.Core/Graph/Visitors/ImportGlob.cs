@@ -48,7 +48,8 @@ internal sealed class ImportGlob : AstRewriter
     /// <param name="report">Reports a mistake at the given node.</param>
     public static void Expand(SourceFile ast, Search search, Action<AstNode, string> report)
     {
-        if (!ast.Source.Contains("glob", StringComparison.Ordinal) || !ast.Source.Contains("import", StringComparison.Ordinal))
+        // Not just "glob", which is a part of "global" and thus in most libraries.
+        if (!ast.Source.Contains("import.meta", StringComparison.Ordinal) || !ast.Source.Contains("glob", StringComparison.Ordinal))
         {
             return;
         }

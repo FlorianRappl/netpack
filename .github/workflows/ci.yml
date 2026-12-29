@@ -82,9 +82,9 @@ jobs:
       matrix:
         include:
           - rid: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04 # As in publish.yml
           - rid: linux-arm64
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           - rid: osx-arm64
             os: macos-15
           - rid: osx-x64

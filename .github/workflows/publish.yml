@@ -69,9 +69,9 @@ jobs:
       matrix:
         include:
           - rid: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04 # The binary needs at least the glibc of the system it is built on
           - rid: linux-arm64
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           - rid: osx-arm64
             os: macos-15 # Apple Silicon runner
           - rid: osx-x64

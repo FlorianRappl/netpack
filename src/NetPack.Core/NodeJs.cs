@@ -430,8 +430,8 @@ rl.on('line', async (data) => {
     result = styles.includes(type) ? { failed: true, files: findCulprit(err) } : null;
   }
   // Always respond so the bundler never blocks waiting for a line.
-  client.write(JSON.stringify(result === undefined ? null : result));
-  client.write('\n');
+  // In one piece: a second write would wait until the first one is acknowledged (40 ms).
+  client.write(JSON.stringify(result === undefined ? null : result) + '\n');
 });
 ";
 
@@ -589,6 +589,8 @@ rl.on('line', async (data) => {
         }
 
         using var client = await clientOpen;
+        // Every command is waited for, so there is nothing to be gained by collecting data.
+        client.NoDelay = true;
         using var stream = client.GetStream();
         var utf8 = new UTF8Encoding(false);
         using var writer = new StreamWriter(stream, utf8, -1, true) { NewLine = "\n" };
