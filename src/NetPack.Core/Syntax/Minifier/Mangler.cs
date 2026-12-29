@@ -690,8 +690,8 @@ public sealed class Mangler
     private void AnalyzeJsxChild(Node child)
     {
         if (child is JsxExpressionContainer { Expression: { } e }) AnalyzeExpression(e);
-        else if (child is JsxElement el) AnalyzeJsxElement(el);
-        else if (child is JsxFragment fr) foreach (var c in fr.Children.Each()) AnalyzeJsxChild(c);
+        // Not directly, as the check for the remaining stack is in there.
+        else if (child is JsxElement or JsxFragment) AnalyzeExpression((Expression)child);
     }
 
     // -- resolution + renaming --------------------------------------------

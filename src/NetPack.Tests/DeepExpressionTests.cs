@@ -2,9 +2,13 @@ namespace NetPack.Tests;
 
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NetPack.Graph;
 using NetPack.Syntax;
+using NetPack.Syntax.Minifier;
+using NetPack.Syntax.Optimizer;
+using NetPack.Syntax.Printer;
 using Xunit;
 
 /// <summary>
@@ -107,6 +111,32 @@ public class DeepExpressionTests
             using var project = new TestProject((file, source));
             Assert.NotEmpty((await project.Bundle(file, options))["main.js"]);
         }
+    }
+
+    /// <summary>
+    /// The size of a stack depends on the system: a pass without a check may get along with
+    /// the 8 MB of Linux, and end the process on macOS. So the size is a fixed one here.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DeepSources))]
+    [InlineData("jsx", "export const x = <a>{[<b />]}{NESTED}</a>;")]
+    public void Deep_code_needs_little_stack(string name, string source)
+    {
+        // Elements, fragments, and attributes take different ways through the passes.
+        source = source.Replace("{NESTED}", string.Concat(Enumerable.Repeat("<><i j={1}>", 1500)) + string.Concat(Enumerable.Repeat("</i></>", 1500)));
+        var output = "";
+        var thread = new Thread(() =>
+        {
+            var file = name == "types" ? "main.ts" : "main.jsx";
+            var module = Parser.ParseModule(source, file, new ParserOptions { Tolerant = true, Jsx = name != "types", TypeScript = name == "types" });
+            TreeShaker.Shake(module, UsedExports.Everything());
+            new Mangler().Process(module);
+            output = JsPrinter.Print(module, PrinterOptions.Compact);
+        }, 512 * 1024);
+
+        thread.Start();
+        thread.Join();
+        Assert.NotEmpty(output);
     }
 
     [Fact]

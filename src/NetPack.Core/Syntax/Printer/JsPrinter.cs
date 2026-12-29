@@ -1670,8 +1670,8 @@ public sealed class JsPrinter
                 if (c.Expression is not null) PrintExpression(c.Expression, Prec.Sequence);
                 Write('}');
                 break;
-            case JsxElement el: PrintJsxElement(el); break;
-            case JsxFragment fr: PrintJsxFragment(fr); break;
+            // Not directly, as the check for the remaining stack is in there.
+            case JsxElement or JsxFragment: PrintExpressionCore((Expression)child); break;
         }
     }
 

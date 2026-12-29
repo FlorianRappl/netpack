@@ -448,7 +448,7 @@ internal sealed class ReferenceCollector
     private void VisitJsxChild(Node child)
     {
         if (child is JsxExpressionContainer { Expression: { } e }) Visit(e);
-        else if (child is JsxElement el) VisitJsx(el);
-        else if (child is JsxFragment) Visit(child);
+        // Not directly, as the check for the remaining stack is in there.
+        else if (child is JsxElement or JsxFragment) Visit(child);
     }
 }
