@@ -128,6 +128,7 @@ public static class Bundler
         defines: options.Define, aliases: options.Alias, loaders: options.Loader,
         conditions: options.Conditions, externalPackages: options.ExternalPackages,
         splitChunks: options.SplitChunks, cssMode: options.Css, target: SyntaxTarget.Parse(options.Target), provide: options.Provide,
+        isOptimizing: options.Minify,
         otherEntries: entryPaths.Skip(1));
 
     /// <summary>Bundles the project and returns every emitted file in memory. Check

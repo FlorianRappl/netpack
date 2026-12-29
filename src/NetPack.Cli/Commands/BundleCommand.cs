@@ -279,6 +279,7 @@ public class BundleCommand : ICommand
             buildCache: Watch ? _buildCache : null, codegenCache: Watch ? _codegenCache : null,
             renderCache: Watch ? _renderCache : null, passContext: Watch ? _passContext : null,
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"),
+            isOptimizing: Minify,
             otherEntries: files.Skip(1));
         var result = new DiskResultWriter(graph.Context, outdir);
 

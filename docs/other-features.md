@@ -101,6 +101,12 @@ npx netpack bundle src/index.html --minify
 Optimizes JS, CSS and the HTML shell for size. `bundle`'s summary table
 shows the effect directly — compare a build with and without `--minify`.
 
+This includes code that never runs, i.e. a branch whose condition is decided by a literal
+(`if (false)`, `!true && …`, `0 ? … : …`) and what follows a `return`, `throw`, `break`, or
+`continue`. A module that is only loaded by such code does not become a part of the
+output. Without `--minify` the code stays as it is, apart from what is decided by a
+[constant](#compile-time-constants---define).
+
 ## Log level (`--log-level`)
 
 Controls how much netpack prints. It is a global flag — it works with any

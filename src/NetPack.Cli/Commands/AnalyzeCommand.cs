@@ -68,7 +68,7 @@ public class AnalyzeCommand : ICommand
             InlineLimit = InlineLimit,
         };
 
-        using var graph = await Traverse.From(files[0], Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target), otherEntries: files.Skip(1));
+        using var graph = await Traverse.From(files[0], Externals, Shared, hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), isWatching: IsInteractive, target: BundleCommand.ParseTarget(Target), isOptimizing: true, otherEntries: files.Skip(1));
 
         if (graph.Context.HasErrors)
         {
