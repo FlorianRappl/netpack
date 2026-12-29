@@ -1,0 +1,2 @@
+<title>&lt;netpack></title><style id="svelte-70xyc3">h1.svelte-70xyc3 {color:red;}</style>
+<h1 class="svelte-70xyc3">&lt;netpack> 5</h1> <b>0a</b><b>1b</b>

@@ -24,6 +24,9 @@ All notable changes to **netpack** are documented here. The format is based on [
 - `import.meta.glob` with the options `eager`, `import`, `query`, and `exhaustive`, as in Vite. `?raw` and `?url` work for ordinary imports, too (#39).
 - `--sourcemap` accepts `linked` (as before), `inline`, and `external`, and `--sources-content=false` leaves the original code out of the source maps (#40).
 - `--drop console` and `--drop debugger` leave out the calls of `console` and the `debugger` statements (#41).
+- Svelte: `<script lang="ts">`, the `preprocess` and `compilerOptions` of a `svelte.config.js`, modules with runes (`*.svelte.js` / `*.svelte.ts`), server-side rendering with `--platform node`, and styles as files with `--css` (#47).
+- Hot reload for Svelte components in `serve`. Svelte 4 needs the package `svelte-hmr` (#47).
+- `import.meta.hot.accept` passes the new module to its callback, and `invalidate` and `decline` lead to a reload of the page.
 - Vue: `defineProps<T>()` and `defineEmits<T>()` with types of the same file, `defineModel`, `defineSlots`, and `<style module>`. What cannot be compiled is a build error instead of a component without props (#46).
 - Vue: custom directives, `v-bind="object"`, `v-on="object"`, and destructuring in `v-for` are compiled to the render function (#46).
 - `bundle --outfile` chooses the file for a script or stylesheet, instead of a directory. In the library this is `Bundler.WriteToFileAsync` (#42).

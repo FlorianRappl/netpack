@@ -36,9 +36,12 @@ And there are complete applications:
 | --- | --- |
 | `corpus/apps/react` | React 18, `react-router-dom` with a lazy page, MUI with Emotion, `tsconfig.json` paths, the automatic JSX runtime |
 | `corpus/apps/vue` | Vue 3 components with `<script setup lang="ts">` and scoped styles, `vue-router` with a lazy page, `pinia`, `element-plus` with its stylesheet |
+| `corpus/apps/svelte` | Svelte 5 with TypeScript, runes (also in a `.svelte.ts` module), a preprocessor, snippets, transitions, and stores |
+| `corpus/apps/svelte-server` | Svelte 5 components that are rendered on Node |
 | `corpus/apps/vue-macros` | the macros of `<script setup lang="ts">` with types and models, `<style module>`, custom directives, and a template that is compiled in the browser |
 | `corpus/apps/decorators` | `class-validator` and `class-transformer`, i.e. `experimentalDecorators` with `emitDecoratorMetadata` |
 | `corpus/pnpm` | React 19 and `antd`, installed by pnpm: links to a store, where a package sees nothing but its own dependencies |
+| `corpus/svelte4` | Svelte 4 with TypeScript and a preprocessor. It has packages of its own, as the others use Svelte 5 |
 
 `CorpusTests` bundles all of them for the web with and without minification, checks that the
 output **re-parses with zero diagnostics**, and **executes** it: `corpus/run.mjs` provides the

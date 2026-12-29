@@ -301,7 +301,7 @@ The following items are features or topics that are relevant for bundlers - netp
 - [x] React
 - [x] Preact
 - [x] Solid (requires `babel-preset-solid` installed; compiled via the Node bridge)
-- [x] Svelte (requires `svelte` installed; compiled via the Node bridge)
+- [x] Svelte (requires `svelte` installed; compiled via the Node bridge), including TypeScript, preprocessors, SSR, and hot reload
 - [x] Vanilla
 - [x] Vue (single-file components; see notes below)
 

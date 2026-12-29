@@ -1765,6 +1765,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
         }
 
+        if (name == ComponentStyles && _componentStyles.TryGetValue(parent, out var styles))
+        {
+            return await AddComponentStyles(bundle ?? parent.Host!, parent, styles);
+        }
+
         if (name == WasmModule.HelperName)
         {
             return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-wasm.js", WasmModule.GetHelper(_context.Platform.IsExplicitBuiltin("node:fs")));
@@ -2250,19 +2255,75 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// <summary>
     /// Compiles a Svelte component (.svelte) by handing it to the Svelte compiler
     /// over the Node bridge (<see cref="NodeJs"/>) — the same IPC used for Sass /
-    /// LESS / PostCSS. The compiler emits an ES module that imports Svelte's runtime
-    /// (bundled normally) and injects the component's styles at runtime, so the
-    /// result is parsed like any other JavaScript module. Requires <c>svelte</c> to
-    /// be installed in the project.
+    /// LESS / PostCSS. Before that the preprocessors of the project are applied, if there
+    /// are any, and types are removed. The compiler emits an ES module that imports Svelte's
+    /// runtime (bundled normally), so the result is parsed like any other JavaScript module.
+    /// Requires <c>svelte</c> to be installed in the project.
     /// </summary>
     private async Task ProcessSvelte(Node current, byte[] bytes, Bundle bundle)
     {
-        var content = Encoding.UTF8.GetString(bytes);
-        var response = await Transpile("svelte", current.FileName, content, current.FileName);
-        var result = response.Deserialize(SourceGenerationContext.Default.SvelteCommandResult);
+        string? content = DecodeText(bytes);
+        var config = FindSvelteConfig();
+
+        if (config is not null)
+        {
+            _context.WatchedFiles.TryAdd(config, true);
+            content = (await RunSvelte("svelte-preprocess", current, content, config))?.Js;
+        }
+
+        // The styles are part of the script, unless somebody asks for files. If the
+        // preprocessors failed that has been reported, and there is nothing to compile.
+        var css = _context.HasDefaultCss ? "injected" : "external";
+        var result = content is null ? null : await RunSvelte("svelte", current, SvelteScripts.EraseTypes(content), GetSvelteTarget(current), css, config ?? "");
         var source = result?.Js ?? "";
+
+        if (!string.IsNullOrWhiteSpace(result?.Css))
+        {
+            _componentStyles[current] = result.Css;
+            source = $"import \"{ComponentStyles}\";\n{source}";
+        }
+
         var fragment = await ParseJsModule(bundle, current, source);
         _context.JsFragments.TryAdd(current, fragment);
+    }
+
+    private async Task<SvelteCommandResult?> RunSvelte(string command, Node current, string content, params string[] args)
+    {
+        var response = await Transpile(command, current.FileName, [content, current.FileName, .. args]);
+        var result = response.Deserialize(SourceGenerationContext.Default.SvelteCommandResult);
+
+        foreach (var file in result?.Files ?? [])
+        {
+            _context.WatchedFiles.TryAdd(Path.GetFullPath(file, _context.Root), true);
+        }
+
+        return result;
+    }
+
+    /// <summary>What a component is compiled for. Those of the project can be replaced while the
+    /// page is open.</summary>
+    private string GetSvelteTarget(Node current)
+        => !_context.Platform.HasDocument ? "server" : _devServer && !current.IsInPackage ? "hot" : "client";
+
+    private string? FindSvelteConfig()
+        => _svelteConfig ??= new[] { "js", "mjs", "cjs", "ts", "mts" }.Select(m => Path.Combine(_context.Root, $"svelte.config.{m}")).FirstOrDefault(File.Exists);
+
+    private string? _svelteConfig;
+
+    // How a component refers to its styles, if these are not part of the script.
+    private const string ComponentStyles = "netpack:styles";
+
+    private readonly ConcurrentDictionary<Node, string> _componentStyles = [];
+
+    /// <summary>Adds the styles of a component as if it imported a stylesheet.</summary>
+    private async Task<Node> AddComponentStyles(Bundle bundle, Node component, string css)
+    {
+        var bytes = Encoding.UTF8.GetBytes(css);
+        var node = new Node($"{component.FileName}.css", bytes.Length);
+        _context.Modules.TryAdd($"{component.FileName}?styles", node);
+        await ProcessStyleSheet(node, bytes, bundle);
+        component.Children.Add(node);
+        return node;
     }
 
     /// <summary>
@@ -3022,6 +3083,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         if (_context.UseSolid && IsJsxFile(current))
         {
             newContent = await CompileSolid(newContent, current.FileName);
+        }
+
+        // The same applies to runes, which do not only exist in components.
+        if (SvelteScripts.HasRunes(current.FileName))
+        {
+            var script = current.Extension == ".ts" ? SvelteScripts.EraseScript(newContent) : newContent;
+            newContent = await RunSvelte("svelte-module", current, script, GetSvelteTarget(current)) is { Js: { } compiled } ? compiled : "";
         }
 
         // Compute content hash for parse and codegen caches.

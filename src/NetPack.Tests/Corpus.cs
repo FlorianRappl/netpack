@@ -2,6 +2,7 @@ namespace NetPack.Tests;
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
 
@@ -17,7 +18,7 @@ internal static class Corpus
     public static string NodeModules => Path.Combine(Root, "node_modules");
 
     /// <summary>What <c>corpus.sh</c> writes once it is done.</summary>
-    public static bool IsInstalled => File.Exists(Path.Combine(NodeModules, ".corpus")) && File.Exists(Path.Combine(Root, "pnpm", "node_modules", ".corpus"));
+    public static bool IsInstalled { get; } = new[] { "", "pnpm", "svelte4" }.All(m => File.Exists(Path.Combine(Root, m, "node_modules", ".corpus")));
 
     public static bool IsRequired => Environment.GetEnvironmentVariable("NETPACK_CORPUS_REQUIRED") is not (null or "" or "0");
 

@@ -42,6 +42,14 @@ internal sealed class TestProject : IDisposable
 
     public void Edit(string name, string content) => Write($"src/{name}", content);
 
+    /// <summary>Makes packages available that are installed somewhere else, see
+    /// <see cref="Corpus"/>.</summary>
+    public TestProject WithPackages(string nodeModules)
+    {
+        Directory.CreateSymbolicLink(System.IO.Path.Combine(Source, "node_modules"), nodeModules);
+        return this;
+    }
+
     private void Write(string name, string content)
     {
         var path = System.IO.Path.Combine(Root, name);

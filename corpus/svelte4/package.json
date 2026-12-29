@@ -1,0 +1,11 @@
+{
+  "name": "corpus-svelte4",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "svelte": "^4.2.20"
+  },
+  "devDependencies": {
+    "svelte-hmr": "^0.16.0"
+  }
+}

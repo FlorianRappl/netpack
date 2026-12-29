@@ -56,7 +56,8 @@ jobs:
           path: |
             corpus/node_modules
             corpus/pnpm/node_modules
-          key: corpus-${{ runner.os }}-${{ hashFiles('corpus/package-lock.json', 'corpus/pnpm/pnpm-lock.yaml') }}
+            corpus/svelte4/node_modules
+          key: corpus-${{ runner.os }}-${{ hashFiles('corpus/package-lock.json', 'corpus/pnpm/pnpm-lock.yaml', 'corpus/svelte4/package-lock.json') }}
 
       - name: Install the packages
         run: ./corpus.sh

@@ -53,6 +53,13 @@ abstract class PlatformTarget
     public virtual bool UseBrowserField => false;
 
     /// <summary>
+    /// Whether components end up in a document. Otherwise the most that can be done with
+    /// them is to render their markup, for which frameworks need other code. Defaults to
+    /// false.
+    /// </summary>
+    public virtual bool HasDocument => false;
+
+    /// <summary>
     /// Whether the runtime provides a real <c>require</c> that the bundle can fall
     /// back to for a dynamic <c>require(&lt;expr&gt;)</c> whose target isn't bundled
     /// (ambient in CommonJS, <c>createRequire</c> in ESM). True on Node/Deno, false
@@ -87,6 +94,8 @@ sealed class WebPlatform : PlatformTarget
     public override bool IsBuiltin(string specifier) => false;
 
     public override bool UseBrowserField => true;
+
+    public override bool HasDocument => true;
 
     public override bool ShimDirname => true;
 

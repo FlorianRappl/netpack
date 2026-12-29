@@ -23,6 +23,25 @@ const client = net.createConnection({ port: +process.argv.pop(), host: '127.0.0.
 
 const rl = readline.createInterface(client);
 
+// The process only exists for a single build, so a change of the configuration is noticed.
+let svelteConfig;
+const loadSvelte = (path) => {
+  svelteConfig = svelteConfig || (path ? import(pathToFileURL(path).href).then((m) => m.default || m) : Promise.resolve({}));
+  return svelteConfig;
+};
+
+// Svelte 4 can only replace components with the help of another package. If it is not
+// installed the page is reloaded.
+const loadSvelteHmr = (walk) => {
+  try {
+    // `import.meta` itself is not available to the code of an update.
+    return require('svelte-hmr').createMakeHot({ walk, meta: '({ hot: import.meta.hot })' });
+  } catch (err) {
+    if (err.code !== 'MODULE_NOT_FOUND') throw err;
+    return null;
+  }
+};
+
 const commands = {
   sass: (content, file) => {
     const sass = require('sass');
@@ -113,16 +132,48 @@ const commands = {
     const result = await postcss(plugins || []).process(content, Object.assign({}, options, { from: file, to: file }));
     return { css: result.css, files: result.messages.filter((m) => m.type === 'dependency' && m.file).map((m) => m.file) };
   },
-  svelte: (content, file) => {
-    const { compile, VERSION } = require('svelte/compiler');
+  'svelte-preprocess': async (content, file, config) => {
+    const { preprocess } = await loadSvelte(config);
+    if (!preprocess) return { js: content };
+    const { code, dependencies } = await require('svelte/compiler').preprocess(content, preprocess, { filename: file });
+    return { js: code, files: dependencies };
+  },
+  svelte: async (content, file, target, css, config) => {
+    const { compile, VERSION, walk } = require('svelte/compiler');
+    const { compilerOptions = {} } = await loadSvelte(config);
     const major = parseInt(VERSION, 10);
     const base = basename(file).replace(/\.svelte$/, '').replace(/[^A-Za-z0-9_$]/g, '_') || 'Component';
     const name = /^[A-Z]/.test(base) ? base : 'C' + base;
-    const options = major >= 5
-      ? { filename: file, name, generate: 'client', css: 'injected', dev: false }
-      : { filename: file, name, generate: 'dom', format: 'esm', css: 'injected', dev: false };
-    const result = compile(content, options);
-    return { js: result.js.code, css: (result.css && result.css.code) || '' };
+    const isServer = target === 'server';
+    const options = { dev: false, css, ...compilerOptions, filename: file, name };
+    const isExternal = options.css === 'external';
+    // The instances of a custom element cannot be replaced.
+    const isHot = target === 'hot' && !options.customElement;
+    if (major >= 5) {
+      options.generate = isServer ? 'server' : 'client';
+      options.hmr = isHot;
+      // By default it is made from the name of the file, i.e. the styles of an update would
+      // be taken for those that are there already.
+      if (isHot && !options.cssHash) options.cssHash = ({ hash, css }) => 'svelte-' + hash(css);
+    } else {
+      options.generate = isServer ? 'ssr' : 'dom';
+    }
+    const makeHot = isHot && major < 5 ? loadSvelteHmr(walk) : null;
+    if (makeHot) options.dev = true;
+    const compiled = compile(content, options);
+    const js = makeHot
+      ? makeHot({ id: file, compiledCode: compiled.js.code, compiled, originalCode: content, compileOptions: options })
+      : compiled.js.code;
+    return { js, css: (isExternal && compiled.css && compiled.css.code) || '' };
+  },
+  'svelte-module': async (content, file, target) => {
+    // Before Svelte 5, and even more so without it, this is a script like any other.
+    const { compileModule } = await Promise.resolve().then(() => require('svelte/compiler')).catch((err) => {
+      if (err.code !== 'MODULE_NOT_FOUND') throw err;
+      return {};
+    });
+    if (!compileModule) return { js: content };
+    return { js: compileModule(content, { filename: file, generate: target === 'server' ? 'server' : 'client', dev: false }).js.code };
   },
   solid: (content, file) => {
     // Solid's JSX is a whole compiler pass (dom-expressions), not a factory call,

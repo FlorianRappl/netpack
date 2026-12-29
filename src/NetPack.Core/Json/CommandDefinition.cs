@@ -34,6 +34,10 @@ public sealed class SvelteCommandResult
     /// <summary>Extracted CSS, when not injected by the compiled JS.</summary>
     [JsonPropertyName("css")]
     public string? Css { get; set; }
+
+    /// <summary>What a preprocessor has read in addition to the component.</summary>
+    [JsonPropertyName("files")]
+    public List<string>? Files { get; set; }
 }
 
 public sealed class SolidCommandResult

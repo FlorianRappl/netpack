@@ -290,7 +290,9 @@ public static class JsRuntime
         sb.Append("    accept: function (dep, cb) { rec.accepted = true; var fn = typeof dep == \"function\" ? dep : cb; if (typeof fn == \"function\") rec.cb = fn; },\n");
         sb.Append("    dispose: function (cb) { rec.disposers.push(cb); },\n");
         sb.Append("    decline: function () { rec.declined = true; },\n");
-        sb.Append("    invalidate: function () { rec.accepted = false; }\n");
+        // Whoever accepted an update may find out that it is not able to handle it. Handing
+        // it to the importers is not enough: those that are components keep what they know.
+        sb.Append("    invalidate: function () { location.reload(); }\n");
         sb.Append("  };\n");
         sb.Append("}\n");
 
@@ -331,21 +333,22 @@ public static class JsRuntime
         sb.Append("    if (outdated[id]) continue;\n");
         sb.Append("    outdated[id] = true;\n");
         sb.Append("    var rec = __h[id];\n");
-        sb.Append("    if (rec && rec.accepted) { boundaries.push(id); continue; }\n");
+        sb.Append("    if (rec && rec.declined) { location.reload(); return; }\n");
+        sb.Append("    if (rec && rec.accepted) { boundaries.push({ id: id, cb: rec.cb }); continue; }\n");
         sb.Append("    var parents = rec ? rec.parents : [];\n");
         sb.Append("    if (!parents.length) { location.reload(); return; }\n");
         sb.Append("    for (var i = 0; i < parents.length; i++) queue.push(parents[i]);\n");
         sb.Append("  }\n");
         sb.Append("  Object.keys(outdated).forEach(function (id) {\n");
         sb.Append("    var rec = __h[id];\n");
-        sb.Append("    if (rec) { rec.disposers.forEach(function (fn) { try { fn(rec.data); } catch (err) {} }); rec.disposers = []; }\n");
+        sb.Append("    if (rec) { rec.disposers.forEach(function (fn) { try { fn(rec.data); } catch (err) {} }); rec.disposers = []; rec.accepted = false; rec.cb = null; }\n");
         sb.Append("    delete __c[id];\n");
         sb.Append("  });\n");
-        sb.Append("  boundaries.forEach(function (id) {\n");
+        sb.Append("  boundaries.forEach(function (m) {\n");
         sb.Append("    try {\n");
-        sb.Append("      var cb = __h[id] && __h[id].cb;\n");
-        sb.Append("      ").Append(Require).Append("(id);\n");
-        sb.Append("      if (typeof cb == \"function\") cb();\n");
+        // As in Vite, the callback is the one of the previous version and gets the new one.
+        sb.Append("      var exports = ").Append(Require).Append("(m.id);\n");
+        sb.Append("      if (typeof m.cb == \"function\") m.cb(exports);\n");
         sb.Append("    } catch (err) { location.reload(); }\n");
         sb.Append("  });\n");
         sb.Append("}\n");

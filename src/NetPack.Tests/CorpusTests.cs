@@ -18,7 +18,8 @@ using Xunit;
 /// There is a script per package in <c>corpus/entries</c>, and applications in
 /// <c>corpus/apps</c> that are used by their <c>check.mjs</c> like by somebody with a
 /// browser. The one in <c>corpus/pnpm</c> has its packages installed by pnpm, i.e. cannot
-/// see those that it does not mention.
+/// see those that it does not mention. The one in <c>corpus/svelte4</c> is there because of
+/// another version of Svelte.
 /// </summary>
 [Trait("Category", "Corpus")]
 public class CorpusTests
@@ -29,9 +30,12 @@ public class CorpusTests
         .. Directory.GetFiles(Path.Combine(Corpus.Root, "entries")).Where(m => !m.EndsWith(".txt")).Select(m => $"entries/{Path.GetFileName(m)}").Order(StringComparer.Ordinal),
         "apps/react/index.html",
         "apps/vue/index.html",
+        "apps/svelte/index.html",
+        "apps/svelte-server/main.ts",
         "apps/vue-macros/index.html",
         "apps/decorators/main.ts",
         "pnpm/index.html",
+        "svelte4/index.html",
     ];
 
     public static TheoryData<string, bool> Cases
@@ -54,6 +58,7 @@ public class CorpusTests
     private static BundleOptions GetOptions(string entry) => entry switch
     {
         "entries/buffer.js" => new() { Provide = new Dictionary<string, string> { ["Buffer"] = "buffer#Buffer" } },
+        "apps/svelte-server/main.ts" => new() { Platform = NetPack.Graph.Platform.Node },
         _ => new(),
     };
 
