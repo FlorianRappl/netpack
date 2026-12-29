@@ -9,6 +9,7 @@ using AngleSharp;
 using AngleSharp.Css.Parser;
 using AngleSharp.Text;
 using NetPack.Fragments;
+using NetPack.Graph.Astro;
 using NetPack.Graph.Bundles;
 using NetPack.Graph.Visitors;
 using NetPack.Graph.Writers;
@@ -17,7 +18,7 @@ using NetPack.Syntax;
 using NetPack.Syntax.Optimizer;
 using static NetPack.Helpers;
 
-public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null) : IDisposable
+public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null) : IDisposable
 {
     private readonly BundlerContext _context = new(root, features, moduleIds);
     private readonly BrowsingContext _browser = new(Configuration.Default.WithCss());
@@ -43,6 +44,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private DropKinds _drop;
     private bool _isOptimizing;
     private int _nextPostOrderIndex;
+    private AstroPass? _pass;
 
     /// <summary>
     /// Runs one of the compilers that need Node. The details of a failure are printed over
@@ -65,6 +67,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     private void Report(BuildMessage message, string text)
     {
+        if (_pass?.Site.IsReported(message) == true)
+        {
+            return;
+        }
+
         _context.AddMessage(message);
 
         if (!_quiet)
@@ -112,29 +119,105 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static async Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false)
+    public static Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false)
+    {
+        var settings = new BuildSettings([path, .. otherEntries ?? []])
+        {
+            Externals = externals,
+            Shared = shared,
+            ModuleIds = moduleIds,
+            DevServer = devServer,
+            Platform = platform,
+            Defines = defines,
+            Aliases = aliases,
+            Loaders = loaders,
+            Conditions = conditions,
+            ExternalPackages = externalPackages,
+            Mode = mode,
+            EnvVars = envVars,
+            DirectoryFiles = directoryFiles,
+            BuildCache = buildCache,
+            CodegenCache = codegenCache,
+            RenderCache = renderCache,
+            PassContext = passContext,
+            Snapshot = snapshot,
+            SplitChunks = splitChunks,
+            HookModules = hookModules,
+            CssMode = cssMode,
+            IsQuiet = quiet,
+            IsWatching = isWatching,
+            Target = target,
+            Provide = provide,
+            Drop = drop,
+            IsOptimizing = isOptimizing,
+            IsHydratable = hydratable,
+        };
+        return AstroSite.FindPages(settings.Entries) is { } pages ? BuildSite(settings, pages) : Build(settings);
+    }
+
+    /// <summary>The parameters of <c>From</c>. A site consists of several builds, which have
+    /// most of them in common.</summary>
+    private sealed record BuildSettings(IReadOnlyList<string> Entries)
+    {
+        public IEnumerable<string> Externals { get; init; } = [];
+        public IEnumerable<string> Shared { get; init; } = [];
+        public ModuleIdMap? ModuleIds { get; init; }
+        public bool DevServer { get; init; }
+        public Platform Platform { get; init; }
+        public IReadOnlyDictionary<string, string>? Defines { get; init; }
+        public IReadOnlyDictionary<string, string>? Aliases { get; init; }
+        public IReadOnlyDictionary<string, string>? Loaders { get; init; }
+        public IEnumerable<string>? Conditions { get; init; }
+        public bool ExternalPackages { get; init; }
+        public string? Mode { get; init; }
+        public IReadOnlyDictionary<string, string>? EnvVars { get; init; }
+        public DirectoryListingCache? DirectoryFiles { get; init; }
+        public BuildCache? BuildCache { get; init; }
+        public CodegenCache? CodegenCache { get; init; }
+        public RenderCache? RenderCache { get; init; }
+        public PassContext? PassContext { get; init; }
+        public BuildSnapshot? Snapshot { get; init; }
+        public NetPack.Config.SplitChunksConfig? SplitChunks { get; init; }
+        public IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? HookModules { get; init; }
+        public CssMode CssMode { get; init; }
+        public bool IsQuiet { get; init; }
+        public bool IsWatching { get; init; }
+        public SyntaxTarget? Target { get; init; }
+        public IReadOnlyDictionary<string, string>? Provide { get; init; }
+        public DropKinds Drop { get; init; }
+        public bool IsOptimizing { get; init; }
+        public bool IsHydratable { get; init; }
+
+        /// <summary>Set if this build is a part of an Astro site.</summary>
+        public AstroPass? Pass { get; init; }
+    }
+
+    private static async Task<Traverse> Build(BuildSettings settings, Func<Traverse, Task>? prepare = null)
     {
         // The project is the one of the first entry point.
-        List<string> entries = [path, .. otherEntries ?? []];
-        var root = Path.GetDirectoryName(path)!;
+        var entries = settings.Entries;
+        var shared = settings.Shared;
+        var isDevServer = settings.DevServer;
+        var mode = settings.Mode;
+        var root = Path.GetDirectoryName(entries[0])!;
         var packageRoot = FindRoot(root);
         var features = await FindFeatures(packageRoot);
-        var traverse = new Traverse(packageRoot ?? root, features, moduleIds, directoryFiles, buildCache) { _devServer = devServer, _isWatching = devServer || isWatching, _quiet = quiet, _drop = drop, _isOptimizing = isOptimizing };
-        traverse.Context.CodegenCache = codegenCache;
-        traverse.Context.RenderCache = renderCache;
-        traverse.Context.PassContext = passContext;
-        traverse.Context.Snapshot = snapshot;
-        traverse.Context.SplitChunks = splitChunks;
-        traverse.Context.Platform = PlatformTargets.For(platform);
-        traverse.Context.Target = target ?? SyntaxTarget.Latest;
-        traverse.Context.Defines = BuildDefines(defines, envVars, devServer, mode);
-        traverse.Context.EnvVars = envVars ?? new Dictionary<string, string>();
+        var traverse = new Traverse(packageRoot ?? root, features, settings.ModuleIds, settings.DirectoryFiles, settings.BuildCache) { _devServer = isDevServer, _isWatching = isDevServer || settings.IsWatching, _quiet = settings.IsQuiet, _drop = settings.Drop, _isOptimizing = settings.IsOptimizing, _pass = settings.Pass };
+        traverse.Context.CodegenCache = settings.CodegenCache;
+        traverse.Context.RenderCache = settings.RenderCache;
+        traverse.Context.PassContext = settings.PassContext;
+        traverse.Context.Snapshot = settings.Snapshot;
+        traverse.Context.SplitChunks = settings.SplitChunks;
+        traverse.Context.Platform = PlatformTargets.For(settings.Platform);
+        traverse.Context.Target = settings.Target ?? SyntaxTarget.Latest;
+        traverse.Context.Defines = BuildDefines(settings.Defines, settings.EnvVars, isDevServer, mode);
+        traverse.Context.EnvVars = settings.EnvVars ?? new Dictionary<string, string>();
         traverse._constants = new Constants([.. traverse.Context.Defines, .. traverse.Context.EnvVars.Select(m => KeyValuePair.Create($"import.meta.env.{m.Key}", m.Value))]);
-        traverse._provided = new ProvidedGlobals(provide);
-        traverse.Context.Loaders = NormalizeLoaders(loaders);
-        traverse.Context.UserConditions = conditions is null ? [] : [.. conditions];
-        traverse.Context.ExternalPackages = externalPackages;
-        ApplyAliases(traverse.Context, aliases);
+        traverse._provided = new ProvidedGlobals(settings.Provide);
+        traverse.Context.Loaders = NormalizeLoaders(settings.Loaders);
+        traverse.Context.UserConditions = settings.Conditions is null ? [] : [.. settings.Conditions];
+        traverse.Context.ExternalPackages = settings.ExternalPackages;
+        ApplyAliases(traverse.Context, settings.Aliases);
         var tsConfig = TsConfigOptions.Load(Path.Combine(packageRoot ?? root, "tsconfig.json"));
         traverse.Context.KeepUnusedImports = tsConfig.KeepUnusedImports;
         var (defaultJsxFactory, defaultJsxFragmentFactory, defaultJsxImportModule, defaultJsxImportIdentifier) = await FindDefaultJsxRuntime(packageRoot);
@@ -147,17 +230,25 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         traverse.Context.JsxImportSource = tsConfig.JsxImportSource
             ?? (tsConfig.Jsx is "react-jsx" or "react-jsxdev" ? defaultJsxImportModule ?? "react" : null);
         // The other one does not exist in the production build of React.
-        traverse.Context.UsesJsxDevRuntime = tsConfig.Jsx == "react-jsxdev" && IsDevelopment(devServer, mode);
+        traverse.Context.UsesJsxDevRuntime = tsConfig.Jsx == "react-jsxdev" && IsDevelopment(isDevServer, mode);
         traverse.Context.Decorators = new(tsConfig.HasLegacyDecorators, tsConfig.HasDecoratorMetadata, tsConfig is { HasLegacyDecorators: true, DefinesFields: false });
+
+        if (settings.Pass is not null && traverse.Context.JsxImportSource is null && tsConfig is { JsxFactory: null, Jsx: null or "preserve" })
+        {
+            // Astro uses the automatic runtime unless the project says something else.
+            traverse.Context.JsxImportSource = defaultJsxImportModule
+                ?? (await traverse.ResolveFromNodeModules(traverse.Context.Root, "react/jsx-runtime") is not null ? "react" : null);
+        }
+
         traverse.Context.UseSolid = await FindSolidRuntime(packageRoot);
-        traverse.Context.IsHydratable = hydratable;
+        traverse.Context.IsHydratable = settings.IsHydratable;
 
         if (traverse.Context.UseSolid)
         {
             // Libraries provide their components as JSX for this condition, as only the
             // application knows what they have to be compiled for. During development there
             // is another build of Solid, which solid-refresh depends on.
-            var isDevelopment = devServer && IsDevelopment(devServer, mode);
+            var isDevelopment = isDevServer && IsDevelopment(isDevServer, mode);
             traverse.Context.UserConditions = [.. traverse.Context.UserConditions, "solid", .. isDevelopment ? new[] { "development" } : []];
             traverse.Context.SolidRefresh = isDevelopment && traverse.Context.Platform.HasDocument
                 && await traverse.ResolveFromNodeModules(traverse.Context.Root, "solid-refresh") is not null;
@@ -165,23 +256,28 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         // Resolve the CSS output mode: `auto` picks link for an HTML entry, none
         // for a JS/TS entry. Stored resolved so the rest of the build never sees Auto.
-        var isHtmlEntry = entries.Any(m => m.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+        var isHtmlEntry = settings.Pass is not null || entries.Any(m => m.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
             || m.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
-        traverse.Context.CssMode = cssMode == CssMode.Auto
+        traverse.Context.CssMode = settings.CssMode == CssMode.Auto
             ? (isHtmlEntry ? CssMode.Link : CssMode.None)
-            : cssMode;
-        traverse.Context.HasDefaultCss = cssMode == CssMode.Auto;
-        traverse.Context.Externals = [.. externals, .. shared];
+            : settings.CssMode;
+        traverse.Context.HasDefaultCss = settings.CssMode == CssMode.Auto;
+        traverse.Context.Externals = [.. settings.Externals, .. shared];
         traverse.Context.Shared = [.. shared];
 
         // Register preset hooks as taps on the build's hook containers, executed
         // over this instance's Node bridge. Only when there are hooks — a hook-less
         // build leaves Context.Hooks null and never touches the bridge for hooks.
-        if (hookModules is { Count: > 0 })
+        if (settings.HookModules is { Count: > 0 })
         {
             var buildHooks = new NetPack.Plugins.BuildHooks();
-            NetPack.Plugins.PresetHooks.Bind(buildHooks, hookModules, new NetPack.Plugins.NodeHookRunner(traverse._njs), traverse.Context.Root);
+            NetPack.Plugins.PresetHooks.Bind(buildHooks, settings.HookModules, new NetPack.Plugins.NodeHookRunner(traverse._njs), traverse.Context.Root);
             traverse.Context.Hooks = buildHooks;
+        }
+
+        if (prepare is not null)
+        {
+            await prepare(traverse);
         }
 
         await traverse.Run(entries, shared);
@@ -290,7 +386,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         foreach (var entryPoint in entryPoints)
         {
-            var entry = await Resolve(_context.Root, entryPoint);
+            if (_pass is { Kind: AstroPassKind.Client } pass && pass.Site.IsPages(entryPoint))
+            {
+                entries.AddRange(await AddPages(pass.Site));
+                continue;
+            }
+
+            var entry = IsVirtual(entryPoint) ? entryPoint : await Resolve(_context.Root, entryPoint);
             var name = Path.GetFileName(entry);
 
             switch (name)
@@ -315,6 +417,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         _orderedChildren = [];
         AssignPostOrderIndices();
         RegisterCssImports();
+
+        if (_pass is { Kind: AstroPassKind.Server })
+        {
+            CollectPageStyles(_pass.Site);
+        }
+
         _orderedChildren = null;
 
         // CSS code splitting: compute shared CSS and create separate chunks
@@ -1633,6 +1741,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         => Task.Run(() => InnerProcess(bundle, parent, name, variant, isRequire: true));
 
     private const string StyleSheetLoader = "stylesheet";
+    private const string StyleTextLoader = "styletext";
 
     /// <summary>
     /// Translates the import attributes to what they mean for a file that is part of the
@@ -1778,6 +1887,22 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
         }
 
+        if (AstroResources.Find(name, _pass is not null) is { } resource)
+        {
+            if (resource == "transitions.js")
+            {
+                var ignored = "View transitions are not supported, i.e. the browser loads each page as usual.";
+                Report(new BuildMessage(DiagnosticSeverity.Warning, ignored, parent.FileName), $"{parent.FileName}: {ignored}");
+            }
+
+            return await AddHelpers(bundle ?? parent.Host!, parent, name, $"netpack-astro-{resource}", AstroResources.Read(resource));
+        }
+
+        if (AstroToken.TryParse(name, out var token))
+        {
+            return await AddToken(bundle, parent, token);
+        }
+
         if (name == ComponentStyles && _componentStyles.TryGetValue(parent, out var styles))
         {
             return await AddComponentStyles(bundle ?? parent.Host!, parent, styles);
@@ -1865,6 +1990,16 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             }
         }
 
+        if (_pass is not null && !name.StartsWith('.') && !Path.IsPathRooted(name))
+        {
+            var (isHandled, module) = await ProcessAstroPackage(bundle, parent, name, variant);
+
+            if (isHandled)
+            {
+                return module;
+            }
+        }
+
         // With --packages=external, every bare (node_modules) import is kept
         // external — a relative or absolute path is still bundled as usual. A bare
         // Node core module is still canonicalized to the `node:` scheme.
@@ -1890,9 +2025,14 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             usage = usage with { Loader = wasm };
         }
 
+        if (usage.Loader is null && GetAstroLoader(parent, name, path) is { } astro)
+        {
+            usage = usage with { Loader = astro };
+        }
+
         try
         {
-            var file = await Resolve(parent.ParentDir, path, isRequire, canBeSibling: CanBeSibling(parent, path));
+            var file = IsVirtual(path) ? path : await Resolve(parent.ParentDir, path, isRequire, canBeSibling: CanBeSibling(parent, path));
 
             // Relative-file browser remap (web): once a specifier resolves, the
             // owning package's `browser` map may swap that file for a browser one,
@@ -2219,7 +2359,8 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             bytes = Encoding.UTF8.GetBytes(content);
         }
 
-        if (enablePostCss)
+        // The text of a page consists of styles that have been processed already.
+        if (enablePostCss && !IsVirtual(current.FileName))
         {
             using var istream = new MemoryStream(bytes);
             using var reader = new StreamReader(istream);
@@ -2249,23 +2390,6 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     }
 
     /// <summary>
-    /// Compiles an Astro single-file component (.astro) into a virtual JavaScript
-    /// module. Unlike Vue's SFC (which is split via AngleSharp/HTML parsing),
-    /// <see cref="AstroSfc"/> parses the template as JSX directly — see its own
-    /// doc comment for why (case-sensitive component-vs-host-element detection).
-    /// The compiled module goes through the same <see cref="ParseJsModule"/> path
-    /// as any other JS module afterwards, so its imports (e.g. another `.astro`
-    /// file used as a component) are resolved exactly like any other dependency.
-    /// </summary>
-    private async Task ProcessAstro(Node current, byte[] bytes, Bundle bundle)
-    {
-        var text = Encoding.UTF8.GetString(bytes);
-        var source = AstroSfc.Generate(text, current.FileName);
-        var fragment = await ParseJsModule(bundle, current, source);
-        _context.JsFragments.TryAdd(current, fragment);
-    }
-
-    /// <summary>
     /// Compiles a Svelte component (.svelte) by handing it to the Svelte compiler
     /// over the Node bridge (<see cref="NodeJs"/>) — the same IPC used for Sass /
     /// LESS / PostCSS. Before that the preprocessors of the project are applied, if there
@@ -2286,7 +2410,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
 
         // The styles are part of the script, unless somebody asks for files. If the
         // preprocessors failed that has been reported, and there is nothing to compile.
-        var css = _context.HasDefaultCss ? "injected" : "external";
+        var css = _context.HasDefaultCss && _pass is null ? "injected" : "external";
         var result = content is null ? null : await RunSvelte("svelte", current, SvelteScripts.EraseTypes(content), GetSvelteTarget(current), css, config ?? "");
         var source = result?.Js ?? "";
 
@@ -2294,6 +2418,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         {
             _componentStyles[current] = result.Css;
             source = $"import \"{ComponentStyles}\";\n{source}";
+        }
+
+        if (_pass is { Kind: AstroPassKind.Server })
+        {
+            source = MarkSvelteComponent(source);
         }
 
         var fragment = await ParseJsModule(bundle, current, source);
@@ -2332,7 +2461,9 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     private async Task<Node> AddComponentStyles(Bundle bundle, Node component, string css)
     {
         var bytes = Encoding.UTF8.GetBytes(css);
-        var node = new Node($"{component.FileName}.css", bytes.Length);
+        // Outside of a site an Astro component writes its styles by itself.
+        var loader = component.Extension == ".astro" && _pass is not { Kind: AstroPassKind.Server } ? StyleTextLoader : null;
+        var node = new Node($"{component.FileName}.css", bytes.Length) { Loader = loader };
         _context.Modules.TryAdd($"{component.FileName}?styles", node);
         await ProcessStyleSheet(node, bytes, bundle);
         component.Children.Add(node);
@@ -2425,6 +2556,15 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             }
         }
 
+        var scopedCss = "";
+
+        if (_pass is not null)
+        {
+            // The page has the styles, as it also has to look right without the script.
+            scopedCss = string.Concat(styles.Select(m => $"{m.Css}\n"));
+            styles = styles.ConvertAll(m => new VueStyleBlock { Css = "", Scoped = m.Scoped });
+        }
+
         var descriptor = new VueDescriptor
         {
             Template = templateMarkup,
@@ -2457,6 +2597,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         foreach (var warning in warnings)
         {
             await ReportVue(DiagnosticSeverity.Warning, warning);
+        }
+
+        if (!string.IsNullOrWhiteSpace(scopedCss))
+        {
+            _componentStyles[current] = scopedCss;
+            source = $"import \"{ComponentStyles}\";\n{source}";
         }
 
         var fragment = await ParseJsModule(bundle, current, source);
@@ -2614,6 +2760,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         var options = ParserOptions.ForFile(current.FileName);
         var ast = Parser.ParseModule(content, current.FileName, options);
         _constants.Replace(ast, content);
+        ReplaceModuleUrl(current, ast, content);
         _provided.Apply(ast, content);
         LowerDecorators(current, options, ast);
         LowerAutomaticJsx(current, content, ast);
@@ -2657,20 +2804,28 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     /// </summary>
     private void ReportSyntaxErrors(Node current, Syntax.Ast.SourceFile ast)
     {
+        var isKnown = ast.Diagnostics.Count > 0;
+
         foreach (var diagnostic in ast.Diagnostics)
         {
-            _context.AddMessage(new BuildMessage(diagnostic.Severity, diagnostic.Message, current.FileName, diagnostic.Line, diagnostic.Column));
+            var message = new BuildMessage(diagnostic.Severity, diagnostic.Message, current.FileName, diagnostic.Line, diagnostic.Column);
+
+            if (_pass?.Site.IsReported(message) != true)
+            {
+                _context.AddMessage(message);
+                isKnown = false;
+            }
         }
 
-        if (_quiet || ast.Diagnostics.Count == 0)
+        if (_quiet || isKnown || ast.Diagnostics.Count == 0)
         {
             return;
         }
 
         var more = ast.Diagnostics.Count - 1;
-        var message = $"[netpack] {ast.Diagnostics[0].FormatWithSource(ast.Source, current.FileName).TrimStart()}";
+        var text = $"[netpack] {ast.Diagnostics[0].FormatWithSource(ast.Source, current.FileName).TrimStart()}";
         // In one piece, as files are processed in parallel.
-        Console.Error.Write(more > 0 ? $"{message}   ... and {more} more issue(s){Environment.NewLine}" : message);
+        Console.Error.Write(more > 0 ? $"{text}   ... and {more} more issue(s){Environment.NewLine}" : text);
     }
 
     private async Task<JsFragment> ParseJsModuleFromAst(Bundle bundle, Node current, Syntax.Ast.SourceFile ast)
@@ -2812,8 +2967,13 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             }
 
             // A linked stylesheet still has the original names.
-            var isPresent = sheets is not null ? !sheets.IsInjected(node) : isShared || (!isModule && IsLinkedByPages(node));
-            var source = node.Loader == StyleSheetLoader ? CssModules.GenerateStyleSheet(css, references.Count) : CssModules.GenerateModuleWithReferences(isPresent ? null : css, map, references.Count);
+            var isPresent = IsStyledByPages(node) || (sheets is not null ? !sheets.IsInjected(node) : isShared || (!isModule && IsLinkedByPages(node)));
+            var source = node.Loader switch
+            {
+                StyleSheetLoader => CssModules.GenerateStyleSheet(css, references.Count),
+                StyleTextLoader => CssModules.GenerateText(css, references.Count),
+                _ => CssModules.GenerateModuleWithReferences(isPresent ? null : css, map, references.Count),
+            };
             var ast = Parser.ParseModule(source, node.FileName, ParserOptions.ForFile("style.js"));
             var visitor = new JsVisitor(bundle, node, FindReference, GlobContext);
             _context.JsFragments.TryAdd(node, await visitor.FindChildren(ast));
@@ -3236,6 +3396,12 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
             case WasmModule.InitLoader or WasmModule.InstanceLoader:
                 await ProcessWasm(loader, current, bytes, bundle);
                 break;
+            case AstroImageLoader:
+                await ProcessAstroImage(current, bundle);
+                break;
+            case "file" or "copy" when _pass is { Kind: AstroPassKind.Server } && bundle is JsBundle:
+                await ProcessInlineModule(current, bytes, JsonString(GetToken(current)), bundle);
+                break;
             case "file" or "copy":
                 await ProcessAsset(current, bytes);
                 break;
@@ -3514,7 +3680,7 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
     {
         // Synchronous on purpose: this already runs on the pool, where the async variant
         // would only queue the same blocking read as yet another work item.
-        var bytes = SourceReader.ReadAllBytes(fileName);
+        var bytes = ReadVirtual(fileName) ?? SourceReader.ReadAllBytes(fileName);
         var node = new Node(fileName, bytes.Length, usage.Width, usage.Height, usage.Format, usage.InlineLimit)
         {
             Loader = usage.Loader,
@@ -3556,6 +3722,11 @@ public class Traverse(string root, FeatureFlags features, ModuleIdMap? moduleIds
         if (node.Extension == ".astro")
         {
             await ProcessAstro(node, bytes, bundle);
+            return node;
+        }
+
+        if (_pass is { Kind: AstroPassKind.Server } && bundle is JsBundle && await ProcessAstroContent(node, bytes, bundle))
+        {
             return node;
         }
 

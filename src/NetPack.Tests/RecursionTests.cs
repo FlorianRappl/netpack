@@ -24,6 +24,7 @@ public class RecursionTests
     private static readonly Dictionary<string, string> Limited = new()
     {
         // The parser of AngleSharp stops at 64 levels, and the one for JSON as well.
+        ["AstroStyles.Apply"] = "nested rules",
         ["CssModules.RewriteRules"] = "nested rules",
         ["CssModules.ScopeRules"] = "nested rules",
         ["CssVisitor.MarkSizedImages"] = "nested rules",
@@ -40,6 +41,7 @@ public class RecursionTests
         ["TreeShaker.Classify"] = "a declaration within an export",
         ["TreeShaker.IsPureStatement"] = "a declaration within an export",
         ["VueTypeReader.ReadUnion"] = "`&` within `|`",
+        ["StackPush.WithResize"] = "a generated Regex, which makes room for a value and tries it again",
         ["JsPrinter.PrintObject"] = "values are printed as an expression, which has the check",
         ["JsPrinter.PrintText"] = "an overload",
         ["CommonJsModuleFormat.ImportMeta"] = "one property of the object",

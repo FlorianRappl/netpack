@@ -23,6 +23,8 @@ from there — same convention as Vite or Parcel:
   resolved, bundled and rewritten in place;
 - a **JavaScript/TypeScript file** (`main.mjs`, `app.tsx`, …) — bundled
   directly, no HTML wrapper required;
+- a **directory with an `index.astro`** (`src/pages`) — a static site with an
+  HTML file for each page, see [Astro](./astro.md);
 - a file literally named **`federation.json`** — treated specially, see
   [Module Federation](./module-federation.md).
 

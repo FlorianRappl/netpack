@@ -25,9 +25,9 @@ Usage docs for netpack, in addition to the feature overview in the
 - **[Vue single-file components](./vue.md)** — native `.vue` compilation:
   `<script setup>` and its macros, build-time template precompilation, scoped
   styles, and the runtime-compiler fallback.
-- **[Astro components](./astro.md)** — native `.astro` compilation:
-  frontmatter execution, the JSX-parsed template, components and slots, and
-  the current scope (no hydration, no build-time static HTML generation yet).
+- **[Astro sites and components](./astro.md)** — static sites from a directory such
+  as `src/pages`: routes, scoped styles, islands, images, Markdown, and content
+  collections, or single `.astro` components as functions, and what is not supported.
 - **[Svelte components](./svelte.md)** — `.svelte` compilation via the Svelte
   compiler over the Node bridge (requires `svelte` installed): TypeScript,
   preprocessors, server-side rendering, and hot reload, with runtime

@@ -232,6 +232,14 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
 
     public ConcurrentDictionary<Node, HtmlFragment> HtmlFragments = [];
 
+    /// <summary>The pages that were rendered by Astro.</summary>
+    internal ConcurrentDictionary<Node, PageFragment> PageFragments { get; } = [];
+
+    /// <summary>Where the output is going to be available, if nobody asked for something else
+    /// (<c>--public-path</c>). A site has pages in several directories, so that a relative path
+    /// does not do.</summary>
+    internal string DefaultPublicPath { get; set; } = "";
+
     public ConcurrentDictionary<Node, JsFragment> JsFragments = [];
 
     public ConcurrentDictionary<Node, CssFragment> CssFragments = [];

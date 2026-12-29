@@ -11,7 +11,7 @@ public sealed class HtmlBundle(BundlerContext context, Graph.Node root, BundleFl
     // Dev-server client: listens for hot updates and applies them through the
     // bundle's HMR runtime (globalThis.__netpack), falling back to a full reload
     // when an update cannot be applied or the runtime is unavailable.
-    private const string HmrClient =
+    internal const string HmrClient =
         "(function(){var s=new EventSource('/netpack');function r(){location.reload();}" +
         "s.addEventListener('reload',r);s.addEventListener('change',r);" +
         "s.addEventListener('update',function(e){try{var n=globalThis.__netpack;if(!n)return r();" +

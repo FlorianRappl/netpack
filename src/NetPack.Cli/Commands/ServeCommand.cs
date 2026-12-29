@@ -38,6 +38,10 @@ public class ServeCommand : ICommand
     /// <summary>The names of the pages among the entry points, in the given order.</summary>
     private IReadOnlyList<string> _pages = [];
 
+    /// <summary>The path under which a site with several pages is available. Null for everything
+    /// else, e.g. an application.</summary>
+    private string? _siteBase;
+
     // The current server-sent-event payload consumed by the browser client.
     private volatile string _hmrMessage = ReloadMessage;
 
@@ -144,6 +148,7 @@ public class ServeCommand : ICommand
             InlineLimit = InlineLimit,
         };
         await compilation.WriteOut(options);
+        _siteBase = graph.Context.DefaultPublicPath is { Length: > 0 } siteBase ? siteBase : null;
         _pages = [.. files
             .Select(m => graph.Context.Bundles.Values.FirstOrDefault(n => n.IsPrimary && n.Type == ".html" && n.Name == Path.GetFullPath(m))?.GetFileName())
             .OfType<string>()];
@@ -257,6 +262,11 @@ public class ServeCommand : ICommand
                 return ShowErrors();
             }
 
+            if (_siteBase is not null)
+            {
+                return ShowSite(watcher.Result, "/", _siteBase);
+            }
+
             var content = GetPage(watcher.Result, "");
 
             if (content is null)
@@ -273,6 +283,11 @@ public class ServeCommand : ICommand
             if (watcher.Result.HasFailed)
             {
                 return ShowErrors();
+            }
+
+            if (_siteBase is not null)
+            {
+                return ShowSite(watcher.Result, $"/{file}", _siteBase);
             }
 
             var original = watcher.Result.GetFile(file);
@@ -340,6 +355,29 @@ public class ServeCommand : ICommand
     {
         var name = _pages.Count > 1 ? _pages.FirstOrDefault(m => m == $"{path.TrimEnd('/')}.html") : null;
         return result.GetFile(name ?? _pages.FirstOrDefault() ?? $"{Path.GetFileNameWithoutExtension(FilePaths.First())}.html") ?? result.GetFile("index.html");
+    }
+
+    /// <summary>
+    /// The response of a site with several pages. In contrast to an application there is no
+    /// router that could take care of an unknown path, i.e. it really does not exist.
+    /// </summary>
+    private IResult ShowSite(MemoryResultWriter result, string path, string siteBase)
+    {
+        if (path == "/" && siteBase.Trim('/').Length > 0)
+        {
+            return Results.Redirect(siteBase);
+        }
+
+        var file = SitePages.RemoveBase(path, siteBase) is { } local ? SitePages.Find(m => result.GetFile(m) is not null, local) : null;
+
+        if (file is not null)
+        {
+            return Results.Bytes(result.GetFile(file)!, GetMimeType(file));
+        }
+
+        return result.GetFile(SitePages.NotFound) is { } page
+            ? Results.Content(Encoding.UTF8.GetString(page), "text/html", Encoding.UTF8, StatusCodes.Status404NotFound)
+            : Results.NotFound();
     }
 
     private string GetMimeType(string name)

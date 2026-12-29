@@ -26,6 +26,7 @@ window.matchMedia = globalThis.matchMedia = (media) => ({ media, matches: false,
 const { getComputedStyle } = window;
 window.getComputedStyle = globalThis.getComputedStyle = (element) => getComputedStyle.call(window, element);
 globalThis.ResizeObserver ??= window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+globalThis.EventSource ??= window.EventSource = class { addEventListener() {} close() {} };
 
 globalThis.until = async (condition) => {
   for (let i = 0; i < 500 && !condition(); i++) {
@@ -36,6 +37,11 @@ globalThis.until = async (condition) => {
     throw new Error(`Timeout while waiting for ${condition}. The page is ${document.body.innerHTML.slice(0, 500)}`);
   }
 };
+
+// Those come first, as modules wait until the page is complete.
+for (const script of isPage ? document.querySelectorAll("script:not([type]):not([src])") : []) {
+  (0, eval)(script.textContent);
+}
 
 const scripts = isPage ? [...document.querySelectorAll("script[type=module]")].map((m) => m.getAttribute("src")) : [entry];
 

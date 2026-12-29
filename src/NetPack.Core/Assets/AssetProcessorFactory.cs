@@ -18,6 +18,9 @@ public static class AssetProcessorFactory
     public static void Register(string extension, IAssetProcessor processor)
         => _processors[extension] = processor;
 
+    /// <summary>The extensions for which there is more than a copy.</summary>
+    internal static IEnumerable<string> Extensions => _processors.Keys;
+
     /// <summary>The processor for an asset type, or the pass-through default.</summary>
     public static IAssetProcessor GetProcessor(string type)
         => _processors.TryGetValue(type, out var processor) ? processor : _default;

@@ -90,6 +90,12 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
   `.codegen`. These are **opt-in**: the relevant npm package must be installed;
   when absent the bridge logs a failure and returns null rather than crashing.
   Vue and Astro, by contrast, are compiled **natively** in C#.
+- **Astro sites** (`Traverse.Astro.cs`, `Graph/Astro/`, `resources/astro/`). If the entry
+  point is a directory with pages (`AstroSite.FindPages`), `Traverse.From` runs two builds:
+  the first one bundles the pages for Node, which renders them (`host.mjs`). The second one
+  starts with the resulting HTML, and adds the islands, scripts, styles, and assets. In
+  between, URLs are placeholders (`AstroToken`) that `PageBundle` replaces. Any other `.astro`
+  file is compiled to a function. Whatever is ignored has to lead to a warning.
 - **Framework dispatch** happens in `Traverse.AddNewNodeToBundle` (by extension
   for `.vue`/`.astro`/`.svelte`) and in `ProcessJavaScript` (Solid routes
   `.jsx`/`.tsx` through the bridge when `solid-js` is detected and `react` isn't).

@@ -1,146 +1,172 @@
-# Astro components
+# Astro sites and components
 
-netpack compiles `.astro` single-file components natively — no Node round-trip.
-A `.astro` file has two parts: a `---`-fenced **frontmatter** (plain JS/TS,
-executed on every render) and a **template** (JSX-like markup) below it. The
-whole file compiles down to a JS module with one export:
+netpack knows two ways of using `.astro` files. The entry point decides which one it is:
 
-```js
-export default async function render(props, slots) {
-  // ...frontmatter...
-  return html`...`;
-}
+| Entry point | Result |
+| --- | --- |
+| a directory with an `index.astro`, by convention `src/pages` | A **static site**: every page is rendered at build time and ends up as an HTML file. |
+| anything else, e.g. an HTML file or a script that imports a component | A **function** that provides HTML. |
+
+```sh
+npx netpack bundle src/pages    # creates dist/index.html, dist/about/index.html, ...
+npx netpack serve src/pages     # the same as a dev server
 ```
 
-Importing a `.astro` file gets you that `render` function directly — call it
-yourself (`await render(props, slots)`) to get the rendered HTML back as a
-string. netpack doesn't (yet) execute this itself at build time to produce a
-static `.html` file; see [Scope](#scope) below.
+A directory called `pages` is also a site if only one of its subdirectories has components.
+If you name a single file (`src/pages/index.astro`), you get the function.
 
-## The frontmatter
+The components are compiled natively. To render the pages of a site netpack runs them with
+Node.js, which therefore has to be installed. The package `astro` is not needed.
 
-Everything between the two `---` lines is parsed as an ordinary module body —
-imports, exports, top-level `await`, functions, classes, TypeScript types, or
-any other statement:
+## Static sites
+
+### Pages
+
+The files in the directory are the routes, just like in Astro:
+
+| File | Output |
+| --- | --- |
+| `index.astro` | `index.html` |
+| `about.astro`, `about.md`, `about.html` | `about/index.html` |
+| `404.astro` | `404.html` |
+| `blog/[slug].astro`, `[...path].astro` | a file for each entry of `getStaticPaths` |
+| `feed.xml.js`, `data.json.ts` | `feed.xml`, `data.json`: what the exported `GET` responds |
+| `_draft.astro`, `_parts/a.astro` | nothing, because of the underscore |
+
+`getStaticPaths` may use `paginate`. What is in the directory `public` next to the
+`package.json` is copied.
+
+### Configuration
+
+An `astro.config.mjs` (or `.js`, `.ts`, `.mts`, ...) next to the `package.json` is used. These options
+have an effect: `site`, `base`, `trailingSlash`, `redirects`, `publicDir`, `compressHTML`,
+`build.format`, `markdown`, and the `locales` of `i18n`. There is a warning for all other options
+that would change the result. The output directory comes from `--outdir`.
+
+All assets are referred to by the `base`, unless there is a `--public-path`.
+
+### Styles and scripts
+
+- The styles of all components of a page, and the stylesheets they import, become a single
+  file. It is shared by pages that need the same. With `--css style` it is part of the page.
+- `<style>` is limited to its component. `is:global`, `:global()`, `define:vars`, and `lang`
+  (`scss`, `sass`, `less`) are supported.
+- `<script>` is bundled, may be TypeScript, and is part of a page only once. With `is:inline`
+  both elements stay as they are.
+
+### Islands
+
+Components of React, Preact, Vue, Svelte, and Solid can be used in a page. Without a directive
+they only provide their HTML. With one of them they also become interactive in the browser:
+
+```astro
+---
+import Counter from "../components/Counter.tsx";
+---
+<Counter start={5} client:visible />
+```
+
+| Directive | Loads the component |
+| --- | --- |
+| `client:load` | immediately |
+| `client:idle` | as soon as the browser has nothing else to do |
+| `client:visible` | when it gets visible, optionally with `{{ rootMargin: "200px" }}` |
+| `client:media="(min-width: 600px)"` | when the media query matches |
+| `client:only="react"` | immediately, and without any HTML in the page |
+
+The integrations of these frameworks (`@astrojs/react`, ...) are not needed. It is enough that
+the framework is installed; for Preact this includes `preact-render-to-string`. As usual, only one
+of the frameworks with JSX can be used in a project.
+
+Properties may be everything that Astro accepts, including `Date`, `Map`, `Set`, `URL`, and
+`BigInt`. A function is an error. Children and named slots are passed as well.
+
+### Images
+
+An imported image has the properties `src`, `width`, `height`, and `format`. `Image`, `Picture`,
+and `getImage` of `astro:assets` resize and convert it to WebP, PNG, or JPEG. For other
+formats, such as AVIF, there is a warning. Images of other servers are not changed.
+
+### Markdown and content collections
+
+Markdown files can be pages, with an optional `layout`, or imported (`Content`, `frontmatter`,
+`getHeadings`). One of these packages has to be installed: `@astrojs/markdown-remark` (the one of
+Astro, which is also used if `astro` is installed), `marked`, or `markdown-it`. Only the first one
+considers the option `markdown` and highlights code.
+
+`astro:content` provides the collections of a `src/content.config.ts` or `src/content/config.ts`,
+with the loaders `glob` and `file`, your own ones, or as directories in `src/content`. Entries are
+checked if the collection has a schema, which requires the package `zod` (or `astro`).
+
+### Development
+
+`serve` shows the pages by their path, below the `base`, and reloads them if one of their sources
+has changed. This includes the configuration, the content, and new pages. A path without a page
+leads to `404.html`.
+
+`preview` finds the pages of a site, too. It always serves the directory at `/`, so with a `base`
+the links do not fit.
+
+### What is not supported
+
+netpack creates static files. What requires a server, or is part of Astro's own tooling, is not
+available. You always get to know if something of a project is affected:
+
+| Leads to an error | Leads to a warning, and is ignored |
+| --- | --- |
+| MDX | `prerender = false`: the page is left out |
+| other modules of Astro, e.g. `astro:actions` or `astro:env` | `output: "server"`, adapters, middleware, cookies |
+| `Astro.clientAddress`, `Astro.rewrite`, `Astro.callAction` | view transitions (`astro:transitions`, `transition:*`) |
+| live collections | `server:defer`: the component is part of the page |
+| | integrations other than those of the frameworks above, and Vite plugins |
+| | the routing of `i18n` |
+
+## Components as functions
+
+Without a site, a component is a module with an asynchronous function:
+
+```js
+import Card from "./Card.astro";
+
+const html = String(await Card({ title: "Hello" }, { default: "<p>Content</p>" }));
+```
+
+The first argument has the properties, the second one the slots. This is useful to create HTML in a
+script of your own, e.g. on a server (`--platform node`).
+
+The styles of the components are in front of the HTML, once for each call. There are no pages, so
+`<script>` and the `client:*` directives have no effect, which leads to a warning. Use
+`is:inline` to keep a script. Components of other frameworks are only possible in a site.
+
+## The syntax
+
+Both ways support the same syntax. The part between the `---` lines is TypeScript that runs each time
+the component is rendered. Its imports and exports belong to the module.
 
 ```astro
 ---
 import Layout from "./Layout.astro";
 
-const title = "Hello";
-const posts = await getPosts();
-
-function greet(name) {
-  return `Hello ${name}`;
+interface Props {
+  title: string;
 }
+
+const { title } = Astro.props;
+const posts = await getPosts();
 ---
 
 <Layout title={title}>
-  <h1>{greet("World")}</h1>
+  <h1 class:list={["title", { empty: !posts.length }]}>{title}</h1>
+  {posts.map((post) => <a href={post.url}>{post.name}</a>)}
+  <p slot="footer">{posts.length} posts</p>
 </Layout>
 ```
 
-Imports are hoisted to the compiled module's top level, so `import Layout from
-'./Layout.astro'` is resolved exactly like any other import — this is how
-`.astro` files import and use each other as components. Everything else in
-the frontmatter (the `const`s, the function, the top-level `await`) is moved
-into the generated `render` function's body, so it re-runs on every call
-rather than once at module load.
-
-A file doesn't need frontmatter at all — a template-only `.astro` file (no
-leading `---` block) is perfectly valid.
-
-## The template
-
-The template is parsed **as JSX**, not as HTML. This is deliberate: JSX is
-case-sensitive in exactly the way Astro's own syntax needs — `<Layout>`
-(capitalized) is a reference to the imported `Layout` component, while
-`<div>` (lowercase) is a literal HTML element. An HTML parser would silently
-lowercase `<Layout>` to `<layout>`, losing that distinction entirely. Since
-the template is a genuine JSX parse, it follows JSX's own rules, not lenient
-HTML5 ones — most notably, void elements need an explicit self-close
-(`<img />`, not `<img>`), same as in React.
-
-### Expressions
-
-`{expr}` works in text and attribute position, evaluated fresh on every
-render:
-
-```astro
-<h1>{title}</h1>
-<img src={imageUrl} width={200} />
-```
-
-Values are HTML-escaped by default — a `title` containing `<` or `&`
-renders safely rather than being interpreted as markup.
-
-### Components
-
-A capitalized (or dotted, e.g. `Astro.Self`-style) tag is a component
-reference — the imported binding is called directly as a function (an
-imported `.astro` file's default export *is* its `render` function), awaited,
-and its already-rendered output is inlined without being re-escaped:
-
-```astro
-<Layout title={title}>
-  <h1>Hello</h1>
-</Layout>
-```
-
-A component's children become `slots.default` — a single pre-rendered HTML
-value the component can interpolate whenever it likes. Only the default slot
-is supported; there's no named-slot syntax yet.
-
-### Attributes
-
-```astro
-<input disabled />
-<div class={active ? "on" : "off"} />
-<div {...rest} />
-```
-
-A bare attribute (`disabled`) renders as a boolean HTML attribute. An
-expression attribute (`class={...}`) is escaped and interpolated. A spread
-(`{...rest}`) expands an object into `key="value"` pairs at render time —
-`null`/`undefined`/`false` entries are dropped, and `true` renders the key
-alone (matching how JSX/React treat boolean props).
-
-### Directives
-
-Attribute names with a colon — `client:load`, `client:visible`, `set:html`,
-and so on — parse fine (JSX has always supported namespaced attribute names
-like `xlink:href`), but none of them carry special meaning yet. They're
-emitted as inert, literal HTML attributes. There is no hydration/islands
-runtime in netpack today, so a `client:*` directive doesn't cause anything to
-ship to the client beyond the attribute itself.
-
-## Scope
-
-What's implemented: frontmatter execution, component composition, expressions,
-attributes (including spread and boolean), and default-by-escaped /
-opt-in-raw HTML output.
-
-What's deliberately not (yet):
-
-- **No build-time static HTML generation.** netpack compiles `.astro` files
-  to importable `render` functions; actually calling one to produce a static
-  page is left to you (or a future netpack feature) rather than happening
-  automatically during `bundle`.
-- **No hydration/islands.** `client:*` directives are inert, as noted above.
-- **No `<style>`/`<script>` blocks inside the template.** Unlike
-  [Vue SFCs](./vue.md), which get real block-splitting and scoped styles,
-  a `.astro` file's own `<style>`/`<script>` tags are stripped during
-  compilation rather than given special handling.
-- **No named slots** — only `slots.default`.
-- **No `Astro.*` global** (`Astro.props`, `Astro.request`, etc.) — `props`
-  and `slots` are the generated function's own parameters instead.
-
-## How rendering composes safely
-
-Every compiled `.astro` module gets a small inline runtime (a handful of
-lines, private to that module — nothing shared or importable). Its `html`
-tag function escapes each interpolated value by default; a nested component
-call's output is a marked "already HTML" value that's inlined as-is instead
-of being escaped a second time. This is what lets `<Layout><h1>{title}</h1>
-</Layout>` compose correctly: `title` gets escaped, `Layout`'s own rendered
-markup doesn't.
+- It is HTML: `<img>` and `<br>` do not have to be closed, attributes keep their names, and
+  comments are part of the output.
+- Values are escaped, unless they are given by `set:html`. There is also `set:text`.
+- `null`, `undefined`, and `false` are not shown.
+- `<slot />`, `<slot name="footer">` with a default content, and slots that are passed on.
+- `<Fragment>`, `is:raw`, and names of elements that are only known at runtime (`const Tag = "h1"`).
+- `Astro.props`, `Astro.slots`, and `Astro.self`; within a site also `Astro.url`, `Astro.site`,
+  `Astro.params`, `Astro.request`, `Astro.redirect`, `Astro.currentLocale`, and `Astro.glob`.

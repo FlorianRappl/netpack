@@ -31,11 +31,15 @@ All notable changes to **netpack** are documented here. The format is based on [
 - `import.meta.hot.accept` passes the new module to its callback, and `invalidate` and `decline` lead to a reload of the page.
 - Vue: `defineProps<T>()` and `defineEmits<T>()` with types of the same file, `defineModel`, `defineSlots`, and `<style module>`. What cannot be compiled is a build error instead of a component without props (#46).
 - Vue: custom directives, `v-bind="object"`, `v-on="object"`, and destructuring in `v-for` are compiled to the render function (#46).
+- Astro: static sites. With a directory such as `src/pages` as the entry point every page is rendered to an HTML file, including dynamic routes, endpoints, layouts, islands (`client:*`) of React, Preact, Vue, Svelte, and Solid, scoped styles, scripts, images, Markdown, content collections, and the `astro.config.*`. `serve` and `preview` find these pages by their path (#49).
+- Astro: named slots, the global `Astro`, `<style>`, and directives such as `class:list`, `set:html`, and `define:vars` (#49).
 - `bundle --outfile` chooses the file for a script or stylesheet, instead of a directory. In the library this is `Bundler.WriteToFileAsync` (#42).
 
 ### Changed
 
 - A build with errors fails (**breaking**): missing modules, syntax errors and failing compilers were only printed. Now `bundle` exits with 1 and writes nothing, while the watch mode and the dev server keep the last good result. The library reports the messages (#29).
+- Astro: templates are parsed like HTML instead of JSX, e.g. `<img>` does not have to be closed. What is ignored, such as a `<script>` of a component that is not part of a site, leads to a warning (#49).
+- `preview` shows `404.html` with the status 404 for unknown paths, if there is such a file, and finds pages without their extension, e.g. `/about` for `about.html` or `about/index.html` (#49).
 - Importing a name that a module does not export is an error, or a warning within packages. For the browser there is a warning if the argument of `require` is only known at runtime (#31).
 - With `experimentalDecorators` the fields of classes in TypeScript files are assigned instead of defined, unless `useDefineForClassFields` or `target` say otherwise.
 - The polyfills are CommonJS modules, so that `require("events")` is the class. The `.mjs` files still exist (#44).

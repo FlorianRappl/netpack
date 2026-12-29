@@ -204,6 +204,10 @@ const commands = {
     const res = await require(file).call(context);
     return typeof res === 'string' ? res : res.value;
   },
+  module: async (file, name, ...args) => {
+    const imported = await import(pathToFileURL(file).href);
+    return await imported[name](...args);
+  },
   hook: async (modulePath, payload) => {
     // A preset hook module: default-export (or module.exports) an async function
     // that receives the invocation payload and may return a result the bundler

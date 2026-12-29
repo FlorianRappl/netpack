@@ -20,10 +20,10 @@ more readable than Rust and more capable than Go.
 
 ## Highlights
 
-- **Zero-config** — point it at an `index.html` (like Vite or Parcel) or a `.js`/`.ts` entry directly.
+- **Zero-config** — point it at an `index.html` (like Vite or Parcel), a `.js`/`.ts` entry, or the `src/pages` of an Astro site directly.
 - **Native startup** — an AoT-compiled CLI; competitive with esbuild and faster than rspack/Vite on the [benchmarks](#performance) below.
 - **Batteries included** — TypeScript, JSX, CSS & CSS Modules, Sass/LESS/PostCSS (incl. Tailwind), images (optimized with SkiaSharp), JSON, HTML and arbitrary assets, out of the box.
-- **Frameworks** — React (with Fast Refresh), Preact, Solid, Vue (a native SFC compiler), Svelte, Astro and vanilla.
+- **Frameworks** — React (with Fast Refresh), Preact, Solid, Vue (a native SFC compiler), Svelte, Astro (static sites with islands) and vanilla.
 - **A real bundler** — tree-shaking, minification, source maps, code-splitting, a dev server with true HMR, and a bundle analyzer.
 - **Flexible output** — ESM / CommonJS / UMD / SystemJS (`--format`), web / Node / Deno targets (`--platform`), import maps, externals, shared dependencies, and Module + Native Federation.
 - **Its own toolchain** — a hand-written JavaScript/TypeScript/JSX tokenizer, parser, printer, mangler and tree-shaker in C# — no Acornima, Babel or SWC.
@@ -297,7 +297,7 @@ The following items are features or topics that are relevant for bundlers - netp
 ### Frameworks
 
 - [ ] Angular
-- [x] Astro
+- [x] Astro (static sites with islands from `src/pages`, or single components as functions; see notes below)
 - [x] React
 - [x] Preact
 - [x] Solid (requires `babel-preset-solid` installed; compiled via the Node bridge), including SSR, hydration, and hot reload
@@ -305,7 +305,9 @@ The following items are features or topics that are relevant for bundlers - netp
 - [x] Vanilla
 - [x] Vue (single-file components; see notes below)
 
-**Vue** and **Astro** components are compiled natively (no Node round-trip);
+**Vue** and **Astro** components are compiled natively. If the entry point is the
+directory with the pages of an Astro site, netpack renders them with Node to static HTML
+files; there is no rendering on a server, and no support for MDX or integrations.
 **Svelte** is compiled by the installed Svelte compiler, and **Solid**'s JSX by
 `babel-preset-solid`, over the Node bridge. See [Vue](./docs/vue.md),
 [Astro](./docs/astro.md), [Svelte](./docs/svelte.md) and [Solid](./docs/solid.md)

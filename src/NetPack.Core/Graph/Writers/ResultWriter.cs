@@ -21,6 +21,11 @@ abstract class ResultWriter(BundlerContext context)
     {
         Started?.Invoke(this, EventArgs.Empty);
 
+        if (string.IsNullOrEmpty(options.PublicPath))
+        {
+            options = options with { PublicPath = _context.DefaultPublicPath };
+        }
+
         var hooks = _context.Hooks;
 
         if (options.IsOptimizing)

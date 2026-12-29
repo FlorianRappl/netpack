@@ -4,6 +4,8 @@ using CommandLine;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NetPack.Server;
@@ -51,18 +53,15 @@ public class PreviewCommand : ICommand
 
         new DevProxy(BundleCommand.ParseKeyValues(Proxy, "proxy")).Install(app);
 
+        var files = new PhysicalFileProvider(dir);
+
         app.UseStaticFiles(new StaticFileOptions
         {
-            FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(dir),
+            FileProvider = files,
             ContentTypeProvider = provider,
         });
 
-        // SPA fallback: serve index.html for non-file routes
-        app.MapFallbackToFile("index.html", new StaticFileOptions
-        {
-            FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(dir),
-            ContentTypeProvider = provider,
-        });
+        app.Run(context => ShowPage(context, files));
 
         await app.StartAsync();
 
@@ -73,5 +72,36 @@ public class PreviewCommand : ICommand
         Console.WriteLine("[netpack] Press Ctrl+C to stop.");
 
         await app.WaitForShutdownAsync();
+    }
+
+    /// <summary>
+    /// Answers what is not the name of a file: a page of a site with several of them, or the
+    /// one of an application, whose router takes care of the rest. If there is a page for
+    /// everything that is missing, it is not such an application.
+    /// </summary>
+    private static async Task ShowPage(HttpContext context, IFileProvider files)
+    {
+        bool HasFile(string name) => files.GetFileInfo(name) is { Exists: true, IsDirectory: false };
+
+        var path = context.Request.Path.Value ?? "/";
+        var isReading = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method);
+        var page = isReading ? SitePages.Find(HasFile, path) : null;
+
+        if (page is null)
+        {
+            var isMissing = !isReading || HasFile(SitePages.NotFound) || Path.HasExtension(path);
+            context.Response.StatusCode = isMissing ? StatusCodes.Status404NotFound : StatusCodes.Status200OK;
+            page = isMissing ? SitePages.NotFound : "index.html";
+        }
+
+        if (isReading && HasFile(page))
+        {
+            context.Response.ContentType = "text/html";
+            await context.Response.SendFileAsync(files.GetFileInfo(page));
+        }
+        else
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+        }
     }
 }

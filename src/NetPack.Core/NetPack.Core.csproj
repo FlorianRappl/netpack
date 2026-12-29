@@ -54,6 +54,8 @@
     <!-- Pinned name: ModuleFederationHelpers loads this by the literal
          "NetPack.remote.js", so it must not drift with RootNamespace/AssemblyName. -->
     <EmbeddedResource Include="../resources/module-federation/remote.js" LogicalName="NetPack.remote.js" />
+    <!-- What the compiled .astro files need, see AstroResources. -->
+    <EmbeddedResource Include="../resources/astro/*" LogicalName="NetPack.astro.%(Filename)%(Extension)" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../../art/icon.png" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
