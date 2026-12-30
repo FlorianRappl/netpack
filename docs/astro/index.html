@@ -1,115 +1,223 @@
-<!DOCTYPE html><html lang="en"> <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Astro components — netpack docs</title><meta name="description" content="Usage docs for netpack — the fast, batteries-included bundler for the web, built on C#/.NET with Ahead-of-Time compilation."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/docs/_astro/_slug_.YjzD3tp3.css"><script type="module">function d(){const e=document.getElementById("docs-nav-toggle"),t=document.getElementById("docs-scrim"),c=document.getElementById("docs-sidebar"),o=n=>{document.body.classList.toggle("docs-nav-open",n),e?.setAttribute("aria-expanded",String(n))};e?.addEventListener("click",()=>{o(!document.body.classList.contains("docs-nav-open"))}),t?.addEventListener("click",()=>o(!1)),c?.addEventListener("click",n=>{n.target.closest("a")&&o(!1)}),document.addEventListener("keydown",n=>{n.key==="Escape"&&o(!1)})}function s(){document.querySelectorAll(".prose pre.astro-code").forEach(e=>{if(e.querySelector(".code-copy-btn"))return;const t=document.createElement("button");t.type="button",t.className="code-copy-btn",t.textContent="copy",t.addEventListener("click",async()=>{const c=e.textContent??"";try{await navigator.clipboard?.writeText(c)}catch{}t.textContent="copied ✓",setTimeout(()=>{t.textContent="copy"},1600)}),e.appendChild(t)})}d();s();document.addEventListener("astro:page-load",()=>{d(),s()});
+<!DOCTYPE html><html lang="en"> <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Astro sites and components — netpack docs</title><meta name="description" content="Usage docs for netpack — the fast, batteries-included bundler for the web, built on C#/.NET with Ahead-of-Time compilation."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/docs/_astro/_slug_.YjzD3tp3.css"><script type="module">function d(){const e=document.getElementById("docs-nav-toggle"),t=document.getElementById("docs-scrim"),c=document.getElementById("docs-sidebar"),o=n=>{document.body.classList.toggle("docs-nav-open",n),e?.setAttribute("aria-expanded",String(n))};e?.addEventListener("click",()=>{o(!document.body.classList.contains("docs-nav-open"))}),t?.addEventListener("click",()=>o(!1)),c?.addEventListener("click",n=>{n.target.closest("a")&&o(!1)}),document.addEventListener("keydown",n=>{n.key==="Escape"&&o(!1)})}function s(){document.querySelectorAll(".prose pre.astro-code").forEach(e=>{if(e.querySelector(".code-copy-btn"))return;const t=document.createElement("button");t.type="button",t.className="code-copy-btn",t.textContent="copy",t.addEventListener("click",async()=>{const c=e.textContent??"";try{await navigator.clipboard?.writeText(c)}catch{}t.textContent="copied ✓",setTimeout(()=>{t.textContent="copy"},1600)}),e.appendChild(t)})}d();s();document.addEventListener("astro:page-load",()=>{d(),s()});
 </script></head> <body>  <div class="shell" data-astro-cid-zaqc7ala> <div class="dot-grid" aria-hidden="true" data-astro-cid-tw3ctjfb></div> <div class="glow glow-a" aria-hidden="true" data-astro-cid-tw3ctjfb></div> <div class="glow glow-b" aria-hidden="true" data-astro-cid-tw3ctjfb></div> <div class="scanlines" aria-hidden="true" data-astro-cid-tw3ctjfb></div>  <header class="docs-header" data-astro-cid-l4ysfnjo> <div class="docs-header-inner" data-astro-cid-l4ysfnjo> <button type="button" class="nav-toggle" id="docs-nav-toggle" aria-label="Toggle navigation" aria-controls="docs-sidebar" aria-expanded="false" data-astro-cid-l4ysfnjo> <span data-astro-cid-l4ysfnjo></span> <span data-astro-cid-l4ysfnjo></span> <span data-astro-cid-l4ysfnjo></span> </button> <a href="/docs" class="brand" data-astro-cid-l4ysfnjo> <span class="mark" data-astro-cid-l4ysfnjo> <span data-astro-cid-l4ysfnjo>n</span> </span> <span class="wordmark" data-astro-cid-l4ysfnjo>netpack <span class="wordmark-sub" data-astro-cid-l4ysfnjo>docs</span></span> </a> <nav class="links" aria-label="Site" data-astro-cid-l4ysfnjo> <a href="/" data-astro-cid-l4ysfnjo>Home</a> <a href="https://github.com/FlorianRappl/netpack" target="_blank" rel="noopener noreferrer" data-astro-cid-l4ysfnjo> <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true" data-astro-cid-l4ysfnjo> <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z" data-astro-cid-l4ysfnjo></path> </svg> <span class="github-label" data-astro-cid-l4ysfnjo>GitHub</span> </a> </nav> </div> </header>  <main class="content" data-astro-cid-zaqc7ala>   <div class="docs-scrim" id="docs-scrim"></div> <div class="docs-grid"> <nav class="docs-sidebar" id="docs-sidebar" aria-label="Documentation" data-astro-cid-ssfzsv2f> <ul class="top-level" data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs" class="link overview-link" data-astro-cid-ssfzsv2f>
 Overview
-</a> </li> </ul> <div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>General</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/getting-started/" class="link" data-astro-cid-ssfzsv2f> Getting started </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/configuration/" class="link" data-astro-cid-ssfzsv2f> Configuration &amp; presets </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/hooks/" class="link" data-astro-cid-ssfzsv2f> Hooks </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/programmatic-api/" class="link" data-astro-cid-ssfzsv2f> Programmatic use (Node.js) </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>Frameworks</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/react-and-jsx/" class="link" data-astro-cid-ssfzsv2f> React &amp; JSX </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/solid/" class="link" data-astro-cid-ssfzsv2f> Solid components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/vue/" class="link" data-astro-cid-ssfzsv2f> Vue single-file components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/astro/" class="link active" aria-current="page" data-astro-cid-ssfzsv2f> Astro components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/svelte/" class="link" data-astro-cid-ssfzsv2f> Svelte components </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>Use cases</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/module-federation/" class="link" data-astro-cid-ssfzsv2f> Module Federation </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/native-federation/" class="link" data-astro-cid-ssfzsv2f> Native Federation </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/styling-and-assets/" class="link" data-astro-cid-ssfzsv2f> Styling &amp; assets </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/images-and-assets/" class="link" data-astro-cid-ssfzsv2f> Images &amp; assets </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/workers/" class="link" data-astro-cid-ssfzsv2f> Workers &amp; new URL() </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>Advanced</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/platforms/" class="link" data-astro-cid-ssfzsv2f> Platforms </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/output-formats/" class="link" data-astro-cid-ssfzsv2f> Output formats </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/importmaps-and-externals/" class="link" data-astro-cid-ssfzsv2f> Import maps &amp; externals </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/codegen/" class="link" data-astro-cid-ssfzsv2f> Build-time code generation (.codegen files) </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/analyzer/" class="link" data-astro-cid-ssfzsv2f> Bundle analyzer </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/other-features/" class="link" data-astro-cid-ssfzsv2f> Other features </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>.NET</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/dotnet-libraries/" class="link" data-astro-cid-ssfzsv2f> Using netpack from .NET </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/netpack-core/" class="link" data-astro-cid-ssfzsv2f> NetPack.Core </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/netpack-build/" class="link" data-astro-cid-ssfzsv2f> NetPack.Build </a> </li> </ul> </div> </nav>  <article class="prose docs-main">  <h1 id="astro-components">Astro components</h1>
-<p>netpack compiles <code>.astro</code> single-file components natively — no Node round-trip.
-A <code>.astro</code> file has two parts: a <code>---</code>-fenced <strong>frontmatter</strong> (plain JS/TS,
-executed on every render) and a <strong>template</strong> (JSX-like markup) below it. The
-whole file compiles down to a JS module with one export:</p>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#4D9375">export</span><span style="color:#4D9375"> default</span><span style="color:#CB7676"> async</span><span style="color:#CB7676"> function</span><span style="color:#80A665"> render</span><span style="color:#666666">(</span><span style="color:#BD976A">props</span><span style="color:#666666">,</span><span style="color:#BD976A"> slots</span><span style="color:#666666">)</span><span style="color:#666666"> {</span></span>
-<span class="line"><span style="color:#758575DD">  // ...frontmatter...</span></span>
-<span class="line"><span style="color:#4D9375">  return</span><span style="color:#80A665"> html</span><span style="color:#C98A7D77">`</span><span style="color:#C98A7D">...</span><span style="color:#C98A7D77">`</span><span style="color:#666666">;</span></span>
-<span class="line"><span style="color:#666666">}</span></span>
+</a> </li> </ul> <div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>General</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/getting-started/" class="link" data-astro-cid-ssfzsv2f> Getting started </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/configuration/" class="link" data-astro-cid-ssfzsv2f> Configuration &amp; presets </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/hooks/" class="link" data-astro-cid-ssfzsv2f> Hooks </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/programmatic-api/" class="link" data-astro-cid-ssfzsv2f> Programmatic use (Node.js) </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>Frameworks</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/react-and-jsx/" class="link" data-astro-cid-ssfzsv2f> React &amp; JSX </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/solid/" class="link" data-astro-cid-ssfzsv2f> Solid components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/vue/" class="link" data-astro-cid-ssfzsv2f> Vue single-file components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/astro/" class="link active" aria-current="page" data-astro-cid-ssfzsv2f> Astro sites and components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/svelte/" class="link" data-astro-cid-ssfzsv2f> Svelte components </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/angular/" class="link" data-astro-cid-ssfzsv2f> Angular components </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>Use cases</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/module-federation/" class="link" data-astro-cid-ssfzsv2f> Module Federation </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/native-federation/" class="link" data-astro-cid-ssfzsv2f> Native Federation </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/styling-and-assets/" class="link" data-astro-cid-ssfzsv2f> Styling &amp; assets </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/images-and-assets/" class="link" data-astro-cid-ssfzsv2f> Images &amp; assets </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/workers/" class="link" data-astro-cid-ssfzsv2f> Workers &amp; new URL() </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>Advanced</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/platforms/" class="link" data-astro-cid-ssfzsv2f> Platforms </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/output-formats/" class="link" data-astro-cid-ssfzsv2f> Output formats </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/importmaps-and-externals/" class="link" data-astro-cid-ssfzsv2f> Import maps &amp; externals </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/codegen/" class="link" data-astro-cid-ssfzsv2f> Build-time code generation (.codegen files) </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/analyzer/" class="link" data-astro-cid-ssfzsv2f> Bundle analyzer </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/other-features/" class="link" data-astro-cid-ssfzsv2f> Other features </a> </li> </ul> </div><div class="group" data-astro-cid-ssfzsv2f> <div class="group-label" data-astro-cid-ssfzsv2f>.NET</div> <ul data-astro-cid-ssfzsv2f> <li data-astro-cid-ssfzsv2f> <a href="/docs/dotnet-libraries/" class="link" data-astro-cid-ssfzsv2f> Using netpack from .NET </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/netpack-core/" class="link" data-astro-cid-ssfzsv2f> NetPack.Core </a> </li><li data-astro-cid-ssfzsv2f> <a href="/docs/netpack-build/" class="link" data-astro-cid-ssfzsv2f> NetPack.Build </a> </li> </ul> </div> </nav>  <article class="prose docs-main">  <h1 id="astro-sites-and-components">Astro sites and components</h1>
+<p>netpack knows two ways of using <code>.astro</code> files. The entry point decides which one it is:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Entry point</th><th>Result</th></tr></thead><tbody><tr><td>a directory with an <code>index.astro</code>, by convention <code>src/pages</code></td><td>A <strong>static site</strong>: every page is rendered at build time and ends up as an HTML file.</td></tr><tr><td>anything else, e.g. an HTML file or a script that imports a component</td><td>A <strong>function</strong> that provides HTML.</td></tr></tbody></table>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="sh"><code><span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> bundle</span><span style="color:#C98A7D"> src/pages</span><span style="color:#758575DD">    # creates dist/index.html, dist/about/index.html, ...</span></span>
+<span class="line"><span style="color:#80A665">npx</span><span style="color:#C98A7D"> netpack</span><span style="color:#C98A7D"> serve</span><span style="color:#C98A7D"> src/pages</span><span style="color:#758575DD">     # the same as a dev server</span></span>
 <span class="line"></span></code></pre>
-<p>Importing a <code>.astro</code> file gets you that <code>render</code> function directly — call it
-yourself (<code>await render(props, slots)</code>) to get the rendered HTML back as a
-string. netpack doesn’t (yet) execute this itself at build time to produce a
-static <code>.html</code> file; see <a href="#scope">Scope</a> below.</p>
-<h2 id="the-frontmatter">The frontmatter</h2>
-<p>Everything between the two <code>---</code> lines is parsed as an ordinary module body —
-imports, exports, top-level <code>await</code>, functions, classes, TypeScript types, or
-any other statement:</p>
+<p>A directory called <code>pages</code> is also a site if only one of its subdirectories has components.
+If you name a single file (<code>src/pages/index.astro</code>), you get the function.</p>
+<p>The components are compiled natively. To render the pages of a site netpack runs them with
+Node.js, which therefore has to be installed. The package <code>astro</code> is not needed.</p>
+<h2 id="static-sites">Static sites</h2>
+<h3 id="pages">Pages</h3>
+<p>The files in the directory are the routes, just like in Astro:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>File</th><th>Output</th></tr></thead><tbody><tr><td><code>index.astro</code></td><td><code>index.html</code></td></tr><tr><td><code>about.astro</code>, <code>about.md</code>, <code>about.html</code></td><td><code>about/index.html</code></td></tr><tr><td><code>404.astro</code></td><td><code>404.html</code></td></tr><tr><td><code>blog/[slug].astro</code>, <code>[...path].astro</code></td><td>a file for each entry of <code>getStaticPaths</code></td></tr><tr><td><code>feed.xml.js</code>, <code>data.json.ts</code></td><td><code>feed.xml</code>, <code>data.json</code>: what the exported <code>GET</code> responds</td></tr><tr><td><code>_draft.astro</code>, <code>_parts/a.astro</code></td><td>nothing, because of the underscore</td></tr></tbody></table>
+<p><code>getStaticPaths</code> may use <code>paginate</code>. What is in the directory <code>public</code> next to the
+<code>package.json</code> is copied.</p>
+<h3 id="configuration">Configuration</h3>
+<p>An <code>astro.config.mjs</code> (or <code>.js</code>, <code>.ts</code>, <code>.mts</code>, …) next to the <code>package.json</code> is used. These options
+have an effect: <code>site</code>, <code>base</code>, <code>trailingSlash</code>, <code>redirects</code>, <code>publicDir</code>, <code>compressHTML</code>,
+<code>build.format</code>, <code>markdown</code>, and the <code>locales</code> of <code>i18n</code>. There is a warning for all other options
+that would change the result. The output directory comes from <code>--outdir</code>.</p>
+<p>All assets are referred to by the <code>base</code>, unless there is a <code>--public-path</code>.</p>
+<h3 id="styles-and-scripts">Styles and scripts</h3>
+<ul>
+<li>The styles of all components of a page, and the stylesheets they import, become a single
+file. It is shared by pages that need the same. With <code>--css style</code> it is part of the page.</li>
+<li><code>&#x3C;style></code> is limited to its component. <code>is:global</code>, <code>:global()</code>, <code>define:vars</code>, and <code>lang</code>
+(<code>scss</code>, <code>sass</code>, <code>less</code>) are supported.</li>
+<li><code>&#x3C;script></code> is bundled, may be TypeScript, and is part of a page only once. With <code>is:inline</code>
+both elements stay as they are.</li>
+</ul>
+<h3 id="islands">Islands</h3>
+<p>Components of React, Preact, Vue, Svelte, and Solid can be used in a page. Without a directive
+they only provide their HTML. With one of them they also become interactive in the browser:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="astro"><code><span class="line"><span style="color:#758575DD">---</span></span>
+<span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> Counter</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">../components/Counter.tsx</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span></span>
+<span class="line"><span style="color:#758575DD">---</span></span>
+<span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#B8A965">Counter</span><span style="color:#BD976A"> start</span><span style="color:#666666">=</span><span style="color:#C98A7D">{5}</span><span style="color:#BD976A"> client:visible</span><span style="color:#666666"> /></span></span>
+<span class="line"></span></code></pre>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Directive</th><th>Loads the component</th></tr></thead><tbody><tr><td><code>client:load</code></td><td>immediately</td></tr><tr><td><code>client:idle</code></td><td>as soon as the browser has nothing else to do</td></tr><tr><td><code>client:visible</code></td><td>when it gets visible, optionally with <code>{{ rootMargin: "200px" }}</code></td></tr><tr><td><code>client:media="(min-width: 600px)"</code></td><td>when the media query matches</td></tr><tr><td><code>client:only="react"</code></td><td>immediately, and without any HTML in the page</td></tr></tbody></table>
+<p>The integrations of these frameworks (<code>@astrojs/react</code>, …) are not needed. It is enough that
+the framework is installed; for Preact this includes <code>preact-render-to-string</code>. As usual, only one
+of the frameworks with JSX can be used in a project.</p>
+<p>Properties may be everything that Astro accepts, including <code>Date</code>, <code>Map</code>, <code>Set</code>, <code>URL</code>, and
+<code>BigInt</code>. A function is an error. Children and named slots are passed as well.</p>
+<h3 id="images">Images</h3>
+<p>An imported image has the properties <code>src</code>, <code>width</code>, <code>height</code>, and <code>format</code>. <code>Image</code>, <code>Picture</code>,
+and <code>getImage</code> of <code>astro:assets</code> resize and convert it to WebP, PNG, or JPEG. For other
+formats, such as AVIF, there is a warning. Images of other servers are not changed.</p>
+<h3 id="markdown-and-content-collections">Markdown and content collections</h3>
+<p>Markdown files can be pages, with an optional <code>layout</code>, or imported (<code>Content</code>, <code>frontmatter</code>,
+<code>getHeadings</code>). One of these packages has to be installed: <code>@astrojs/markdown-remark</code> (the one of
+Astro, which is also used if <code>astro</code> is installed), <code>marked</code>, or <code>markdown-it</code>. Only the first one
+considers the option <code>markdown</code> and highlights code.</p>
+<p><code>astro:content</code> provides the collections of a <code>src/content.config.ts</code> or <code>src/content/config.ts</code>,
+with the loaders <code>glob</code> and <code>file</code>, your own ones, or as directories in <code>src/content</code>. Entries are
+checked if the collection has a schema, which requires the package <code>zod</code> (or <code>astro</code>).</p>
+<h3 id="development">Development</h3>
+<p><code>serve</code> shows the pages by their path, below the <code>base</code>, and reloads them if one of their sources
+has changed. This includes the configuration, the content, and new pages. A path without a page
+leads to <code>404.html</code>.</p>
+<p><code>preview</code> finds the pages of a site, too. It always serves the directory at <code>/</code>, so with a <code>base</code>
+the links do not fit.</p>
+<h3 id="what-is-not-supported">What is not supported</h3>
+<p>netpack creates static files. What requires a server, or is part of Astro’s own tooling, is not
+available. You always get to know if something of a project is affected:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Leads to an error</th><th>Leads to a warning, and is ignored</th></tr></thead><tbody><tr><td>MDX</td><td><code>prerender = false</code>: the page is left out</td></tr><tr><td>other modules of Astro, e.g. <code>astro:actions</code> or <code>astro:env</code></td><td><code>output: "server"</code>, adapters, middleware, cookies</td></tr><tr><td><code>Astro.clientAddress</code>, <code>Astro.rewrite</code>, <code>Astro.callAction</code></td><td>view transitions (<code>astro:transitions</code>, <code>transition:*</code>)</td></tr><tr><td>live collections</td><td><code>server:defer</code>: the component is part of the page</td></tr><tr><td></td><td>integrations other than those of the frameworks above, and Vite plugins</td></tr><tr><td></td><td>the routing of <code>i18n</code></td></tr></tbody></table>
+<h2 id="components-as-functions">Components as functions</h2>
+<p>Without a site, a component is a module with an asynchronous function:</p>
+<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> Card</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">./Card.astro</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#CB7676">const</span><span style="color:#BD976A"> html</span><span style="color:#666666"> =</span><span style="color:#80A665"> String</span><span style="color:#666666">(</span><span style="color:#4D9375">await</span><span style="color:#80A665"> Card</span><span style="color:#666666">({</span><span style="color:#B8A965"> title</span><span style="color:#666666">:</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">Hello</span><span style="color:#C98A7D77">"</span><span style="color:#666666"> },</span><span style="color:#666666"> {</span><span style="color:#B8A965"> default</span><span style="color:#666666">:</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">&#x3C;p>Content&#x3C;/p></span><span style="color:#C98A7D77">"</span><span style="color:#666666"> }));</span></span>
+<span class="line"></span></code></pre>
+<p>The first argument has the properties, the second one the slots. This is useful to create HTML in a
+script of your own, e.g. on a server (<code>--platform node</code>).</p>
+<p>The styles of the components are in front of the HTML, once for each call. There are no pages, so
+<code>&#x3C;script></code> and the <code>client:*</code> directives have no effect, which leads to a warning. Use
+<code>is:inline</code> to keep a script. Components of other frameworks are only possible in a site.</p>
+<h2 id="the-syntax">The syntax</h2>
+<p>Both ways support the same syntax. The part between the <code>---</code> lines is TypeScript that runs each time
+the component is rendered. Its imports and exports belong to the module.</p>
 <pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="astro"><code><span class="line"><span style="color:#758575DD">---</span></span>
 <span class="line"><span style="color:#4D9375">import</span><span style="color:#BD976A"> Layout</span><span style="color:#4D9375"> from</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">./Layout.astro</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span></span>
 <span class="line"></span>
-<span class="line"><span style="color:#CB7676">const </span><span style="color:#BD976A">title</span><span style="color:#666666"> =</span><span style="color:#C98A7D77"> "</span><span style="color:#C98A7D">Hello</span><span style="color:#C98A7D77">"</span><span style="color:#666666">;</span></span>
-<span class="line"><span style="color:#CB7676">const </span><span style="color:#BD976A">posts</span><span style="color:#666666"> =</span><span style="color:#4D9375"> await</span><span style="color:#80A665"> getPosts</span><span style="color:#666666">();</span></span>
-<span class="line"></span>
-<span class="line"><span style="color:#CB7676">function</span><span style="color:#80A665"> greet</span><span style="color:#666666">(</span><span style="color:#BD976A">name</span><span style="color:#666666">)</span><span style="color:#666666"> {</span></span>
-<span class="line"><span style="color:#4D9375">  return</span><span style="color:#C98A7D77"> `</span><span style="color:#C98A7D">Hello </span><span style="color:#4D9375">${</span><span style="color:#C98A7D">name</span><span style="color:#4D9375">}</span><span style="color:#C98A7D77">`</span><span style="color:#666666">;</span></span>
+<span class="line"><span style="color:#CB7676">interface</span><span style="color:#5DA994"> Props</span><span style="color:#666666"> {</span></span>
+<span class="line"><span style="color:#BD976A">  title</span><span style="color:#666666">: </span><span style="color:#5DA994">string</span><span style="color:#666666">;</span></span>
 <span class="line"><span style="color:#666666">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#CB7676">const </span><span style="color:#666666">{</span><span style="color:#BD976A"> title</span><span style="color:#666666"> }</span><span style="color:#666666"> =</span><span style="color:#BD976A"> Astro</span><span style="color:#666666">.</span><span style="color:#BD976A">props</span><span style="color:#666666">;</span></span>
+<span class="line"><span style="color:#CB7676">const </span><span style="color:#BD976A">posts</span><span style="color:#666666"> =</span><span style="color:#4D9375"> await</span><span style="color:#80A665"> getPosts</span><span style="color:#666666">();</span></span>
 <span class="line"><span style="color:#758575DD">---</span></span>
 <span class="line"></span>
 <span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#B8A965">Layout</span><span style="color:#BD976A"> title</span><span style="color:#666666">=</span><span style="color:#C98A7D">{title}</span><span style="color:#666666">></span></span>
-<span class="line"><span style="color:#666666">  &#x3C;</span><span style="color:#4D9375">h1</span><span style="color:#666666">></span><span style="color:#DBD7CAEE">{greet("World")}&#x3C;/h1></span></span>
+<span class="line"><span style="color:#666666">  &#x3C;</span><span style="color:#4D9375">h1</span><span style="color:#BD976A"> class:list</span><span style="color:#666666">=</span><span style="color:#C98A7D">{[</span><span style="color:#DBD7CAEE">"</span><span style="color:#BD976A">title</span><span style="color:#DBD7CAEE">", { </span><span style="color:#BD976A">empty:</span><span style="color:#DBD7CAEE"> !</span><span style="color:#BD976A">posts.length</span><span style="color:#DBD7CAEE"> }]}</span><span style="color:#666666">></span><span style="color:#DBD7CAEE">{title}&#x3C;/h1></span></span>
+<span class="line"><span style="color:#DBD7CAEE">  {posts.map((post) => </span><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">a</span><span style="color:#BD976A"> href</span><span style="color:#666666">=</span><span style="color:#C98A7D">{post.url}</span><span style="color:#666666">></span><span style="color:#DBD7CAEE">{post.name}&#x3C;/a>)}</span></span>
+<span class="line"><span style="color:#666666">  &#x3C;</span><span style="color:#4D9375">p</span><span style="color:#BD976A"> slot</span><span style="color:#666666">=</span><span style="color:#C98A7D77">"</span><span style="color:#C98A7D">footer</span><span style="color:#C98A7D77">"</span><span style="color:#666666">></span><span style="color:#DBD7CAEE">{posts.length} posts&#x3C;/p></span></span>
 <span class="line"><span style="color:#666666">&#x3C;/</span><span style="color:#B8A965">Layout</span><span style="color:#666666">></span></span>
 <span class="line"></span></code></pre>
-<p>Imports are hoisted to the compiled module’s top level, so <code>import Layout from './Layout.astro'</code> is resolved exactly like any other import — this is how
-<code>.astro</code> files import and use each other as components. Everything else in
-the frontmatter (the <code>const</code>s, the function, the top-level <code>await</code>) is moved
-into the generated <code>render</code> function’s body, so it re-runs on every call
-rather than once at module load.</p>
-<p>A file doesn’t need frontmatter at all — a template-only <code>.astro</code> file (no
-leading <code>---</code> block) is perfectly valid.</p>
-<h2 id="the-template">The template</h2>
-<p>The template is parsed <strong>as JSX</strong>, not as HTML. This is deliberate: JSX is
-case-sensitive in exactly the way Astro’s own syntax needs — <code>&#x3C;Layout></code>
-(capitalized) is a reference to the imported <code>Layout</code> component, while
-<code>&#x3C;div></code> (lowercase) is a literal HTML element. An HTML parser would silently
-lowercase <code>&#x3C;Layout></code> to <code>&#x3C;layout></code>, losing that distinction entirely. Since
-the template is a genuine JSX parse, it follows JSX’s own rules, not lenient
-HTML5 ones — most notably, void elements need an explicit self-close
-(<code>&#x3C;img /></code>, not <code>&#x3C;img></code>), same as in React.</p>
-<h3 id="expressions">Expressions</h3>
-<p><code>{expr}</code> works in text and attribute position, evaluated fresh on every
-render:</p>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="astro"><code><span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">h1</span><span style="color:#666666">></span><span style="color:#DBD7CAEE">{title}&#x3C;/h1></span></span>
-<span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">img</span><span style="color:#BD976A"> src</span><span style="color:#666666">=</span><span style="color:#C98A7D">{imageUrl}</span><span style="color:#BD976A"> width</span><span style="color:#666666">=</span><span style="color:#C98A7D">{200}</span><span style="color:#666666"> /></span></span>
-<span class="line"></span></code></pre>
-<p>Values are HTML-escaped by default — a <code>title</code> containing <code>&#x3C;</code> or <code>&#x26;</code>
-renders safely rather than being interpreted as markup.</p>
-<h3 id="components">Components</h3>
-<p>A capitalized (or dotted, e.g. <code>Astro.Self</code>-style) tag is a component
-reference — the imported binding is called directly as a function (an
-imported <code>.astro</code> file’s default export <em>is</em> its <code>render</code> function), awaited,
-and its already-rendered output is inlined without being re-escaped:</p>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="astro"><code><span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#B8A965">Layout</span><span style="color:#BD976A"> title</span><span style="color:#666666">=</span><span style="color:#C98A7D">{title}</span><span style="color:#666666">></span></span>
-<span class="line"><span style="color:#666666">  &#x3C;</span><span style="color:#4D9375">h1</span><span style="color:#666666">></span><span style="color:#DBD7CAEE">Hello</span><span style="color:#666666">&#x3C;/</span><span style="color:#4D9375">h1</span><span style="color:#666666">></span></span>
-<span class="line"><span style="color:#666666">&#x3C;/</span><span style="color:#B8A965">Layout</span><span style="color:#666666">></span></span>
-<span class="line"></span></code></pre>
-<p>A component’s children become <code>slots.default</code> — a single pre-rendered HTML
-value the component can interpolate whenever it likes. Only the default slot
-is supported; there’s no named-slot syntax yet.</p>
-<h3 id="attributes">Attributes</h3>
-<pre class="astro-code vitesse-dark" style="background-color:#121212;color:#dbd7caee; overflow-x: auto;" tabindex="0" data-language="astro"><code><span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">input</span><span style="color:#BD976A"> disabled</span><span style="color:#666666"> /></span></span>
-<span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">div</span><span style="color:#BD976A"> class</span><span style="color:#666666">=</span><span style="color:#C98A7D">{active</span><span style="color:#DBD7CAEE"> ? "</span><span style="color:#BD976A">on</span><span style="color:#DBD7CAEE">" : "</span><span style="color:#BD976A">off</span><span style="color:#DBD7CAEE">"} </span><span style="color:#666666">/></span></span>
-<span class="line"><span style="color:#666666">&#x3C;</span><span style="color:#4D9375">div</span><span style="color:#DBD7CAEE"> {...</span><span style="color:#BD976A">rest</span><span style="color:#DBD7CAEE">} </span><span style="color:#666666">/></span></span>
-<span class="line"></span></code></pre>
-<p>A bare attribute (<code>disabled</code>) renders as a boolean HTML attribute. An
-expression attribute (<code>class={...}</code>) is escaped and interpolated. A spread
-(<code>{...rest}</code>) expands an object into <code>key="value"</code> pairs at render time —
-<code>null</code>/<code>undefined</code>/<code>false</code> entries are dropped, and <code>true</code> renders the key
-alone (matching how JSX/React treat boolean props).</p>
-<h3 id="directives">Directives</h3>
-<p>Attribute names with a colon — <code>client:load</code>, <code>client:visible</code>, <code>set:html</code>,
-and so on — parse fine (JSX has always supported namespaced attribute names
-like <code>xlink:href</code>), but none of them carry special meaning yet. They’re
-emitted as inert, literal HTML attributes. There is no hydration/islands
-runtime in netpack today, so a <code>client:*</code> directive doesn’t cause anything to
-ship to the client beyond the attribute itself.</p>
-<h2 id="scope">Scope</h2>
-<p>What’s implemented: frontmatter execution, component composition, expressions,
-attributes (including spread and boolean), and default-by-escaped /
-opt-in-raw HTML output.</p>
-<p>What’s deliberately not (yet):</p>
 <ul>
-<li><strong>No build-time static HTML generation.</strong> netpack compiles <code>.astro</code> files
-to importable <code>render</code> functions; actually calling one to produce a static
-page is left to you (or a future netpack feature) rather than happening
-automatically during <code>bundle</code>.</li>
-<li><strong>No hydration/islands.</strong> <code>client:*</code> directives are inert, as noted above.</li>
-<li><strong>No <code>&#x3C;style></code>/<code>&#x3C;script></code> blocks inside the template.</strong> Unlike
-<a href="/docs/vue">Vue SFCs</a>, which get real block-splitting and scoped styles,
-a <code>.astro</code> file’s own <code>&#x3C;style></code>/<code>&#x3C;script></code> tags are stripped during
-compilation rather than given special handling.</li>
-<li><strong>No named slots</strong> — only <code>slots.default</code>.</li>
-<li><strong>No <code>Astro.*</code> global</strong> (<code>Astro.props</code>, <code>Astro.request</code>, etc.) — <code>props</code>
-and <code>slots</code> are the generated function’s own parameters instead.</li>
-</ul>
-<h2 id="how-rendering-composes-safely">How rendering composes safely</h2>
-<p>Every compiled <code>.astro</code> module gets a small inline runtime (a handful of
-lines, private to that module — nothing shared or importable). Its <code>html</code>
-tag function escapes each interpolated value by default; a nested component
-call’s output is a marked “already HTML” value that’s inlined as-is instead
-of being escaped a second time. This is what lets <code>&#x3C;Layout>&#x3C;h1>{title}&#x3C;/h1> &#x3C;/Layout></code> compose correctly: <code>title</code> gets escaped, <code>Layout</code>’s own rendered
-markup doesn’t.</p>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#the-frontmatter" data-astro-cid-xvrfupwn>The frontmatter</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#the-template" data-astro-cid-xvrfupwn>The template</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#expressions" data-astro-cid-xvrfupwn>Expressions</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#components" data-astro-cid-xvrfupwn>Components</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#attributes" data-astro-cid-xvrfupwn>Attributes</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#directives" data-astro-cid-xvrfupwn>Directives</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#scope" data-astro-cid-xvrfupwn>Scope</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#how-rendering-composes-safely" data-astro-cid-xvrfupwn>How rendering composes safely</a></li></ul></nav> </div>  </main> </div>   </body></html> 
+<li>It is HTML: <code>&#x3C;img></code> and <code>&#x3C;br></code> do not have to be closed, attributes keep their names, and
+comments are part of the output.</li>
+<li>Values are escaped, unless they are given by <code>set:html</code>. There is also <code>set:text</code>.</li>
+<li><code>null</code>, <code>undefined</code>, and <code>false</code> are not shown.</li>
+<li><code>&#x3C;slot /></code>, <code>&#x3C;slot name="footer"></code> with a default content, and slots that are passed on.</li>
+<li><code>&#x3C;Fragment></code>, <code>is:raw</code>, and names of elements that are only known at runtime (<code>const Tag = "h1"</code>).</li>
+<li><code>Astro.props</code>, <code>Astro.slots</code>, and <code>Astro.self</code>; within a site also <code>Astro.url</code>, <code>Astro.site</code>,
+<code>Astro.params</code>, <code>Astro.request</code>, <code>Astro.redirect</code>, <code>Astro.currentLocale</code>, and <code>Astro.glob</code>.</li>
+</ul>  </article> <nav class="docs-toc" aria-label="On this page" data-astro-cid-xvrfupwn><div class="toc-label" data-astro-cid-xvrfupwn>On this page</div><ul data-astro-cid-xvrfupwn><li class="depth-2" data-astro-cid-xvrfupwn><a href="#static-sites" data-astro-cid-xvrfupwn>Static sites</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#pages" data-astro-cid-xvrfupwn>Pages</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#configuration" data-astro-cid-xvrfupwn>Configuration</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#styles-and-scripts" data-astro-cid-xvrfupwn>Styles and scripts</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#islands" data-astro-cid-xvrfupwn>Islands</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#images" data-astro-cid-xvrfupwn>Images</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#markdown-and-content-collections" data-astro-cid-xvrfupwn>Markdown and content collections</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#development" data-astro-cid-xvrfupwn>Development</a></li><li class="depth-3" data-astro-cid-xvrfupwn><a href="#what-is-not-supported" data-astro-cid-xvrfupwn>What is not supported</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#components-as-functions" data-astro-cid-xvrfupwn>Components as functions</a></li><li class="depth-2" data-astro-cid-xvrfupwn><a href="#the-syntax" data-astro-cid-xvrfupwn>The syntax</a></li></ul></nav> </div>  </main> </div>   </body></html> 
