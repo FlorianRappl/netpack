@@ -1,6 +1,7 @@
 namespace NetPack.Commands;
 
 using System.Diagnostics;
+using System.Runtime;
 using CommandLine;
 using NetPack.Graph;
 using NetPack.Graph.Bundles;
@@ -245,8 +246,41 @@ public class BundleCommand : ICommand
         _ => throw new InvalidOperationException($"Unknown platform '{platform}'. Available: web, node, deno."),
     };
 
+    // Enough for some thousand modules.
+    private const long ReservedMemory = 240L * 1024 * 1024;
+
+    /// <summary>
+    /// Asks for the memory of a build at once, and to do without garbage collections until it is
+    /// used up. Nearly everything stays in use until the end, so there is little to collect. Even
+    /// more important, memory is otherwise requested in tiny portions, for each of which all
+    /// threads have to wait. What is not needed only exists on paper.
+    /// </summary>
+    private static void ReserveMemory()
+    {
+        try
+        {
+            if (GCSettings.LatencyMode != GCLatencyMode.NoGCRegion)
+            {
+                var size = Math.Min(ReservedMemory, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 4);
+                // By default there is as much again for large objects, which hardly exist (see
+                // the LOHThreshold in the project file).
+                GC.TryStartNoGCRegion(size, size / 16);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or InvalidOperationException)
+        {
+            // It is only slower without.
+            Log.Debug($"[netpack] No memory was reserved: {ex.Message}");
+        }
+    }
+
     public async Task Run()
     {
+        if (!Watch)
+        {
+            ReserveMemory();
+        }
+
         var files = GetEntries(FilePaths);
 
         if (OutDir is not null && OutFile is not null)
@@ -343,7 +377,7 @@ public class BundleCommand : ICommand
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"),
             drop: ParseDrop(Drop),
             isOptimizing: Minify,
-            otherEntries: files.Skip(1), hydratable: Hydratable);
+            otherEntries: files.Skip(1), hydratable: Hydratable, output: Watch ? null : options);
         var result = new DiskResultWriter(graph.Context, outdir);
 
         if (graph.Context.HasErrors)

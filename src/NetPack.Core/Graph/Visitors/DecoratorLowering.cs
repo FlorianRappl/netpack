@@ -25,7 +25,8 @@ internal sealed partial class DecoratorLowering : LoweringRewriter
     /// the standard does not have any for parameters.</summary>
     public static bool Lower(SourceFile ast, DecoratorOptions options)
     {
-        if (ast.Source.Contains('@') || ast.Source.Contains("accessor", StringComparison.Ordinal) || options.AssignsFields)
+        // Not by looking for an `@` in the source, as most comments have one.
+        if (ast.MayHaveDecorators || options.AssignsFields)
         {
             var lowering = new DecoratorLowering(ast, options);
             lowering.Visit(ast);

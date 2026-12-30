@@ -85,7 +85,8 @@ internal sealed class Constants
     }
 
     private IEnumerable<Constant> Find(string content)
-        => _constants.Where(m => content.Contains(m.Name, StringComparison.Ordinal));
+        // The name alone, e.g. `DEV` or `MODE`, is a part of many others.
+        => _constants.Where(m => content.Contains(m.Name, StringComparison.Ordinal) && content.Contains(m.Root, StringComparison.Ordinal));
 
     private static string[]? GetPath(string key)
     {

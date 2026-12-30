@@ -42,6 +42,10 @@
          threads may run anywhere, as the first four CPUs could be busy. -->
     <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="4" />
     <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+    <!-- Source texts and larger tables are "large objects" by default, whose small budget is
+         used up quickly. What follows is a collection of the whole heap in the middle of the
+         build, although nearly everything is still in use. -->
+    <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="16777216" />
   </ItemGroup>
 
   <ItemGroup>

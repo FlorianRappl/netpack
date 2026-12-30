@@ -16,6 +16,12 @@ class NodeJs : IDisposable
 const { fileURLToPath, pathToFileURL } = require('url');
 const { basename, dirname } = require('path');
 const readline = require('readline/promises');
+const { enableCompileCache, flushCompileCache } = require('module');
+
+// Loading a compiler often takes longer than using it. Newer versions of Node.js can keep what
+// they made of its code (in the temporary directory) for the next build.
+if (enableCompileCache && flushCompileCache) enableCompileCache();
+const flushed = new Set();
 
 const client = net.createConnection({ port: +process.argv.pop(), host: '127.0.0.1' }, () => {
   console.log(`Using Node.js ${process.version} with netpack.`);
@@ -432,6 +438,11 @@ rl.on('line', async (data) => {
   // Always respond so the bundler never blocks waiting for a line.
   // In one piece: a second write would wait until the first one is acknowledged (40 ms).
   client.write(JSON.stringify(result === undefined ? null : result) + '\n');
+  // Not at the end, as the process is stopped rather than left to end on its own.
+  if (flushCompileCache && !flushed.has(type)) {
+    flushed.add(type);
+    setImmediate(flushCompileCache);
+  }
 });
 ";
 
@@ -463,8 +474,9 @@ rl.on('line', async (data) => {
     internal string Executable { get; init; } = "node";
 
     /// <summary>Starts the queue processor (which spawns Node and opens the socket)
-    /// exactly once, on first use.</summary>
-    private void EnsureStarted()
+    /// exactly once, on first use. Whoever knows that there will be a command can do so
+    /// earlier, as it takes a while until Node is ready.</summary>
+    internal void EnsureStarted()
     {
         if (Interlocked.Exchange(ref _started, 1) == 0)
         {

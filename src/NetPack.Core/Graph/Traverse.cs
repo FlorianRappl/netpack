@@ -43,6 +43,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
     private bool _quiet;
     private DropKinds _drop;
     private bool _isOptimizing;
+    private OutputOptions? _output;
     private int _nextPostOrderIndex;
     private AstroPass? _pass;
 
@@ -119,7 +120,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false)
+    public static Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false, OutputOptions? output = null)
     {
         var settings = new BuildSettings([path, .. otherEntries ?? []])
         {
@@ -151,6 +152,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             Drop = drop,
             IsOptimizing = isOptimizing,
             IsHydratable = hydratable,
+            Output = output,
         };
         return AstroSite.FindPages(settings.Entries) is { } pages ? BuildSite(settings, pages) : Build(settings);
     }
@@ -188,6 +190,9 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         public bool IsOptimizing { get; init; }
         public bool IsHydratable { get; init; }
 
+        /// <summary>What the result is going to be written with, if that is known already.</summary>
+        public OutputOptions? Output { get; init; }
+
         /// <summary>Set if this build is a part of an Astro site.</summary>
         public AstroPass? Pass { get; init; }
     }
@@ -202,7 +207,14 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         var root = Path.GetDirectoryName(entries[0])!;
         var packageRoot = FindRoot(root);
         var features = await FindFeatures(packageRoot);
-        var traverse = new Traverse(packageRoot ?? root, features, settings.ModuleIds, settings.DirectoryFiles, settings.BuildCache) { _devServer = isDevServer, _isWatching = isDevServer || settings.IsWatching, _quiet = settings.IsQuiet, _drop = settings.Drop, _isOptimizing = settings.IsOptimizing, _pass = settings.Pass };
+        var traverse = new Traverse(packageRoot ?? root, features, settings.ModuleIds, settings.DirectoryFiles, settings.BuildCache) { _devServer = isDevServer, _isWatching = isDevServer || settings.IsWatching, _quiet = settings.IsQuiet, _drop = settings.Drop, _isOptimizing = settings.IsOptimizing, _output = settings.Output, _pass = settings.Pass };
+
+        if ((features & (FeatureFlags.Sass | FeatureFlags.Less | FeatureFlags.PostCss)) != 0)
+        {
+            // Most likely it is going to be used, and then everything else waits for it.
+            traverse._njs.EnsureStarted();
+        }
+
         traverse.Context.CodegenCache = settings.CodegenCache;
         traverse.Context.RenderCache = settings.RenderCache;
         traverse.Context.PassContext = settings.PassContext;
@@ -245,6 +257,8 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
 
         if (traverse.Context.UseSolid)
         {
+            traverse._njs.EnsureStarted();
+
             // Libraries provide their components as JSX for this condition, as only the
             // application knows what they have to be compiled for. During development there
             // is another build of Solid, which solid-refresh depends on.
@@ -2302,7 +2316,13 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             hash = Hash.Short($"{hash}-w{current.VariantWidth}-h{current.VariantHeight}-f{current.VariantFormat}");
         }
 
-        _context.Assets.TryAdd(current, new Asset(current, current.Type, bytes, hash));
+        var asset = new Asset(current, current.Type, bytes, hash);
+
+        // Hooks may prevent the output.
+        if (_context.Assets.TryAdd(current, asset) && _output is not null && _context.Hooks is null && !Bundle.IsInlined(current, asset, _output))
+        {
+            asset.Prepare(_output);
+        }
     }
 
     private async Task ProcessCodegen(Node current, byte[] bytes, Bundle bundle)
@@ -3213,6 +3233,11 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
 
         public static bool HasJsx(Syntax.Ast.SourceFile ast)
         {
+            if (!ast.MayHaveJsx)
+            {
+                return false;
+            }
+
             var finder = new JsxFinder();
             finder.Visit(ast);
             return finder._found;

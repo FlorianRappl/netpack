@@ -123,6 +123,7 @@ public sealed partial class Parser
             if (Check(TokenKind.AccessorKeyword) && !IsClassElementDelimiter(Peek().Kind) && !Peek().PrecededByNewLine)
             {
                 isAccessor = true;
+                _hasDecorators = true;
                 Advance();
                 continue;
             }
@@ -225,6 +226,7 @@ public sealed partial class Parser
             var start = _current.Start;
             Advance();
             var expression = ParseDecoratorExpression();
+            _hasDecorators = true;
             (list ??= new List<Decorator>()).Add(new Decorator(expression) { Start = start, End = expression.End });
         }
         return (IList<Decorator>?)list ?? System.Array.Empty<Decorator>();

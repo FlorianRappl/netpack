@@ -51,6 +51,10 @@ public sealed partial class Parser
     public static SourceFile ParseModule(string source, string fileName, ParserOptions options = default)
         => new Parser(source, fileName, options).ParseModule();
 
+    // Also set by what is only looked at, i.e. this may be true without a reason.
+    private bool _hasDecorators;
+    private bool _hasJsx;
+
     /// <summary>Parses the whole source as a module.</summary>
     public SourceFile ParseModule()
     {
@@ -78,6 +82,8 @@ public sealed partial class Parser
         {
             Start = 0,
             End = _source.Length,
+            MayHaveDecorators = _hasDecorators,
+            MayHaveJsx = _hasJsx,
         };
     }
 

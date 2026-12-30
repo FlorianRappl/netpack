@@ -34,6 +34,7 @@ public sealed partial class Parser
 
         var start = _current.Start;
         Advance(); // consume '<' (scanner is now positioned just past it)
+        _hasJsx = true;
 
         // Fragment: <> ... </>
         if (IsJsxTagEnd())

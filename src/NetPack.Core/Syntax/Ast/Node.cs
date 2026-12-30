@@ -168,6 +168,13 @@ public sealed class SourceFile : Node
 
     public string FileName { get; }
 
+    /// <summary>False if the parser has found neither a decorator nor an <c>accessor</c>, so
+    /// that nobody has to look for them.</summary>
+    internal bool MayHaveDecorators { get; init; } = true;
+
+    /// <summary>False if the parser has not found any JSX.</summary>
+    internal bool MayHaveJsx { get; init; } = true;
+
     public IList<Statement> Body { get; set; }
 
     public IReadOnlyList<Diagnostic> Diagnostics { get; private set; }

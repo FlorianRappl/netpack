@@ -40,8 +40,28 @@ public sealed class Asset(Node root, string type, byte[] content, string hash = 
         return $"{name}{ext}";
     }
 
+    private Task<Stream>? _prepared;
+
+    /// <summary>
+    /// Starts with the processing before the content is asked for. Re-encoding an image can
+    /// take longer than everything else that happens once all modules are known.
+    /// </summary>
+    internal void Prepare(OutputOptions options)
+    {
+        if (StaticPath is null && AssetProcessorFactory.Extensions.Contains(Type))
+        {
+            _prepared = Task.Run(() => AssetProcessorFactory.GetProcessor(Type).ProcessAsync(this, options));
+        }
+    }
+
     public async Task<Stream> CreateStream(OutputOptions options)
     {
+        // Whoever gets the stream also disposes it.
+        if (Interlocked.Exchange(ref _prepared, null) is { } prepared)
+        {
+            return await prepared;
+        }
+
         if (StaticPath is not null)
         {
             return new MemoryStream(Content);
