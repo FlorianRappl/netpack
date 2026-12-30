@@ -2,6 +2,7 @@ namespace NetPack.Graph;
 
 using System.Collections.Concurrent;
 using System.Text;
+using NetPack.Config;
 using NetPack.Fragments;
 using NetPack.Graph.Astro;
 using NetPack.Graph.Bundles;
@@ -17,6 +18,9 @@ public partial class Traverse
     /// </summary>
     private abstract class Framework
     {
+        /// <summary>What it is called in the options, see <see cref="FrameworkConfig"/>.</summary>
+        public abstract string Name { get; }
+
         /// <summary>Prepares the build once it is known what the project looks like.</summary>
         public virtual Task Setup(string? packageRoot, TsConfigOptions tsConfig, bool isDevelopment) => Task.CompletedTask;
 
@@ -55,14 +59,19 @@ public partial class Traverse
     private readonly record struct CompiledScript(string Code, bool IsValid = true, DecoratorOptions? Decorators = null);
 
     // Scripts are handed to them in this order.
-    private static Framework[] CreateFrameworks(Traverse graph) =>
-    [
-        new SolidFramework(graph),
-        new SvelteFramework(graph),
-        new AngularFramework(graph),
-        new VueFramework(graph),
-        new AstroFramework(graph),
-    ];
+    private void SetFrameworks(IReadOnlyDictionary<string, FrameworkConfig> configs)
+    {
+        Framework[] all =
+        [
+            new SolidFramework(this, configs.GetValueOrDefault("solid")?.Include),
+            new SvelteFramework(this),
+            new AngularFramework(this),
+            new VueFramework(this),
+            new AstroFramework(this),
+        ];
+        _disabledFrameworks = Array.FindAll(all, m => configs.TryGetValue(m.Name, out var config) && config.Include is null);
+        _frameworks = [.. all.Except(_disabledFrameworks)];
+    }
 
     private async Task ProcessComponent(Framework framework, Node current, byte[] bytes, Bundle bundle)
     {

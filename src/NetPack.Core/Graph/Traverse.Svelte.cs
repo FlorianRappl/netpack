@@ -9,6 +9,8 @@ public partial class Traverse
 {
     private sealed class SvelteFramework(Traverse graph) : Framework
     {
+        public override string Name => "svelte";
+
         private string? _config;
 
         public override string Extension => ".svelte";

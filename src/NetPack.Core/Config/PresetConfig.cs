@@ -62,6 +62,8 @@ public class BasePresetConfig
     [JsonPropertyName("drop")] public List<string>? Drop { get; set; }
     [JsonPropertyName("hydratable")] public bool? Hydratable { get; set; }
 
+    [JsonPropertyName("frameworks")] public Dictionary<string, FrameworkConfig>? Frameworks { get; set; }
+
     [JsonPropertyName("loader")] public Dictionary<string, string>? Loader { get; set; }
 
     [JsonPropertyName("entryNames")] public string? EntryNames { get; set; }
@@ -183,6 +185,7 @@ public sealed class ResolvedPresets
 [JsonSerializable(typeof(HookEntry))]
 [JsonSerializable(typeof(List<HookEntry>))]
 [JsonSerializable(typeof(Dictionary<string, List<HookEntry>>))]
+[JsonSerializable(typeof(Dictionary<string, FrameworkConfig>))]
 [JsonSerializable(typeof(SplitChunksConfig))]
 [JsonSerializable(typeof(CacheGroupConfig))]
 internal partial class ConfigSourceGenerationContext : JsonSerializerContext

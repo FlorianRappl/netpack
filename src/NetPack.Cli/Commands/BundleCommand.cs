@@ -75,6 +75,9 @@ public class BundleCommand : ICommand
     [Option("hydratable", Default = false, HelpText = "Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds.")]
     public bool Hydratable { get; set; } = false;
 
+    [Option("frameworks", HelpText = "Change what belongs to a framework (angular, astro, solid, svelte, vue): --frameworks angular=false turns it off, --frameworks solid=src/solid/ limits it to some files (only solid).")]
+    public IEnumerable<string> Frameworks { get; set; } = [];
+
     [Option("drop", HelpText = "Leave something out of the output: console (all calls of console.*, including their arguments) and debugger (all such statements).")]
     public IEnumerable<string> Drop { get; set; } = [];
 
@@ -163,6 +166,31 @@ public class BundleCommand : ICommand
             }
 
             map[entry[..index]] = entry[(index + 1)..];
+        }
+
+        return map;
+    }
+
+    /// <summary>Parses entries such as <c>angular=false</c> and <c>solid=src/solid/</c>. The
+    /// files for the same framework add up.</summary>
+    internal static IReadOnlyDictionary<string, NetPack.Config.FrameworkConfig> ParseFrameworks(IEnumerable<string> entries)
+    {
+        var map = new Dictionary<string, NetPack.Config.FrameworkConfig>();
+
+        foreach (var entry in entries)
+        {
+            var index = entry.IndexOf('=');
+            var value = entry[(index + 1)..];
+
+            if (index <= 0 || value is "" or "true")
+            {
+                throw new InvalidOperationException($"Invalid --frameworks '{entry}'. Expected <name>=false or solid=<path>.");
+            }
+
+            var name = entry[..index];
+            map[name] = value == "false"
+                ? NetPack.Config.FrameworkConfig.Off
+                : NetPack.Config.FrameworkConfig.For([.. map.GetValueOrDefault(name)?.Include ?? [], value]);
         }
 
         return map;
@@ -377,7 +405,7 @@ public class BundleCommand : ICommand
             splitChunks: splitChunks, hookModules: PresetArgs.Hooks, cssMode: ParseCssMode(Css), isWatching: Watch, provide: ParseKeyValues(Provide, "provide"),
             drop: ParseDrop(Drop),
             isOptimizing: Minify,
-            otherEntries: files.Skip(1), hydratable: Hydratable, output: Watch ? null : options);
+            otherEntries: files.Skip(1), hydratable: Hydratable, output: Watch ? null : options, frameworks: ParseFrameworks(Frameworks));
         var result = new DiskResultWriter(graph.Context, outdir);
 
         if (graph.Context.HasErrors)

@@ -17,6 +17,17 @@ export type Platform = "web" | "node" | "deno";
 export type PackagesMode = "bundle" | "external";
 export type LicenseMode = "skip" | "preamble" | "json" | "spdx";
 export type DropKind = "console" | "debugger";
+
+/** The frameworks that netpack recognizes. */
+export type Framework = "angular" | "astro" | "solid" | "svelte" | "vue";
+
+/**
+ * What to do differently for some of the frameworks: `false` turns one off, and `include`
+ * limits it to some files or folders of the project (only available for Solid).
+ */
+export type FrameworkOptions = Partial<Record<Exclude<Framework, "solid">, false>> & {
+  solid?: false | { include: string | string[] };
+};
 export type SourceMapMode = "linked" | "inline" | "external" | "none";
 export type CssMode = "auto" | "link" | "style" | "none" | "export";
 
@@ -118,6 +129,8 @@ export interface BundleOptions extends CommonOptions, BuildEvents, PresetOptions
   drop?: DropKind[];
   /** Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds. */
   hydratable?: boolean;
+  /** What to do differently for some of the frameworks, e.g. `{ angular: false, solid: { include: "src/solid/" } }`. */
+  frameworks?: FrameworkOptions;
   /** Per-extension loader overrides, e.g. `{ ".svg": "text" }`. */
   loader?: Record<string, string>;
   /** Naming template with `[name]`/`[hash]`, e.g. "[name]-[hash]". */
@@ -166,6 +179,8 @@ export interface ServeOptions extends CommonOptions, BuildEvents, PresetOptions 
   drop?: DropKind[];
   /** Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds. */
   hydratable?: boolean;
+  /** What to do differently for some of the frameworks, e.g. `{ angular: false, solid: { include: "src/solid/" } }`. */
+  frameworks?: FrameworkOptions;
   loader?: Record<string, string>;
   /** What the output has to run in, e.g. "es2020" or ["chrome100", "safari15"] (default "esnext"). */
   target?: string | string[];
@@ -194,6 +209,8 @@ export interface AnalyzeOptions extends CommonOptions, PresetOptions {
   drop?: DropKind[];
   /** Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds. */
   hydratable?: boolean;
+  /** What to do differently for some of the frameworks, e.g. `{ angular: false, solid: { include: "src/solid/" } }`. */
+  frameworks?: FrameworkOptions;
   /** How imported CSS is referenced (default "auto"). */
   css?: CssMode;
 }

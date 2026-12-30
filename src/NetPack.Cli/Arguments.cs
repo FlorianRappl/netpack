@@ -24,6 +24,7 @@ static class Arguments
         "provide",
         "globals",
         "loader",
+        "frameworks",
         "proxy",
         "conditions",
         "target",
@@ -38,6 +39,7 @@ static class Arguments
         "provide",
         "globals",
         "loader",
+        "frameworks",
         "proxy",
     };
 

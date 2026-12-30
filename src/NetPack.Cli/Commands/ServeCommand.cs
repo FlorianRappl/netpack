@@ -84,6 +84,9 @@ public class ServeCommand : ICommand
     [Option("hydratable", Default = false, HelpText = "Compile Solid components in a way that the page can take over what was rendered on the server. Required for both builds.")]
     public bool Hydratable { get; set; } = false;
 
+    [Option("frameworks", HelpText = "Change what belongs to a framework (angular, astro, solid, svelte, vue): --frameworks angular=false turns it off, --frameworks solid=src/solid/ limits it to some files (only solid).")]
+    public IEnumerable<string> Frameworks { get; set; } = [];
+
     [Option("drop", HelpText = "Leave something out of the output: console (all calls of console.*, including their arguments) and debugger (all such statements).")]
     public IEnumerable<string> Drop { get; set; } = [];
 
@@ -127,7 +130,7 @@ public class ServeCommand : ICommand
         var aliases = BundleCommand.ParseKeyValues(Alias, "alias");
         var loaders = BundleCommand.ParseKeyValues(Loader, "loader");
         Console.WriteLine("[netpack] Starting build ...");
-        using var graph = await Traverse.From(files[0], Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), target: BundleCommand.ParseTarget(Target), provide: BundleCommand.ParseKeyValues(Provide, "provide"), drop: BundleCommand.ParseDrop(Drop), isOptimizing: Minify, otherEntries: files.Skip(1), hydratable: Hydratable);
+        using var graph = await Traverse.From(files[0], Externals, Shared, _moduleIds, devServer: true, defines: defines, envVars: EnvLoader.LoadExpressions(Environment.CurrentDirectory), aliases: aliases, loaders: loaders, directoryFiles: _resolutionCache, buildCache: _buildCache, codegenCache: _codegenCache, renderCache: _renderCache, passContext: _passContext, splitChunks: BundleCommand.ParseSplitChunks(SplitChunksJson), hookModules: PresetArgs.Hooks, cssMode: BundleCommand.ParseCssMode(Css), target: BundleCommand.ParseTarget(Target), provide: BundleCommand.ParseKeyValues(Provide, "provide"), drop: BundleCommand.ParseDrop(Drop), isOptimizing: Minify, otherEntries: files.Skip(1), hydratable: Hydratable, frameworks: BundleCommand.ParseFrameworks(Frameworks));
         var compilation = new MemoryResultWriter(graph.Context);
 
         if (compilation.HasFailed)

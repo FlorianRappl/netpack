@@ -108,6 +108,7 @@ public static class Presets
             result.Provide ??= c.Provide;
             result.Drop ??= c.Drop;
             result.Hydratable ??= c.Hydratable;
+            result.Frameworks ??= c.Frameworks;
             result.Loader ??= c.Loader;
             result.EntryNames ??= c.EntryNames;
             result.PublicPath ??= c.PublicPath;
@@ -169,6 +170,7 @@ public static class Presets
             Provide = overrides.Provide ?? base_.Provide,
             Drop = overrides.Drop ?? base_.Drop,
             Hydratable = overrides.Hydratable ?? base_.Hydratable,
+            Frameworks = overrides.Frameworks ?? base_.Frameworks,
             Loader = overrides.Loader ?? base_.Loader,
             EntryNames = overrides.EntryNames ?? base_.EntryNames,
             PublicPath = overrides.PublicPath ?? base_.PublicPath,

@@ -2,16 +2,23 @@ namespace NetPack.Graph;
 
 using System.Text.Json;
 using NetPack.Json;
+using NetPack.Syntax;
 
 // Everything about Solid that needs the graph.
 public partial class Traverse
 {
-    private sealed class SolidFramework(Traverse graph) : Framework
+    private sealed class SolidFramework(Traverse graph, IReadOnlyList<string>? include) : Framework
     {
+        // What belongs to Solid, or null if this is the only meaning of JSX in the project.
+        private IReadOnlyList<GlobPattern>? _patterns;
+
+        public override string Name => "solid";
+
         public override async Task Setup(string? packageRoot, TsConfigOptions tsConfig, bool isDevelopment)
         {
             var context = graph._context;
-            context.UseSolid = await FindRuntime(packageRoot);
+            _patterns = include?.SelectMany(ParsePath).ToList();
+            context.UseSolid = _patterns is not null || await FindRuntime(packageRoot);
 
             if (!context.UseSolid)
             {
@@ -31,7 +38,44 @@ public partial class Traverse
 
         // Solid's JSX is not a `createElement`-style factory call, so netpack's own
         // JSX lowering must not run on it.
-        public override bool CanTransform(Node current, string content) => graph._context.UseSolid && IsJsxFile(current);
+        public override bool CanTransform(Node current, string content) => graph._context.UseSolid && IsJsxFile(current) && IsIncluded(current);
+
+        // A package only has JSX if it is made for Solid, since that is what the condition
+        // is for. All others come with code that already runs.
+        private bool IsIncluded(Node current)
+            => _patterns is null || current.IsInPackage || _patterns.Any(m => m.IsMatch(current.FileName));
+
+        /// <summary>Turns a path of the options into patterns. A folder stands for all files
+        /// in it, and nobody has to say that it is one.</summary>
+        private IEnumerable<GlobPattern> ParsePath(string path)
+        {
+            var root = graph._context.Root;
+            var name = (Path.IsPathRooted(path) ? Path.GetRelativePath(root, path) : path).Replace('\\', '/').TrimEnd('/');
+
+            while (name.StartsWith("./", StringComparison.Ordinal))
+            {
+                name = name[2..].TrimStart('/');
+            }
+
+            name = name is "" or "." ? "**" : name;
+            var text = name.StartsWith("../", StringComparison.Ordinal) ? name : $"./{name}";
+            var file = name.StartsWith('!') ? null : GlobPattern.Parse(text, root, root, withHidden: true);
+            var folder = file is null || name.EndsWith("**", StringComparison.Ordinal) ? file : GlobPattern.Parse($"{text}/**", root, root, withHidden: true);
+
+            if (file is null || folder is null)
+            {
+                throw new InvalidOperationException($"The path '{path}' for the framework 'solid' is not valid.");
+            }
+
+            if (!Directory.Exists(folder.Directory) && !File.Exists(folder.Directory))
+            {
+                // Otherwise the components would silently be taken for those of React.
+                var missing = $"The path '{path}' for the framework 'solid' does not exist in '{root}'.";
+                graph.Report(new BuildMessage(DiagnosticSeverity.Warning, missing), missing);
+            }
+
+            return [file, folder];
+        }
 
         public override bool IsOpaque => true;
 

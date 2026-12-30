@@ -35,6 +35,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Astro: named slots, the global `Astro`, `<style>`, and directives such as `class:list`, `set:html`, and `define:vars` (#49).
 - `bundle --outfile` chooses the file for a script or stylesheet, instead of a directory. In the library this is `Bundler.WriteToFileAsync` (#42).
 - Angular 17 and later: components with `templateUrl`, `styleUrl`, and `styleUrls` (including Sass and LESS), dependency injection, and signal-based inputs, for the JIT compiler of Angular. This requires `@angular/compiler` and `@angular/compiler-cli`. AoT is not supported.
+- `--frameworks` (or `frameworks` in a preset) turns the support for a framework off, e.g. `angular=false`, or limits Solid to some files, e.g. `solid=src/solid/`, so that it can be used next to React.
 
 ### Changed
 

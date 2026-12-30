@@ -10,6 +10,8 @@ public partial class Traverse
 {
     private sealed class VueFramework(Traverse graph) : Framework
     {
+        public override string Name => "vue";
+
         public override string Extension => ".vue";
 
         /// <summary>

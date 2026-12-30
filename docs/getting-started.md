@@ -111,6 +111,7 @@ npx netpack bundle src/index.html
 | `--globals <name>=<global>` | — | Repeatable. The global variable in which a UMD bundle finds an external, e.g. `react=React`. |
 | `--drop <what>` | — | Repeatable. Leave `console` calls or `debugger` statements out of the output. See [Drop](./other-features.md#drop---drop). |
 | `--hydratable` | off | Compile Solid components so that the page can take over the markup of the server. See [Hydration](./solid.md#hydration---hydratable). |
+| `--frameworks <name>=<value>` | — | Repeatable. Turn the support for a framework off (`angular=false`), or limit Solid to some files (`solid=src/solid/`). See [Frameworks](./configuration.md#frameworks). |
 | `--external <name>` | — | Repeatable. Don't bundle this import; leave it as a real `import` for the browser/import map to resolve. |
 | `--shared <name>` | — | Repeatable. Like `--external`, but also builds the dependency as its own output chunk and wires it into an import map. See [Import maps & externals](./importmaps-and-externals.md). |
 
@@ -128,8 +129,8 @@ browser over a small SSE-based client:
 - if a module was added/removed, or something non-JS changed, it falls back
   to a full page reload.
 
-Accepts `--minify`, `--external`, `--shared`, `--target`, `--drop`, `--hydratable` and `--banner` from
-`bundle`, as well as:
+Accepts `--minify`, `--external`, `--shared`, `--target`, `--drop`, `--hydratable`, `--frameworks` and
+`--banner` from `bundle`, as well as:
 
 - `--host`, `--certfile`, `--keyfile`: see [Other devices and HTTPS](#other-devices-and-https)
 - `--port`: the port of the server (default `1234`)

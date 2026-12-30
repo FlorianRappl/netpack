@@ -35,6 +35,7 @@ static class PresetArgs
             "outfile",
             "drop",
             "hydratable",
+            "frameworks",
         },
         ["serve"] = new(StringComparer.Ordinal)
         {
@@ -55,6 +56,7 @@ static class PresetArgs
             "host", "certfile", "keyfile",
             "drop",
             "hydratable",
+            "frameworks",
         },
         ["preview"] = new(StringComparer.Ordinal)
         {
@@ -66,6 +68,7 @@ static class PresetArgs
             "external", "shared", "target", "banner", "licenses", "css", "port",
             "drop",
             "hydratable",
+            "frameworks",
         },
     };
 
@@ -327,6 +330,7 @@ static class PresetArgs
         if (o.Provide is { Count: > 0 }) yield return ("provide", Pairs("--provide", o.Provide));
         if (o.Globals is { Count: > 0 }) yield return ("globals", Pairs("--globals", o.Globals));
         if (o.Loader is { Count: > 0 }) yield return ("loader", Pairs("--loader", o.Loader));
+        if (o.Frameworks is { Count: > 0 }) yield return ("frameworks", Repeat("--frameworks", o.Frameworks.SelectMany(m => (m.Value.Include ?? ["false"]).Select(n => $"{m.Key}={n}"))));
         if (o.Proxy is { Count: > 0 }) yield return ("proxy", Pairs("--proxy", o.Proxy));
     }
 

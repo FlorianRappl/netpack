@@ -110,6 +110,7 @@ The keys mirror the CLI flags (camelCase where the flag is hyphenated):
 | `provide` | object |
 | `drop` | array |
 | `hydratable` | `true` or `false` |
+| `frameworks` | object (see [Frameworks](#frameworks)) |
 | `loader` | object |
 | `proxy` | object |
 | `entryNames` | text |
@@ -150,6 +151,36 @@ hooks merge across a preset chain.
 Presets are part of `NetPack.Core` (`NetPack.Config.Presets`), so a managed host
 can resolve the same files and read the merged options and hook list without the
 CLI. See [.NET libraries](./dotnet-libraries.md).
+
+## Frameworks
+
+netpack recognizes what belongs to Angular, Astro, Solid, Svelte, and Vue on its own, so
+usually there is nothing to configure. Use `frameworks` where that is not what you want:
+
+```jsonc
+// netpack.json
+{
+  "frameworks": {
+    "angular": false,
+    "solid": { "include": "src/solid/" }
+  }
+}
+```
+
+On the command line this is `--frameworks angular=false --frameworks solid=src/solid/`.
+
+- **`false`** turns a framework off, whatever the project looks like. It is available for
+  `angular`, `astro`, `solid`, `svelte`, and `vue`. A component such as `App.vue` is an error
+  then, unless there is a [loader](./other-features.md) for its extension.
+- **`include`** is only available for `solid`, as JSX does not tell what it is made for. The
+  files that are listed are compiled by Solid, even if `react` is installed, too. All others
+  are not. See [Solid next to React](./solid.md#solid-next-to-react).
+
+`include` is a path or an array of paths, relative to the folder of the `package.json`. It can
+be a folder, a file, or a pattern such as `src/**/*.solid.tsx`. On the command line, repeat the
+option to have more than one.
+
+Like any other option, the `frameworks` of one preset replace those of the presets it refers to.
 
 ## splitChunks
 

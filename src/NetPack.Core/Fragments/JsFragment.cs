@@ -41,6 +41,12 @@ public class JsFragment(GraphNode root, SourceFile ast, IDictionary<Node, GraphN
     public string? ContentHash { get; set; }
 
     /// <summary>
+    /// True when a framework already compiled the JSX of the module, i.e. its components are
+    /// not those of React.
+    /// </summary>
+    public bool IsOpaque { get; set; }
+
+    /// <summary>
     /// True when the module contains a <c>require(&lt;expr&gt;)</c> that is left in place,
     /// as its argument is not a constant specifier or refers to something that was not
     /// found. The entry bundle uses this to decide whether its runtime needs a
@@ -97,6 +103,7 @@ public class JsFragment(GraphNode root, SourceFile ast, IDictionary<Node, GraphN
             JsxFactory = JsxFactory,
             JsxFragmentFactory = JsxFragmentFactory,
             ContentHash = ContentHash,
+            IsOpaque = IsOpaque,
             HasDynamicRequire = HasDynamicRequire,
             IsJson = IsJson,
             HasTopLevelAwait = HasTopLevelAwait,

@@ -10,6 +10,8 @@ public partial class Traverse
 {
     private sealed class AngularFramework(Traverse graph) : Framework
     {
+        public override string Name => "angular";
+
         // These are always the ones of TypeScript, even if the project does not mention it.
         private DecoratorOptions _decorators;
 

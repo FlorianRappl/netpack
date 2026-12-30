@@ -124,7 +124,8 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// official transform (<c>babel-preset-solid</c>) over the Node bridge instead
     /// of netpack's <c>createElement</c>-style lowering — Solid's JSX is a
     /// fine-grained DOM/reactivity compilation, not a factory call. Selected when
-    /// <c>solid-js</c> is a dependency and <c>react</c> is not.
+    /// <c>solid-js</c> is a dependency and <c>react</c> is not, or if the project says which
+    /// files belong to Solid. In that case the other ones are not affected.
     /// </summary>
     public bool UseSolid { get; set; }
 

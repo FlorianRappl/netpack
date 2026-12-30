@@ -50,6 +50,27 @@ Because netpack's own `createElement` JSX lowering never runs in Solid mode, the
 is no `React`/`Preact` auto-import and no factory retargeting; the whole JSX story
 is handed to Solid's compiler.
 
+## Solid next to React
+
+JSX does not tell whether it is meant for Solid or React. If both are installed React wins,
+unless you name the files that belong to Solid in a [preset](./configuration.md#frameworks):
+
+```jsonc
+// netpack.json
+{
+  "frameworks": {
+    "solid": { "include": "src/solid/" }
+  }
+}
+```
+
+The JSX in this folder is compiled by Solid, and the one in all other folders is for React (or
+Preact). This also works for `serve`, where each of them takes care of its own components.
+`"solid": false` is the opposite, i.e. Solid does not get any file.
+
+- JSX in packages always belongs to Solid then, since React libraries come without any.
+- It is not possible for the pages of an [Astro](./astro.md) site.
+
 ## Rendering on the server
 
 With `--platform node` (or `deno`) the components are compiled to code that yields HTML,
@@ -132,8 +153,8 @@ components are compiled for the same target as yours. In addition `serve` uses t
   the project (`@babel/preset-typescript` too, if you use `.tsx`). Like Svelte,
   this is a Node round-trip — the compiler *is* the framework.
 - **Detection is by dependency.** Solid mode turns on when `solid-js` is present
-  and `react` is not. A project that needs both React and Solid at once isn't
-  supported; React wins.
+  and `react` is not. If a project needs both, it has to say
+  [which files belong to Solid](#solid-next-to-react).
 - **Applies to `.jsx`/`.tsx`.** Only these extensions are routed through the Solid
   transform; plain `.js`/`.ts` files are bundled as-is.
 - **Solid 1.** Solid 2 moved the runtime to another package and is not supported yet.

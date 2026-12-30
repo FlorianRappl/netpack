@@ -527,8 +527,9 @@ public sealed partial class JsBundle(BundlerContext context, GraphNode root, Bun
             MaybeDefineDirname(node, body);
 
             // React Fast Refresh: instrument user component modules so their
-            // component registrations and accept boundary are in place.
-            if (_reloading && _bundle._context.ReactRefresh && !node.FileName.Contains("node_modules"))
+            // component registrations and accept boundary are in place. Components of Solid
+            // look the same, but take care of that themselves.
+            if (_reloading && _bundle._context.ReactRefresh && !_current.IsOpaque && !node.FileName.Contains("node_modules"))
             {
                 body = ReactRefresh.Instrument(body, GetId(node), _moduleName, _exportsName);
             }

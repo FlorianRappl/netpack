@@ -82,6 +82,10 @@ public sealed record BundleOptions
     /// rendered on the server (<c>--hydratable</c>). Required for both builds.</summary>
     public bool Hydratable { get; init; }
 
+    /// <summary>What to do differently for some of the frameworks (<c>--frameworks</c>), e.g.
+    /// <c>["angular"] = FrameworkConfig.Off</c>. By default netpack recognizes them.</summary>
+    public IReadOnlyDictionary<string, Config.FrameworkConfig>? Frameworks { get; init; }
+
     /// <summary>Per-extension loader overrides (<c>--loader</c>).</summary>
     public IReadOnlyDictionary<string, string>? Loader { get; init; }
 
@@ -158,7 +162,8 @@ public static class Bundler
         drop: options.Drop,
         isOptimizing: options.Minify,
         otherEntries: entryPaths.Skip(1),
-        hydratable: options.Hydratable);
+        hydratable: options.Hydratable,
+        frameworks: options.Frameworks);
 
     /// <summary>Bundles the project and returns every emitted file in memory. Check
     /// <see cref="BundleResult.Success"/> before making use of them.</summary>

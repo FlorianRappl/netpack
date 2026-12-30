@@ -24,6 +24,12 @@ public partial class Traverse
     /// </summary>
     private static async Task<Traverse> BuildSite(BuildSettings settings, string pages)
     {
+        if (settings.Frameworks.GetValueOrDefault("solid")?.Include is not null)
+        {
+            // Nothing tells the components apart, they are just functions.
+            throw new InvalidOperationException("There can only be one meaning of JSX in an Astro site, so the framework 'solid' cannot be limited to some files.");
+        }
+
         var mode = GetMode(settings.DevServer, settings.Mode);
         using var site = new AstroSite(pages, FindRoot(pages) ?? Path.GetDirectoryName(pages)!, settings.IsQuiet);
         var server = new BuildSettings([])
@@ -40,6 +46,7 @@ public partial class Traverse
             IsQuiet = settings.IsQuiet,
             Provide = settings.Provide,
             IsHydratable = true,
+            Frameworks = settings.Frameworks,
         };
 
         await Configure(site, server, IsDevelopment(settings.DevServer, settings.Mode));
@@ -186,7 +193,7 @@ public partial class Traverse
     {
         foreach (var (name, package) in new[] { ("svelte", "svelte/server"), ("vue", "vue/server-renderer") })
         {
-            if (await ResolveFromNodeModules(_context.Root, package) is not null)
+            if (_frameworks.Any(m => m.Name == name) && await ResolveFromNodeModules(_context.Root, package) is not null)
             {
                 yield return name;
             }
@@ -496,6 +503,8 @@ public partial class Traverse
 
     private sealed class AstroFramework(Traverse graph) : Framework
     {
+        public override string Name => "astro";
+
         public override string Extension => ".astro";
 
         /// <summary>

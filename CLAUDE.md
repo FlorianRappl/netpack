@@ -106,6 +106,7 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
   components (by `Extension`), and `ProcessJavaScriptCore` for scripts. There, `Transform` runs
   in every build before the caches are asked (e.g. Solid for `.jsx`/`.tsx` when `solid-js` is
   detected and `react` isn't), and `Compile` only if the script changed (Angular).
+  The option `frameworks` (`Config/FrameworkConfig.cs`) turns one off, or limits Solid to files.
 
 ## Conventions & gotchas (important)
 

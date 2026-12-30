@@ -47,6 +47,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
     private int _nextPostOrderIndex;
     private AstroPass? _pass;
     private Framework[] _frameworks = [];
+    private Framework[] _disabledFrameworks = [];
 
     /// <summary>
     /// Runs one of the compilers that need Node. The details of a failure are printed over
@@ -121,7 +122,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
 
     public static Task<Traverse> From(string path) => From(path, [], []);
 
-    public static Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false, OutputOptions? output = null)
+    public static Task<Traverse> From(string path, IEnumerable<string> externals, IEnumerable<string> shared, ModuleIdMap? moduleIds = null, bool devServer = false, Platform platform = Platform.Web, IReadOnlyDictionary<string, string>? defines = null, IReadOnlyDictionary<string, string>? aliases = null, IReadOnlyDictionary<string, string>? loaders = null, IEnumerable<string>? conditions = null, bool externalPackages = false, string? mode = null, IReadOnlyDictionary<string, string>? envVars = null, DirectoryListingCache? directoryFiles = null, BuildCache? buildCache = null, CodegenCache? codegenCache = null, RenderCache? renderCache = null, PassContext? passContext = null, BuildSnapshot? snapshot = null, NetPack.Config.SplitChunksConfig? splitChunks = null, IReadOnlyDictionary<string, IReadOnlyList<NetPack.Plugins.HookBinding>>? hookModules = null, CssMode cssMode = CssMode.Auto, bool quiet = false, bool isWatching = false, SyntaxTarget? target = null, IReadOnlyDictionary<string, string>? provide = null, DropKinds drop = DropKinds.None, bool isOptimizing = false, IEnumerable<string>? otherEntries = null, bool hydratable = false, OutputOptions? output = null, IReadOnlyDictionary<string, NetPack.Config.FrameworkConfig>? frameworks = null)
     {
         var settings = new BuildSettings([path, .. otherEntries ?? []])
         {
@@ -154,8 +155,10 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             IsOptimizing = isOptimizing,
             IsHydratable = hydratable,
             Output = output,
+            Frameworks = NetPack.Config.FrameworkConfig.Check(frameworks),
         };
-        return AstroSite.FindPages(settings.Entries) is { } pages ? BuildSite(settings, pages) : Build(settings);
+        var isAstroOff = settings.Frameworks.ContainsKey("astro");
+        return !isAstroOff && AstroSite.FindPages(settings.Entries) is { } pages ? BuildSite(settings, pages) : Build(settings);
     }
 
     /// <summary>The parameters of <c>From</c>. A site consists of several builds, which have
@@ -190,6 +193,9 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         public DropKinds Drop { get; init; }
         public bool IsOptimizing { get; init; }
         public bool IsHydratable { get; init; }
+
+        /// <summary>What to do differently for some of the frameworks.</summary>
+        public IReadOnlyDictionary<string, NetPack.Config.FrameworkConfig> Frameworks { get; init; } = new Dictionary<string, NetPack.Config.FrameworkConfig>();
 
         /// <summary>What the result is going to be written with, if that is known already.</summary>
         public OutputOptions? Output { get; init; }
@@ -253,7 +259,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         }
 
         traverse.Context.IsHydratable = settings.IsHydratable;
-        traverse._frameworks = CreateFrameworks(traverse);
+        traverse.SetFrameworks(settings.Frameworks);
 
         foreach (var framework in traverse._frameworks)
         {
@@ -2914,6 +2920,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
 
         var fragment = cachedFragment ?? await ParseJsModule(bundle, current, script.Code, contentHash, script.Decorators, script.IsValid);
         fragment.ContentHash = contentHash;
+        fragment.IsOpaque = isOpaque;
         current.ContentHash = contentHash;
         _context.JsFragments.TryAdd(current, fragment);
 
@@ -2928,11 +2935,11 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
     }
 
     // Besides the content it is only the compile-time constants, the provided globals, the way how JSX is
-    // turned into code, and what gets dropped or removed as dead code, that affect parsing.
+    // turned into code, what gets dropped or removed as dead code, and which frameworks are off, that affect parsing.
     // Platform, format, loaders, and conditions affect graph resolution, not the AST —
     // so they are not part of the key.
     private string ComputeContentHash(string filePath, string content)
-        => Hash.OfContent(filePath, content, $"{_constants.GetKey(content)}{_provided.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}{(_isOptimizing ? "?min" : "")}\0{(int)_drop}");
+        => Hash.OfContent(filePath, content, $"{_constants.GetKey(content)}{_provided.GetKey(content)}\0{_context.JsxImportSource}{(_context.UsesJsxDevRuntime ? "?dev" : "")}{_context.Decorators.GetHashKey()}{(int)_context.Target.Missing}{(_isOptimizing ? "?min" : "")}\0{(int)_drop}{string.Concat(_disabledFrameworks.Select(m => $"-{m.Name}"))}");
 
     /// <summary>
     /// Decodes a source file the way a <see cref="StreamReader"/> does — UTF-8 unless
@@ -3333,6 +3340,15 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         if (loader is not null)
         {
             await ProcessWithLoader(loader, node, bytes, bundle);
+            return node;
+        }
+
+        if (Array.Find(_disabledFrameworks, m => m.Extension == node.Extension) is { } disabled)
+        {
+            // It would be taken for JavaScript.
+            var text = $"'{node.FileName}' cannot be used, as the framework '{disabled.Name}' is turned off. Use a loader for '{node.Extension}' to handle such files in another way.";
+            Report(new BuildMessage(DiagnosticSeverity.Error, text, node.FileName), text);
+            await ProcessInlineModule(node, bytes, "{}", bundle);
             return node;
         }
 
