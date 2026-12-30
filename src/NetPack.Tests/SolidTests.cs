@@ -82,6 +82,32 @@ public class SolidTests
         Assert.False(graph.Context.SolidRefresh);
     }
 
+    [Fact]
+    public async Task Scripts_without_jsx_are_not_parsed_again()
+    {
+        using var project = new TestProject(
+            ("package.json", """{"dependencies":{"solid-js":"*"}}"""),
+            ("main.js", "import { a } from './a'; import { b } from 'library'; console.log(a, b);"),
+            ("a.ts", "export const a: number = 1;"),
+            ("node_modules/library/package.json", """{"name":"library","main":"index.js"}"""),
+            ("node_modules/library/index.js", "export const b = 2;"));
+        var cache = new BuildCache();
+
+        using (await Traverse.From(project.PathOf("main.js"), [], [], buildCache: cache))
+        {
+            Assert.Equal(0, cache.Hits);
+        }
+
+        cache.ResetCounters();
+        project.Edit("a.ts", "export const a: number = 3;");
+        using var graph = await Traverse.From(project.PathOf("main.js"), [], [], buildCache: cache);
+
+        Assert.True(graph.Context.UseSolid);
+        // Only what was changed.
+        Assert.Equal((2, 1), (cache.Hits, cache.Misses));
+        Assert.Contains("= 3", graph.Context.JsFragments.Single(m => Path.GetFileName(m.Key.FileName) == "a.ts").Value.Ast.Source);
+    }
+
     /// <summary>With the real compiler.</summary>
     [Trait("Category", "Corpus")]
     public class Compiled

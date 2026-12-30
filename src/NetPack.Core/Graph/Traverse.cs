@@ -3298,7 +3298,9 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         // (babel-preset-solid) into fine-grained DOM/reactivity code before parsing —
         // Solid's JSX is not a `createElement`-style factory call, so netpack's own
         // JSX lowering must not run on it.
-        if (_context.UseSolid && IsJsxFile(current))
+        var isSolid = _context.UseSolid && IsJsxFile(current);
+
+        if (isSolid)
         {
             newContent = await CompileSolid(newContent, current);
         }
@@ -3316,8 +3318,9 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         }
 
         // Compute content hash for parse and codegen caches.
-        // Solid-compiled files bypass both (their output is opaque).
-        var wantHash = (_buildCache is not null || _context.CodegenCache is not null) && !_context.UseSolid;
+        // Solid-compiled files bypass both (their output is opaque), but not the other
+        // modules of such a project.
+        var wantHash = (_buildCache is not null || _context.CodegenCache is not null) && !isSolid;
         var contentHash = wantHash
             ? ComputeContentHash(current.FileName, newContent)
             : null;
