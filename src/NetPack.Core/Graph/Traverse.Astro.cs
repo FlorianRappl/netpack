@@ -494,75 +494,79 @@ public partial class Traverse
 
     // -- components ----------------------------------------------------------------
 
-    /// <summary>
-    /// Compiles a component to a JavaScript module, see <see cref="AstroSfc"/>. As part of a
-    /// site its styles and scripts end up in files. Otherwise the component writes the
-    /// styles by itself, and there is nobody to take care of the scripts.
-    /// </summary>
-    private async Task ProcessAstro(Node current, byte[] bytes, Bundle bundle)
+    private sealed class AstroFramework(Traverse graph) : Framework
     {
-        var text = DecodeText(bytes);
-        var relative = Path.GetRelativePath(_context.Root, current.FileName).Replace('\\', '/');
-        var isSite = _pass is { Kind: AstroPassKind.Server };
-        var source = "export default () => \"\";";
+        public override string Extension => ".astro";
 
-        try
+        /// <summary>
+        /// Compiles a component to a JavaScript module, see <see cref="AstroSfc"/>. As part of a
+        /// site its styles and scripts end up in files. Otherwise the component writes the
+        /// styles by itself, and there is nobody to take care of the scripts.
+        /// </summary>
+        public override async Task<string> CompileComponent(Node current, string text)
         {
-            var module = AstroSfc.Compile(text, current.FileName, relative, isSite ? _pass!.Site.CreateHost(current.FileName) : null);
-            source = module.Code;
+            var relative = Path.GetRelativePath(graph._context.Root, current.FileName).Replace('\\', '/');
+            var isSite = graph._pass is { Kind: AstroPassKind.Server };
+            var source = "export default () => \"\";";
 
-            foreach (var warning in module.Warnings)
+            try
             {
-                ReportAstro(current, text, DiagnosticSeverity.Warning, warning.Message, warning.Offset);
+                var module = AstroSfc.Compile(text, current.FileName, relative, isSite ? graph._pass!.Site.CreateHost(current.FileName) : null);
+                source = module.Code;
+
+                foreach (var warning in module.Warnings)
+                {
+                    ReportSfc(current, text, DiagnosticSeverity.Warning, warning.Message, warning.Offset);
+                }
+
+                if (module.Styles.Count > 0)
+                {
+                    graph._componentStyles[current] = await CreateStyles(current, module.Styles, AstroSfc.GetScope(relative));
+                    // Those of the imported components come first.
+                    source += isSite ? $"import \"{ComponentStyles}\";\n" : $"import {{ styles as {AstroSfc.InlineStyles} }} from \"{ComponentStyles}\";\n";
+                }
+            }
+            catch (AstroException ex)
+            {
+                ReportSfc(current, text, DiagnosticSeverity.Error, ex.Message, ex.Offset);
             }
 
-            if (module.Styles.Count > 0)
-            {
-                _componentStyles[current] = await CreateAstroStyles(current, module.Styles, AstroSfc.GetScope(relative));
-                // Those of the imported components come first.
-                source += isSite ? $"import \"{ComponentStyles}\";\n" : $"import {{ styles as {AstroSfc.InlineStyles} }} from \"{ComponentStyles}\";\n";
-            }
-        }
-        catch (AstroException ex)
-        {
-            ReportAstro(current, text, DiagnosticSeverity.Error, ex.Message, ex.Offset);
+            return source;
         }
 
-        _context.JsFragments.TryAdd(current, await ParseJsModule(bundle, current, source));
-    }
-
-    private async Task<string> CreateAstroStyles(Node current, IReadOnlyList<AstroStyle> styles, string scope)
-    {
-        var sb = new StringBuilder();
-
-        foreach (var style in styles)
+        private async Task<string> CreateStyles(Node current, IReadOnlyList<AstroStyle> styles, string scope)
         {
-            var isKnown = style.Language switch
-            {
-                "scss" or "sass" => _context.Features.HasFlag(FeatureFlags.Sass),
-                "less" => _context.Features.HasFlag(FeatureFlags.Less),
-                null or "" or "css" or "postcss" or "pcss" => true,
-                _ => false,
-            };
+            var sb = new StringBuilder();
 
-            if (!isKnown)
+            foreach (var style in styles)
             {
-                var text = $"The language '{style.Language}' of a <style> is not supported, or its package is not installed.";
-                Report(new BuildMessage(DiagnosticSeverity.Error, text, current.FileName), $"{current.FileName}: {text}");
-                continue;
+                var isKnown = style.Language switch
+                {
+                    "scss" or "sass" => graph._context.Features.HasFlag(FeatureFlags.Sass),
+                    "less" => graph._context.Features.HasFlag(FeatureFlags.Less),
+                    null or "" or "css" or "postcss" or "pcss" => true,
+                    _ => false,
+                };
+
+                if (!isKnown)
+                {
+                    var text = $"The language '{style.Language}' of a <style> is not supported, or its package is not installed.";
+                    graph.Report(new BuildMessage(DiagnosticSeverity.Error, text, current.FileName), $"{current.FileName}: {text}");
+                    continue;
+                }
+
+                var css = await graph.PreprocessComponentStyle(style.Content, current.FileName, style.Language);
+                sb.Append(style.IsGlobal ? css : AstroStyles.Scope(css, scope)).Append('\n');
             }
 
-            var css = await PreprocessVueStyle(style.Content, current.FileName, style.Language);
-            sb.Append(style.IsGlobal ? css : AstroStyles.Scope(css, scope)).Append('\n');
+            return sb.ToString();
         }
 
-        return sb.ToString();
-    }
-
-    private void ReportAstro(Node current, string text, DiagnosticSeverity severity, string message, int offset)
-    {
-        var before = text.AsSpan(0, Math.Clamp(offset, 0, text.Length));
-        var entry = new BuildMessage(severity, message, current.FileName, before.Count('\n') + 1, before.Length - before.LastIndexOf('\n'));
-        Report(entry, entry.ToString());
+        private void ReportSfc(Node current, string text, DiagnosticSeverity severity, string message, int offset)
+        {
+            var before = text.AsSpan(0, Math.Clamp(offset, 0, text.Length));
+            var entry = new BuildMessage(severity, message, current.FileName, before.Count('\n') + 1, before.Length - before.LastIndexOf('\n'));
+            graph.Report(entry, entry.ToString());
+        }
     }
 }

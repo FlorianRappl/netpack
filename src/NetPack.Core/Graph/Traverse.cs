@@ -46,6 +46,7 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
     private OutputOptions? _output;
     private int _nextPostOrderIndex;
     private AstroPass? _pass;
+    private Framework[] _frameworks = [];
 
     /// <summary>
     /// Runs one of the compilers that need Node. The details of a failure are printed over
@@ -243,7 +244,6 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         // The other one does not exist in the production build of React.
         traverse.Context.UsesJsxDevRuntime = tsConfig.Jsx == "react-jsxdev" && IsDevelopment(isDevServer, mode);
         traverse.Context.Decorators = new(tsConfig.HasLegacyDecorators, tsConfig.HasDecoratorMetadata, tsConfig is { HasLegacyDecorators: true, DefinesFields: false });
-        traverse.Context.AngularDecorators = new(true, tsConfig.HasDecoratorMetadata, !tsConfig.HasDefinedFields(hasLegacyDecorators: true));
 
         if (settings.Pass is not null && traverse.Context.JsxImportSource is null && tsConfig is { JsxFactory: null, Jsx: null or "preserve" })
         {
@@ -252,26 +252,12 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
                 ?? (await traverse.ResolveFromNodeModules(traverse.Context.Root, "react/jsx-runtime") is not null ? "react" : null);
         }
 
-        traverse.Context.UseSolid = await FindSolidRuntime(packageRoot);
         traverse.Context.IsHydratable = settings.IsHydratable;
+        traverse._frameworks = CreateFrameworks(traverse);
 
-        if (traverse.Context.UseSolid)
+        foreach (var framework in traverse._frameworks)
         {
-            traverse._njs.EnsureStarted();
-
-            // Libraries provide their components as JSX for this condition, as only the
-            // application knows what they have to be compiled for. During development there
-            // is another build of Solid, which solid-refresh depends on.
-            var isDevelopment = isDevServer && IsDevelopment(isDevServer, mode);
-            traverse.Context.UserConditions = [.. traverse.Context.UserConditions, "solid", .. isDevelopment ? new[] { "development" } : []];
-            traverse.Context.SolidRefresh = isDevelopment && traverse.Context.Platform.HasDocument
-                && await traverse.ResolveFromNodeModules(traverse.Context.Root, "solid-refresh") is not null;
-        }
-
-        if (!IsDevelopment(isDevServer, mode) && await traverse.ResolveFromNodeModules(traverse.Context.Root, AngularScripts.Runtime) is not null)
-        {
-            // The Angular CLI does the same: there are no checks that only help to find mistakes.
-            traverse.SetDefines(AngularScripts.AddDefines(traverse.Context.Defines));
+            await framework.Setup(packageRoot, tsConfig, IsDevelopment(isDevServer, mode));
         }
 
         // Resolve the CSS output mode: `auto` picks link for an HTML entry, none
@@ -1061,51 +1047,6 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
                 && depObj.ValueKind == JsonValueKind.Object
                 && depObj.TryGetProperty(name, out _);
         }
-    }
-
-    /// <summary>
-    /// Detects whether the project targets Solid.js: <c>solid-js</c> is a
-    /// dependency and <c>react</c> is not. In that case JSX files are compiled
-    /// with Solid's official transform (<c>babel-preset-solid</c>) over the Node
-    /// bridge rather than netpack's <c>createElement</c> lowering.
-    /// </summary>
-    private static async Task<bool> FindSolidRuntime(string? root)
-    {
-        if (root is null)
-        {
-            return false;
-        }
-
-        var packageJsonPath = Path.Combine(root, "package.json");
-
-        if (!File.Exists(packageJsonPath))
-        {
-            return false;
-        }
-
-        try
-        {
-            using var packageJson = File.OpenRead(packageJsonPath);
-            using var jsonDoc = await JsonDocument.ParseAsync(packageJson);
-            var jsonObj = jsonDoc.RootElement;
-
-            return HasDependency(jsonObj, "solid-js") && !HasDependency(jsonObj, "react");
-        }
-        catch
-        {
-            return false;
-        }
-
-        static bool HasDependency(JsonElement rootElement, string name)
-            => Has(rootElement, "dependencies", name)
-                || Has(rootElement, "devDependencies", name)
-                || Has(rootElement, "peerDependencies", name)
-                || Has(rootElement, "optionalDependencies", name);
-
-        static bool Has(JsonElement rootElement, string section, string name)
-            => rootElement.TryGetProperty(section, out var depObj)
-                && depObj.ValueKind == JsonValueKind.Object
-                && depObj.TryGetProperty(name, out _);
     }
 
     /// <summary>
@@ -1915,10 +1856,12 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-syntax.js", SyntaxHelpers.Code);
         }
 
-        if (name == AngularScripts.CompilerName)
+        foreach (var framework in _frameworks)
         {
-            // Not from the package that needs it, which may not be able to see it.
-            return await AddHelpers(bundle ?? parent.Host!, parent, name, "netpack-angular.js", AngularScripts.CompilerCode);
+            if (framework.FindModule(name) is { } module)
+            {
+                return await AddHelpers(bundle ?? parent.Host!, parent, name, module.FileName, module.Code);
+            }
         }
 
         if (AstroResources.Find(name, _pass is not null) is { } resource)
@@ -2429,372 +2372,6 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         _context.CssFragments.TryAdd(current, fragment);
     }
 
-    /// <summary>
-    /// Compiles a Svelte component (.svelte) by handing it to the Svelte compiler
-    /// over the Node bridge (<see cref="NodeJs"/>) — the same IPC used for Sass /
-    /// LESS / PostCSS. Before that the preprocessors of the project are applied, if there
-    /// are any, and types are removed. The compiler emits an ES module that imports Svelte's
-    /// runtime (bundled normally), so the result is parsed like any other JavaScript module.
-    /// Requires <c>svelte</c> to be installed in the project.
-    /// </summary>
-    private async Task ProcessSvelte(Node current, byte[] bytes, Bundle bundle)
-    {
-        string? content = DecodeText(bytes);
-        var config = FindSvelteConfig();
-
-        if (config is not null)
-        {
-            _context.WatchedFiles.TryAdd(config, true);
-            content = (await RunSvelte("svelte-preprocess", current, content, config))?.Js;
-        }
-
-        // The styles are part of the script, unless somebody asks for files. If the
-        // preprocessors failed that has been reported, and there is nothing to compile.
-        var css = _context.HasDefaultCss && _pass is null ? "injected" : "external";
-        var result = content is null ? null : await RunSvelte("svelte", current, SvelteScripts.EraseTypes(content), GetSvelteTarget(current), css, config ?? "");
-        var source = result?.Js ?? "";
-
-        if (!string.IsNullOrWhiteSpace(result?.Css))
-        {
-            _componentStyles[current] = result.Css;
-            source = $"import \"{ComponentStyles}\";\n{source}";
-        }
-
-        if (_pass is { Kind: AstroPassKind.Server })
-        {
-            source = MarkSvelteComponent(source);
-        }
-
-        var fragment = await ParseJsModule(bundle, current, source);
-        _context.JsFragments.TryAdd(current, fragment);
-    }
-
-    private async Task<SvelteCommandResult?> RunSvelte(string command, Node current, string content, params string[] args)
-    {
-        var response = await Transpile(command, current.FileName, [content, current.FileName, .. args]);
-        var result = response.Deserialize(SourceGenerationContext.Default.SvelteCommandResult);
-
-        foreach (var file in result?.Files ?? [])
-        {
-            _context.WatchedFiles.TryAdd(Path.GetFullPath(file, _context.Root), true);
-        }
-
-        return result;
-    }
-
-    /// <summary>What a component is compiled for. Those of the project can be replaced while the
-    /// page is open.</summary>
-    private string GetSvelteTarget(Node current)
-        => !_context.Platform.HasDocument ? "server" : _devServer && !current.IsInPackage ? "hot" : "client";
-
-    private string? FindSvelteConfig()
-        => _svelteConfig ??= new[] { "js", "mjs", "cjs", "ts", "mts" }.Select(m => Path.Combine(_context.Root, $"svelte.config.{m}")).FirstOrDefault(File.Exists);
-
-    private string? _svelteConfig;
-
-    // How a component refers to its styles, if these are not part of the script.
-    private const string ComponentStyles = "netpack:styles";
-
-    private readonly ConcurrentDictionary<Node, string> _componentStyles = [];
-
-    /// <summary>Adds the styles of a component as if it imported a stylesheet.</summary>
-    private async Task<Node> AddComponentStyles(Bundle bundle, Node component, string css)
-    {
-        var bytes = Encoding.UTF8.GetBytes(css);
-        // Outside of a site an Astro component writes its styles by itself.
-        var loader = component.Extension == ".astro" && _pass is not { Kind: AstroPassKind.Server } ? StyleTextLoader : null;
-        var node = new Node($"{component.FileName}.css", bytes.Length) { Loader = loader };
-        _context.Modules.TryAdd($"{component.FileName}?styles", node);
-        await ProcessStyleSheet(node, bytes, bundle);
-        component.Children.Add(node);
-        return node;
-    }
-
-    /// <summary>
-    /// Compiles a Vue single-file component (.vue) into a virtual JavaScript module.
-    /// AngleSharp splits the file into its top-level &lt;template&gt;, &lt;script&gt;
-    /// and &lt;style&gt; blocks; <see cref="VueSfc"/> then assembles a module that
-    /// exports the component (with the template attached as a string for Vue's
-    /// runtime compiler, scoped styles applied, and CSS injected at runtime).
-    /// Blocks carrying a <c>src</c> attribute are loaded from the referenced file.
-    /// </summary>
-    private async Task ProcessVue(Node current, byte[] bytes, Bundle bundle)
-    {
-        var text = DecodeText(bytes);
-        using var document = ParseVue(text);
-
-        // querySelectorAll does not descend into <template> content (it lives in a
-        // separate fragment), so tags nested in the template are not seen as blocks.
-        var templateEl = document.QuerySelector("template");
-        var scriptEls = document.QuerySelectorAll("script").ToList();
-        var styleEls = document.QuerySelectorAll("style").ToList();
-
-        var setupEl = scriptEls.FirstOrDefault(s => s.HasAttribute("setup"));
-        var classicEl = scriptEls.FirstOrDefault(s => !s.HasAttribute("setup"));
-
-        var relative = Path.GetRelativePath(_context.Root, current.FileName).Replace('\\', '/');
-        var scopeId = $"data-v-{Hash.Short(relative)}";
-
-        var script = await ReadVueBlock(current, classicEl, isTemplate: false);
-        var scriptSetup = await ReadVueBlock(current, setupEl, isTemplate: false);
-
-        var styles = new List<VueStyleBlock>();
-        var styleModules = new Dictionary<string, Dictionary<string, string>>();
-
-        foreach (var styleEl in styleEls)
-        {
-            var css = await ReadVueBlock(current, styleEl, isTemplate: false) ?? "";
-            css = await PreprocessVueStyle(css, current.FileName, styleEl.GetAttribute("lang"));
-            var scoped = styleEl.HasAttribute("scoped");
-
-            if (styleEl.GetAttribute("module") is { } moduleName)
-            {
-                // Several blocks may contribute to the same name.
-                var name = moduleName.Length > 0 ? moduleName : "$style";
-                var classes = styleModules.GetValueOrDefault(name) ?? (styleModules[name] = []);
-                (var map, css) = CssModules.Rewrite(CssWriter.Parse(css), relative, hashClasses: true);
-
-                foreach (var (original, hashed) in map)
-                {
-                    classes[original] = hashed;
-                }
-            }
-
-            if (scoped && css.Length > 0)
-            {
-                css = ScopeVueStyle(css, $"[{scopeId}]");
-            }
-
-            styles.Add(new VueStyleBlock { Css = css, Scoped = scoped });
-        }
-
-        // Prefer build-time precompilation; fall back to the raw template string
-        // (Vue's runtime compiler) for any construct outside the supported subset.
-        var templateInfo = await ReadTemplateNodes(current, templateEl);
-        string? templateMarkup = null;
-        string? renderBody = null;
-        IReadOnlyCollection<string> renderHelpers = [];
-        IReadOnlyCollection<string> renderComponents = [];
-        IReadOnlyCollection<string> renderDirectives = [];
-        string? runtimeCompiler = null;
-
-        if (templateInfo is { } info)
-        {
-            try
-            {
-                var render = VueTemplateCompiler.Compile(info.Nodes);
-                renderBody = render.Body;
-                renderHelpers = render.Helpers;
-                renderComponents = render.Components;
-                renderDirectives = render.Directives;
-            }
-            catch (VueTemplateException)
-            {
-                templateMarkup = info.Markup;
-                (renderComponents, renderDirectives) = VueTemplateCompiler.FindReferences(info.Nodes);
-                runtimeCompiler = await FindVueCompiler(current);
-            }
-        }
-
-        var scopedCss = "";
-
-        if (_pass is not null)
-        {
-            // The page has the styles, as it also has to look right without the script.
-            scopedCss = string.Concat(styles.Select(m => $"{m.Css}\n"));
-            styles = styles.ConvertAll(m => new VueStyleBlock { Css = "", Scoped = m.Scoped });
-        }
-
-        var descriptor = new VueDescriptor
-        {
-            Template = templateMarkup,
-            RenderBody = renderBody,
-            RenderHelpers = renderHelpers,
-            RenderComponents = renderComponents,
-            RenderDirectives = renderDirectives,
-            RuntimeCompiler = runtimeCompiler,
-            TemplateNames = setupEl?.GetAttribute("lang") is "ts" or "tsx" ? FindNames(templateInfo?.Markup ?? "") : null,
-            StyleModules = styleModules,
-            Script = script,
-            ScriptSetup = scriptSetup,
-            Styles = styles,
-            RelativePath = relative,
-            ScopeId = scopeId,
-        };
-
-        var source = "export default {};";
-        var warnings = new List<VueSfcException>();
-
-        try
-        {
-            source = VueSfc.Generate(descriptor, warnings);
-        }
-        catch (VueSfcException ex)
-        {
-            await ReportVue(DiagnosticSeverity.Error, ex);
-        }
-
-        foreach (var warning in warnings)
-        {
-            await ReportVue(DiagnosticSeverity.Warning, warning);
-        }
-
-        if (!string.IsNullOrWhiteSpace(scopedCss))
-        {
-            _componentStyles[current] = scopedCss;
-            source = $"import \"{ComponentStyles}\";\n{source}";
-        }
-
-        var fragment = await ParseJsModule(bundle, current, source);
-        _context.JsFragments.TryAdd(current, fragment);
-
-        async Task ReportVue(DiagnosticSeverity severity, VueSfcException ex)
-        {
-            var element = ex.Script == scriptSetup ? setupEl : classicEl;
-            var file = element?.GetAttribute("src") is { Length: > 0 } src ? await Resolve(current.ParentDir, src) : current.FileName;
-            var content = file == current.FileName ? text : await File.ReadAllTextAsync(file);
-            // The parser for HTML has made this of the line breaks, too.
-            var before = content.ReplaceLineEndings("\n");
-            var start = before.IndexOf(ex.Script.ReplaceLineEndings("\n"), StringComparison.Ordinal);
-            before = before[..Math.Max(0, start)] + ex.Script[..ex.Offset];
-            var message = new BuildMessage(severity, ex.Message, file, before.Count(m => m == '\n') + 1, before.Length - before.LastIndexOf('\n'));
-            Report(message, message.ToString());
-        }
-    }
-
-    /// <summary>
-    /// Parses a single-file component as HTML, apart from the names of the attributes. These are
-    /// usually lowercase, which would make <c>v-model:firstName</c> refer to another prop.
-    /// </summary>
-    private AngleSharp.Html.Dom.IHtmlDocument ParseVue(string text)
-        => new AngleSharp.Html.Parser.HtmlParser(new() { IsPreservingAttributeNames = true }, _browser).ParseDocument(text);
-
-    /// <summary>
-    /// The usual build of Vue for bundlers does not have the compiler for templates. There is a
-    /// second one that adds it to the same runtime. On Node it is always there. Null is returned
-    /// if it is not up to the bundle to provide Vue.
-    /// </summary>
-    private async Task<string?> FindVueCompiler(Node current)
-    {
-        const string name = "vue/dist/vue.esm-bundler.js";
-        var isBundled = _context.Platform.UseBrowserField && !_context.ExternalPackages && !_context.Externals.Contains("vue") && !_context.Shared.Contains("vue");
-        return isBundled && await ResolveFromNodeModules(current.ParentDir, name) is not null ? name : null;
-    }
-
-    /// <summary>Lists everything in a template that could be the name of a variable. Tags and
-    /// directives refer to one, too (<c>my-item</c> to <c>MyItem</c>).</summary>
-    private static HashSet<string> FindNames(string template)
-    {
-        var names = new HashSet<string>();
-
-        foreach (var match in Regex.EnumerateMatches(template, @"[\w$-]+"))
-        {
-            var name = template.Substring(match.Index, match.Length);
-            names.Add(VueTemplateCompiler.Camelize(name));
-            names.Add(VueTemplateCompiler.PascalName(name));
-            names.UnionWith(name.Split('-')); // `a-b` is a subtraction as well
-        }
-
-        return names;
-    }
-
-    /// <summary>
-    /// Returns the top-level DOM nodes of the <c>&lt;template&gt;</c> block (for
-    /// build-time compilation) together with its serialized markup (for the runtime
-    /// fallback). Honors a <c>src</c> attribute. Null when there is no template.
-    /// </summary>
-    private async Task<(IReadOnlyList<AngleSharp.Dom.INode> Nodes, string Markup)?> ReadTemplateNodes(
-        Node current, AngleSharp.Dom.IElement? templateEl)
-    {
-        if (templateEl is null)
-        {
-            return null;
-        }
-
-        var src = templateEl.GetAttribute("src");
-
-        if (!string.IsNullOrEmpty(src))
-        {
-            var path = await Resolve(current.ParentDir, src);
-            var text = await File.ReadAllTextAsync(path);
-            var body = ParseVue(text).Body;
-            var nodes = body?.ChildNodes.ToList() ?? new List<AngleSharp.Dom.INode>();
-            return (nodes, (body?.InnerHtml ?? text).Trim());
-        }
-
-        if (templateEl is AngleSharp.Html.Dom.IHtmlTemplateElement tpl)
-        {
-            return (tpl.Content.ChildNodes.ToList(), tpl.Content.ToHtml().Trim());
-        }
-
-        return (templateEl.ChildNodes.ToList(), templateEl.InnerHtml.Trim());
-    }
-
-    /// <summary>
-    /// Returns the text of a single SFC block. A block with a <c>src</c> attribute
-    /// is read from the referenced file (resolved relative to the .vue file);
-    /// otherwise the inline content is used. Template content is serialized from the
-    /// element's template fragment.
-    /// </summary>
-    private async Task<string?> ReadVueBlock(Node current, AngleSharp.Dom.IElement? element, bool isTemplate)
-    {
-        if (element is null)
-        {
-            return null;
-        }
-
-        var src = element.GetAttribute("src");
-
-        if (!string.IsNullOrEmpty(src))
-        {
-            var path = await Resolve(current.ParentDir, src);
-            var text = await File.ReadAllTextAsync(path);
-
-            if (isTemplate)
-            {
-                using var s = new MemoryStream(Encoding.UTF8.GetBytes(text));
-                var doc = await _browser.OpenAsync(res => res.Content(s));
-                return (doc.Body?.InnerHtml ?? text).Trim();
-            }
-
-            return text.Trim();
-        }
-
-        if (isTemplate)
-        {
-            // The template element keeps its markup in a separate content fragment.
-            var markup = element is AngleSharp.Html.Dom.IHtmlTemplateElement tpl
-                ? tpl.Content.ToHtml()
-                : element.InnerHtml;
-            return markup.Trim();
-        }
-
-        return element.TextContent.Trim();
-    }
-
-    private async Task<string> PreprocessVueStyle(string css, string file, string? lang)
-    {
-        if (css.Length == 0)
-        {
-            return css;
-        }
-
-        if ((lang == "scss" || lang == "sass") && _context.Features.HasFlag(FeatureFlags.Sass))
-        {
-            return await TranspileSass(css, file);
-        }
-
-        if (lang == "less" && _context.Features.HasFlag(FeatureFlags.Less))
-        {
-            return await TranspileLess(css, file);
-        }
-
-        return css;
-    }
-
-    private string ScopeVueStyle(string css, string scopeAttribute)
-        => CssModules.ApplyScope(CssWriter.Parse(css), scopeAttribute);
-
     private async Task<JsFragment> ParseJsModule(Bundle bundle, Node current, string content, string? contentHash = null, DecoratorOptions? decorators = null, bool canCache = true)
     {
         var options = ParserOptions.ForFile(current.FileName);
@@ -3294,33 +2871,20 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         // JavaScript.
         var newContent = _constants.ReplaceText(content);
 
-        // For a Solid project, JSX files are compiled by Solid's official transform
-        // (babel-preset-solid) into fine-grained DOM/reactivity code before parsing —
-        // Solid's JSX is not a `createElement`-style factory call, so netpack's own
-        // JSX lowering must not run on it.
-        var isSolid = _context.UseSolid && IsJsxFile(current);
+        var isOpaque = false;
 
-        if (isSolid)
+        foreach (var framework in _frameworks)
         {
-            newContent = await CompileSolid(newContent, current);
-        }
-
-        // The same applies to runes, which do not only exist in components.
-        if (SvelteScripts.HasRunes(current.FileName))
-        {
-            var script = current.Extension == ".ts" ? SvelteScripts.EraseScript(newContent) : newContent;
-            newContent = await RunSvelte("svelte-module", current, script, GetSvelteTarget(current)) is { Js: { } compiled } ? compiled : "";
-        }
-
-        if (AngularScripts.HasCompilerAccess(current.FileName, newContent))
-        {
-            newContent = $"import \"{AngularScripts.CompilerName}\";{newContent}";
+            if (framework.CanTransform(current, newContent))
+            {
+                newContent = await framework.Transform(current, newContent);
+                isOpaque |= framework.IsOpaque;
+            }
         }
 
         // Compute content hash for parse and codegen caches.
-        // Solid-compiled files bypass both (their output is opaque), but not the other
-        // modules of such a project.
-        var wantHash = (_buildCache is not null || _context.CodegenCache is not null) && !isSolid;
+        // Files with an opaque output bypass both, but not the other modules of such a project.
+        var wantHash = (_buildCache is not null || _context.CodegenCache is not null) && !isOpaque;
         var contentHash = wantHash
             ? ComputeContentHash(current.FileName, newContent)
             : null;
@@ -3343,18 +2907,12 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         }
 
         // Done as late as possible, since nothing has to be compiled if the file did not change.
-        var isAngular = cachedFragment is null && AngularScripts.HasDecorators(current.FileName, newContent);
+        var compiler = cachedFragment is null ? Array.Find(_frameworks, m => m.CanCompile(current, newContent)) : null;
+        var script = compiler is null ? new CompiledScript(newContent) : await compiler.Compile(current, newContent);
+        // The next build has to report the mistakes again.
+        contentHash = script.IsValid ? contentHash : null;
 
-        var isValid = true;
-
-        if (isAngular)
-        {
-            (newContent, isValid) = await CompileAngular(newContent, current);
-            // The next build has to report the mistakes again.
-            contentHash = isValid ? contentHash : null;
-        }
-
-        var fragment = cachedFragment ?? await ParseJsModule(bundle, current, newContent, contentHash, isAngular ? _context.AngularDecorators : null, isValid);
+        var fragment = cachedFragment ?? await ParseJsModule(bundle, current, script.Code, contentHash, script.Decorators, script.IsValid);
         fragment.ContentHash = contentHash;
         current.ContentHash = contentHash;
         _context.JsFragments.TryAdd(current, fragment);
@@ -3394,46 +2952,6 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
         }
 
         return Encoding.UTF8.GetString(span.StartsWith(Encoding.UTF8.Preamble) ? span[3..] : span);
-    }
-
-    /// <summary>True for a JSX-bearing source file (<c>.jsx</c>/<c>.tsx</c>).</summary>
-    private static bool IsJsxFile(Node current)
-    {
-        var ext = current.Extension.ToLowerInvariant();
-        return ext is ".jsx" or ".tsx";
-    }
-
-    /// <summary>
-    /// Compiles a Solid JSX/TSX source with <c>babel-preset-solid</c> over the Node
-    /// bridge (<see cref="NodeJs"/>) — the same IPC used for Sass/Svelte. The result
-    /// is plain JavaScript (Solid's dom-expressions output, importing its runtime
-    /// from <c>solid-js/web</c>), parsed like any other module. Requires
-    /// <c>@babel/core</c> and <c>babel-preset-solid</c> to be installed.
-    /// </summary>
-    private async Task<string> CompileSolid(string content, Node current)
-    {
-        var target = !_context.Platform.HasDocument ? "server" : _context.SolidRefresh && !current.IsInPackage ? "hot" : "client";
-        var response = await Transpile("solid", current.FileName, content, current.FileName, target, _context.IsHydratable ? "true" : "");
-        var result = response.Deserialize(SourceGenerationContext.Default.SolidCommandResult);
-        return result?.Js ?? "";
-    }
-
-    /// <summary>
-    /// Prepares a file with components, services, etc. for Angular's JIT compiler, by means of
-    /// the same transformation that the Angular CLI uses for it. The templates and stylesheets
-    /// turn into imports. Requires <c>@angular/compiler-cli</c> to be installed.
-    /// </summary>
-    private async Task<(string Code, bool IsValid)> CompileAngular(string content, Node current)
-    {
-        var response = await Transpile("angular", current.FileName, content, current.FileName);
-        var result = response.Deserialize(SourceGenerationContext.Default.AngularCommandResult);
-
-        foreach (var error in result?.Errors ?? [])
-        {
-            Report(new BuildMessage(DiagnosticSeverity.Error, error.Text, current.FileName, error.Line, error.Column), $"{current.FileName}:{error.Line}:{error.Column}: {error.Text}");
-        }
-
-        return (result?.Js ?? "", result is { Js: not null, Errors: null or { Count: 0 } });
     }
 
     /// <summary>The <c>--loader</c> override for a node's extension, or null when
@@ -3793,30 +3311,19 @@ public partial class Traverse(string root, FeatureFlags features, ModuleIdMap? m
             return node;
         }
 
-        // Vue SFCs compile to JS (their extension maps to ".js"), so dispatch on the
-        // raw extension before the type switch to route them through ProcessVue.
-        if (node.Extension == ".vue")
+        // Single-file components compile to JS (their extension maps to ".js"), so dispatch on
+        // the raw extension before the type switch.
+        foreach (var framework in _frameworks)
         {
-            await ProcessVue(node, bytes, bundle);
-            return node;
-        }
-
-        // Same idea for Astro SFCs: ".astro" also maps to ".js" in ExtensionMap.
-        if (node.Extension == ".astro")
-        {
-            await ProcessAstro(node, bytes, bundle);
-            return node;
+            if (framework.Extension == node.Extension)
+            {
+                await ProcessComponent(framework, node, bytes, bundle);
+                return node;
+            }
         }
 
         if (_pass is { Kind: AstroPassKind.Server } && bundle is JsBundle && await ProcessAstroContent(node, bytes, bundle))
         {
-            return node;
-        }
-
-        // Svelte components are compiled by the Svelte compiler over the Node bridge.
-        if (node.Extension == ".svelte")
-        {
-            await ProcessSvelte(node, bytes, bundle);
             return node;
         }
 

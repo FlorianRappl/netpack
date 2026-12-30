@@ -100,9 +100,12 @@ Commands: `bundle`, `serve`, `analyze`, `graph`, `inspect`.
 - **Angular** (`AngularScripts`, command `angular`) is JIT only. A `.ts` file with decorators
   that imports `@angular/core` is patched in Node without moving any line; its resources become
   imports, which are ordinary nodes of the graph. See `docs/impl/angular.md`.
-- **Framework dispatch** happens in `Traverse.AddNewNodeToBundle` (by extension
-  for `.vue`/`.astro`/`.svelte`) and in `ProcessJavaScript` (Solid routes
-  `.jsx`/`.tsx` through the bridge when `solid-js` is detected and `react` isn't).
+- **Framework dispatch** goes through `Framework` (`Traverse.Frameworks.cs`), which each
+  integration derives from (`Traverse.{Vue,Svelte,Solid,Angular,Astro}.cs`; nested classes, as
+  they need the internals of the graph). `Traverse.cs` only calls it: `AddNewNodeToBundle` for
+  components (by `Extension`), and `ProcessJavaScriptCore` for scripts. There, `Transform` runs
+  in every build before the caches are asked (e.g. Solid for `.jsx`/`.tsx` when `solid-js` is
+  detected and `react` isn't), and `Compile` only if the script changed (Angular).
 
 ## Conventions & gotchas (important)
 

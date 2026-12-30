@@ -141,12 +141,6 @@ public sealed class BundlerContext(string root, FeatureFlags features, ModuleIdM
     /// </summary>
     public bool SolidRefresh { get; set; }
 
-    /// <summary>
-    /// How the decorators of Angular are lowered. These are always the ones of TypeScript,
-    /// even if the project does not mention it.
-    /// </summary>
-    internal Visitors.DecoratorOptions AngularDecorators { get; set; }
-
     private readonly ConcurrentQueue<BuildMessage> _messages = [];
     private volatile bool _hasErrors;
 
