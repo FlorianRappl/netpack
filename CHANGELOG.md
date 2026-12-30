@@ -6,6 +6,13 @@ All notable changes to **netpack** are documented here. The format is based on [
 
 ## [Unreleased]
 
+
+## [0.11.0] — 2026-12-30
+
+### What's Changed
+
+#### Added
+
 - The automatic JSX runtime: `"jsx": "react-jsx"` / `"react-jsxdev"` and `jsxImportSource` in the `tsconfig.json`, as well as the pragmas `@jsxRuntime` and `@jsxImportSource`.
 - `new URL('./file', import.meta.url)` adds the file to the output. Workers, shared workers, service workers, and worklets that are started this way get a self-contained bundle.
 - Import attributes: `with { type: 'json' | 'text' | 'bytes' | 'css' }`, also for `import()` and externals. There is a `bytes` loader for `--loader`, too.
@@ -37,7 +44,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Angular 17 and later: components with `templateUrl`, `styleUrl`, and `styleUrls` (including Sass and LESS), dependency injection, and signal-based inputs, for the JIT compiler of Angular. This requires `@angular/compiler` and `@angular/compiler-cli`. AoT is not supported.
 - `--frameworks` (or `frameworks` in a preset) turns the support for a framework off, e.g. `angular=false`, or limits Solid to some files, e.g. `solid=src/solid/`, so that it can be used next to React.
 
-### Changed
+#### Changed
 
 - A build with errors fails (**breaking**): missing modules, syntax errors and failing compilers were only printed. Now `bundle` exits with 1 and writes nothing, while the watch mode and the dev server keep the last good result. The library reports the messages (#29).
 - Astro: templates are parsed like HTML instead of JSX, e.g. `<img>` does not have to be closed. What is ignored, such as a `<script>` of a component that is not part of a site, leads to a warning (#49).
@@ -52,7 +59,7 @@ All notable changes to **netpack** are documented here. The format is based on [
 - `graph`, `inspect`, and `preview` reject additional paths instead of ignoring them (#36).
 - `Node.Children` and `Node.References` in the library are a `NodeCollection` instead of a `ConcurrentBag<Node>` (**breaking**).
 
-### Fixed
+#### Fixed
 
 - `--minify` mixed up a function or class expression with another one that has the same name outside of it, as in `let A$1 = class A { … }` next to a `class A`.
 - `paths` and `baseUrl` are inherited in the `tsconfig.json` (`extends`), and found via `references` (#32).
@@ -69,6 +76,8 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Vue: the names of props and events in a template keep their case, e.g. `v-model:firstName` (#46).
 - Nested CSS: rules that start with the name of an element (`a:hover { }`) and declarations in a nested `@container`, `@layer`, `@scope`, or `@starting-style` were lost, `> .b` applied to all descendants, and declarations after a nested rule were moved in front of it.
 - Code that is nested deeply, e.g. JSX, patterns, or the templates and types of Vue components, and long chains of `export *` or `@import` ended the process with a stack overflow, in particular on systems with a small stack such as macOS.
+
+**Full Changelog**: https://github.com/FlorianRappl/netpack/compare/v0.10.0...v0.11.0
 
 ## [0.10.0] — 2026-12-28
 
@@ -374,7 +383,8 @@ All notable changes to **netpack** are documented here. The format is based on [
 - Optimization: tree shaking and minification.
 - Extensive HMR support.
 
-[Unreleased]: https://github.com/FlorianRappl/netpack/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/FlorianRappl/netpack/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/FlorianRappl/netpack/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/FlorianRappl/netpack/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/FlorianRappl/netpack/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/FlorianRappl/netpack/compare/v0.8.1...v0.8.2
